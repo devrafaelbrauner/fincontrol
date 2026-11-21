@@ -347,10 +347,12 @@ export function sincronizar(): Promise<void> {
   return sincronizacaoEmVoo;
 }
 
-/** Upload multipart — não define Content-Type manualmente (o browser define com o boundary correto). */
-export async function apiUpload<T>(path: string, arquivo: File): Promise<T> {
+/** Upload multipart — não define Content-Type manualmente (o browser define com o boundary correto).
+ *  `campos` vai junto como fields de formulário (ex.: separador/mapeamento do importador). */
+export async function apiUpload<T>(path: string, arquivo: File, campos?: Record<string, string>): Promise<T> {
   const form = new FormData();
   form.append("arquivo", arquivo);
+  for (const [chave, valor] of Object.entries(campos ?? {})) form.append(chave, valor);
   const res = await comAuth(path, (token) => ({
     method: "POST",
     headers: token ? { Authorization: `Bearer ${token}` } : ({} as Record<string, string>),

@@ -1133,6 +1133,15 @@ tfoot td {
 .dropzone:hover, .dropzone:focus-visible { border-color: var(--accent); }
 .dropzone.ativo { border-color: var(--accent); background: color-mix(in oklab, var(--accent) 6%, transparent); }
 .importar-lista { display: flex; flex-direction: column; gap: 0.8rem; margin-top: 1rem; }
+/* Abas do Importar: dois fluxos na mesma tela (IA e planilha/OFX), sem rota nova. */
+.abas { display: flex; gap: 0.2rem; border-bottom: 1px solid var(--edge); margin: 0.4rem 0 1rem; }
+.abas button {
+  background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px;
+  padding: 0.5rem 0.9rem; font: inherit; font-weight: 600; font-size: 0.86rem; cursor: pointer;
+  color: var(--content-2);
+}
+.abas button:hover { color: var(--content); }
+.abas button.ativa { color: var(--content); border-bottom-color: var(--accent); }
 .importar-item.confirmado { opacity: 0.65; }
 .importar-topo { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.6rem; min-width: 0; }
 

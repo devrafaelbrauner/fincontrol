@@ -20,7 +20,7 @@ from .db import connect, migrate
 from .desktop_guard import DesktopGuard, origens_desktop
 from .util import ConflitoDeVersao
 from .versao import VERSAO
-from .routers import analises, anexos, busca, calendario, categorias, compromissos, contas_bancarias, contas_fixas, dashboard, entradas, ia, lote, metas, orcamentos, push, regras, transferencias, variaveis
+from .routers import analises, anexos, busca, calendario, categorias, compromissos, contas_bancarias, contas_fixas, dashboard, entradas, ia, importador, lote, metas, orcamentos, push, regras, transferencias, variaveis
 
 _log = logging.getLogger("uvicorn.error")
 _HEX64 = re.compile(r"[0-9a-fA-F]{64}")
@@ -289,7 +289,7 @@ if not MODO_DESKTOP:
     from .webauthn_routes import router as webauthn_router
 
     app.include_router(webauthn_router, prefix="/api")
-for r in (categorias.router, contas_fixas.router, contas_bancarias.router, transferencias.router, variaveis.router, entradas.router, metas.router, compromissos.router, dashboard.router, analises.router, busca.router, orcamentos.router, regras.router, lote.router, anexos.router, calendario.router, ia.router, push.router):
+for r in (categorias.router, contas_fixas.router, contas_bancarias.router, transferencias.router, variaveis.router, entradas.router, metas.router, compromissos.router, dashboard.router, analises.router, busca.router, orcamentos.router, regras.router, lote.router, anexos.router, calendario.router, ia.router, push.router, importador.router):
     if MODO_DESKTOP and r in ROTAS_SO_SERVIDOR:
         continue
     app.include_router(r, prefix="/api", dependencies=[Depends(require_auth)])
