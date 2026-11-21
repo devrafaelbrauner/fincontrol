@@ -48,6 +48,8 @@ export const IcMenu = base(<><path d="M4 6h16M4 12h16M4 18h16" /></>);
 export const IcExportar = base(<><path d="M12 3v12M8 11l4 4 4-4" /><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></>);
 export const IcImportar = base(<><path d="M12 15V3M8 7l4-4 4 4" /><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></>);
 export const IcTag = base(<><path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0l-7-7A2 2 0 0 1 3 12.2V5a2 2 0 0 1 2-2h7.2a2 2 0 0 1 1.4.6l7 7a2 2 0 0 1 0 2.8z" /><circle cx="7.5" cy="7.5" r="1.5" /></>);
+// Funil: a condição entra larga, o que passa vira ação — "se ..., então ...".
+export const IcRegras = base(<><path d="M3 4h18l-6.5 8v5.5L9.5 20v-8z" /></>);
 // Estes três vinham como caractere solto no meio do JSX: `✎` (U+270E), `⌷`
 // (U+2337, um símbolo de APL) e `↺` (U+21BA). Nenhum deles está em subset algum
 // que o app carrega — dá para conferir nos `unicode-range` do

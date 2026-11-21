@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from ..db import get_db
+from ..regras import aplicar_regras
 from ..util import DataFiltro, DataISO, conferir_versao, somar_meses, vencimento
 
 router = APIRouter(prefix="/variaveis", tags=["variaveis"])
@@ -88,16 +89,28 @@ def criar_parcelado(body: ParceladoIn, db: sqlite3.Connection = Depends(get_db, 
     deliberado: parcela tem valor travado no ato da compra (não há "estimado"
     para atualizar) e o total de meses é conhecido; com as linhas no banco, os
     meses futuros mostram o comprometimento sem nenhum código especial.
+
+    As regras de automação rodam uma única vez, sobre a compra inteira (com a
+    data da primeira parcela), e o resultado vale para o cabeçalho e todas as
+    parcelas: categoria diferente entre parcelas da mesma compra é exatamente
+    o que o endpoint de "recategorizar o parcelado" existe para evitar.
     """
     # O formato já foi checado no schema (DataISO) — aqui só se converte.
     primeira = date.fromisoformat(body.primeira_data)
+    candidato, aplicadas = aplicar_regras(db, {
+        "descricao": body.descricao,
+        "categoria_id": body.categoria_id,
+        "valor_cents": body.valor_parcela_cents,
+        "data": body.primeira_data,
+        "forma_pagamento": body.forma_pagamento,
+    })
 
     try:
         cur = db.execute(
             """INSERT INTO parcelamentos (descricao, categoria_id, valor_parcela_cents, parcelas, primeira_data, forma_pagamento)
                VALUES (?, ?, ?, ?, ?, ?)""",
-            (body.descricao, body.categoria_id, body.valor_parcela_cents, body.parcelas,
-             body.primeira_data, body.forma_pagamento),
+            (candidato["descricao"], candidato["categoria_id"], candidato["valor_cents"], body.parcelas,
+             body.primeira_data, candidato["forma_pagamento"]),
         )
         parcelamento_id = cur.lastrowid
 
@@ -111,8 +124,8 @@ def criar_parcelado(body: ParceladoIn, db: sqlite3.Connection = Depends(get_db, 
                 """INSERT INTO lancamentos_variaveis
                    (descricao, categoria_id, valor_cents, data, forma_pagamento, anexo_id, parcelamento_id, parcela_num)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                (body.descricao, body.categoria_id, body.valor_parcela_cents, data_n,
-                 body.forma_pagamento, body.anexo_id if n == 0 else None, parcelamento_id, n + 1),
+                (candidato["descricao"], candidato["categoria_id"], candidato["valor_cents"], data_n,
+                 candidato["forma_pagamento"], body.anexo_id if n == 0 else None, parcelamento_id, n + 1),
             )
             ids.append(cur.lastrowid)
     except sqlite3.IntegrityError:
@@ -124,6 +137,7 @@ def criar_parcelado(body: ParceladoIn, db: sqlite3.Connection = Depends(get_db, 
         "id": parcelamento_id,
         "lancamentos": ids,
         "total_cents": body.valor_parcela_cents * body.parcelas,
+        "regras_aplicadas": aplicadas,
     }
 
 
@@ -173,16 +187,31 @@ def excluir_parcelado(parcelamento_id: int, db: sqlite3.Connection = Depends(get
 
 @router.post("", status_code=201)
 def criar(body: VariavelIn, db: sqlite3.Connection = Depends(get_db, scope="function")):
+    """Cria o lançamento depois de passar pelas regras de automação.
+
+    A regra roda ANTES do INSERT e VENCE sobre a categoria enviada no corpo:
+    é isso que faz "tudo que contém 'Uber' é Transporte" funcionar sem o
+    usuário lembrar de escolher. PATCH e DELETE não passam por ela — editar
+    manualmente é um ato consciente, e a regra o reescreveria por trás.
+    """
+    candidato, aplicadas = aplicar_regras(db, {
+        "descricao": body.descricao,
+        "categoria_id": body.categoria_id,
+        "valor_cents": body.valor_cents,
+        "data": body.data,
+        "forma_pagamento": body.forma_pagamento,
+    })
     try:
         cur = db.execute(
             """INSERT INTO lancamentos_variaveis (descricao, categoria_id, valor_cents, data, forma_pagamento, anexo_id)
                VALUES (?, ?, ?, ?, ?, ?)""",
-            (body.descricao, body.categoria_id, body.valor_cents, body.data, body.forma_pagamento, body.anexo_id),
+            (candidato["descricao"], candidato["categoria_id"], candidato["valor_cents"],
+             candidato["data"], candidato["forma_pagamento"], body.anexo_id),
         )
     except sqlite3.IntegrityError:
         # Mesma regra do /parcelado: FK inexistente é erro do chamador, não 500.
         raise HTTPException(400, "categoria_id ou anexo_id inexistente")
-    return {"id": cur.lastrowid}
+    return {"id": cur.lastrowid, "regras_aplicadas": aplicadas}
 
 
 @router.patch("/{lancamento_id}")

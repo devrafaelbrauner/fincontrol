@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from ..db import get_db
+from ..regras import aplicar_regras
 from ..util import DataFiltro, DataISO, conferir_versao
 
 router = APIRouter(prefix="/entradas", tags=["entradas"])
@@ -44,14 +45,29 @@ def listar(
 
 @router.post("", status_code=201)
 def criar(body: EntradaIn, db: sqlite3.Connection = Depends(get_db, scope="function")):
+    """Cria a entrada depois de passar pelas regras de automação (a regra vence
+    sobre a categoria enviada, como em /variaveis).
+
+    `forma_pagamento` é o único campo que a ação pode escrever e a tabela de
+    entradas não tem: entrada não é pago, é recebimento — a coluna não existe.
+    A ação é aplicada ao candidato e simplesmente não chega ao INSERT.
+    """
+    candidato, aplicadas = aplicar_regras(db, {
+        "descricao": body.descricao,
+        "categoria_id": body.categoria_id,
+        "valor_cents": body.valor_cents,
+        "data": body.data,
+        "forma_pagamento": None,
+    })
     try:
         cur = db.execute(
             "INSERT INTO entradas (descricao, categoria_id, valor_cents, data, recorrente) VALUES (?, ?, ?, ?, ?)",
-            (body.descricao, body.categoria_id, body.valor_cents, body.data, int(body.recorrente)),
+            (candidato["descricao"], candidato["categoria_id"], candidato["valor_cents"],
+             candidato["data"], int(body.recorrente)),
         )
     except sqlite3.IntegrityError:
         raise HTTPException(400, "categoria_id inexistente")
-    return {"id": cur.lastrowid}
+    return {"id": cur.lastrowid, "regras_aplicadas": aplicadas}
 
 
 @router.delete("/{entrada_id}")

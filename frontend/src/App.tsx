@@ -37,6 +37,7 @@ import Importar from "./pages/Importar";
 import Login from "./pages/Login";
 import Metas from "./pages/Metas";
 import Recursos from "./pages/Recursos";
+import Regras from "./pages/Regras";
 import Variaveis from "./pages/Variaveis";
 
 /** Título por rota: o hub (/) usa o próprio nome; as internas mostram de onde voltar. */
@@ -52,6 +53,7 @@ const TITULOS: Record<string, string> = {
   "/compromissos": "Compromissos",
   "/calendario": "Calendário",
   "/recursos": "Recursos",
+  "/regras": "Regras",
   "/config": "Configurações",
 };
 
@@ -170,6 +172,7 @@ export default function App() {
           <Route path="/compromissos" element={<Compromissos />} />
           <Route path="/recursos" element={<Recursos />} />
           <Route path="/calendario" element={<Calendario />} />
+          <Route path="/regras" element={<Regras />} />
           <Route path="/config" element={<Config />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

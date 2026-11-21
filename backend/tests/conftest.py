@@ -49,6 +49,10 @@ TABELAS_MOVIMENTO = (
     "orcamentos", "saldos_conta", "contas_bancarias",
     "lembretes_enviados", "push_subscriptions", "insights_cache",
     "conversa_mensagens",
+    # Regras reescrevem lançamento na criação: quem afirme algo global sobre
+    # lançamentos precisa partir de um motor zerado, senão uma regra criada por
+    # outro teste muda a categoria alheia em silêncio.
+    "regras",
 )
 
 
