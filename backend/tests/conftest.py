@@ -46,7 +46,7 @@ TABELAS_MOVIMENTO = (
     "lancamentos_variaveis", "parcelamentos", "compromissos",
     "lancamentos_fixos", "contas_fixas", "entradas",
     "metas_aportes", "metas_itens", "metas",
-    "orcamentos", "saldos_conta", "contas_bancarias",
+    "orcamentos", "saldos_conta", "transferencias", "contas_bancarias",
     "lembretes_enviados", "push_subscriptions", "insights_cache",
     "conversa_mensagens",
     # Regras reescrevem lançamento na criação: quem afirme algo global sobre

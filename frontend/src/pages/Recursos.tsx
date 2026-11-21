@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import { api, brl, competenciaAtual, paraCents } from "../api";
-import { IcArquivar, IcFechar, IcMais, IcReativar, IcRecursos } from "../components/icones";
+import { api, brl, competenciaAtual, hojeISO, paraCents } from "../api";
+import { IcArquivar, IcEditar, IcFechar, IcMais, IcReativar, IcRecursos } from "../components/icones";
 import Modal from "../components/Modal";
 import { useToast } from "../components/Toast";
 import { useAtualizacao, useCompetencia } from "../estado";
@@ -51,7 +51,32 @@ type Fatura = {
   janela: { inicio: string; fim: string };
   compras: CompraFatura[];
   subtotal_cents: number;
+  // Quitações (migration 022): transferências com destino neste cartão na
+  // mesma janela. Aditivo — o subtotal continua sendo só compras.
+  pagamentos: PagamentoFatura[];
+  pagamentos_cents: number;
   vencimento: string | null;
+};
+
+type PagamentoFatura = {
+  id: number;
+  valor_cents: number;
+  data: string;
+  descricao: string | null;
+  origem_nome: string;
+};
+
+type Transferencia = {
+  id: number;
+  data: string;
+  valor_cents: number;
+  conta_origem_id: number;
+  conta_destino_id: number;
+  descricao: string | null;
+  origem_nome: string;
+  destino_nome: string;
+  destino_tipo: string;
+  versao: number;
 };
 
 type Resumo = {
@@ -133,6 +158,18 @@ export default function Recursos() {
   const [faturaComp, setFaturaComp] = useState(competenciaAtual());
   const [fatura, setFatura] = useState<Fatura | null>(null);
 
+  // Transferências (migration 022): o modal abre COM a conta de origem — o
+  // botão vive na conta que "tem" a transferência. `transfEditando` é a
+  // linha em edição (PATCH com a versão lida na listagem); null = nova.
+  const [transferencias, setTransferencias] = useState<Transferencia[]>([]);
+  const [transfAberta, setTransfAberta] = useState(false);
+  const [transfOrigem, setTransfOrigem] = useState<Conta | null>(null);
+  const [transfEditando, setTransfEditando] = useState<Transferencia | null>(null);
+  const [tfValor, setTfValor] = useState("");
+  const [tfData, setTfData] = useState(hojeISO());
+  const [tfDestino, setTfDestino] = useState<number | null>(null);
+  const [tfDesc, setTfDesc] = useState("");
+
   const [atualizando, setAtualizando] = useState<Conta | null>(null);
   const [modo, setModo] = useState<"total" | "delta">("total");
   const [valor, setValor] = useState("");
@@ -145,7 +182,15 @@ export default function Recursos() {
   const carregar = useCallback(async () => {
     setCarregando(true);
     try {
-      setDados(await api<Resumo>(`/contas-bancarias?incluir_arquivadas=${verArquivadas}`));
+      // Transferências vêm junto: o botão "Transferir" por conta e a seção de
+      // últimas precisam das mesmas contas já carregadas, e uma segunda
+      // ida ao servidor por tela é desperdício que ninguém vê.
+      const [resumo, transf] = await Promise.all([
+        api<Resumo>(`/contas-bancarias?incluir_arquivadas=${verArquivadas}`),
+        api<{ itens: Transferencia[] }>("/transferencias"),
+      ]);
+      setDados(resumo);
+      setTransferencias(transf.itens);
       setErro(null);
     } catch (e) {
       setErro((e as Error).message);
@@ -202,6 +247,65 @@ export default function Recursos() {
     return () => { vivo = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [faturaConta, faturaComp]);
+
+  // ---------- transferências entre contas ----------
+  function abrirTransferencia(c: Conta) {
+    setTransfOrigem(c);
+    setTransfEditando(null);
+    setTfValor(""); setTfData(hojeISO()); setTfDestino(null); setTfDesc("");
+    setTransfAberta(true);
+  }
+
+  function editarTransferencia(t: Transferencia) {
+    // A origem pode ter sido arquivada e sumir da lista ativa — o modal só
+    // precisa do id (que está na própria linha) e do nome para exibir.
+    const origem = (dados?.itens ?? []).find((c) => c.id === t.conta_origem_id) ?? null;
+    setTransfOrigem(origem);
+    setTransfEditando(t);
+    setTfValor((t.valor_cents / 100).toFixed(2).replace(".", ","));
+    setTfData(t.data);
+    setTfDestino(t.conta_destino_id);
+    setTfDesc(t.descricao ?? "");
+    setTransfAberta(true);
+  }
+
+  async function salvarTransferencia(e: FormEvent) {
+    e.preventDefault();
+    const origemId = transfEditando?.conta_origem_id ?? transfOrigem?.id;
+    if (origemId == null) return;
+    if (tfDestino == null) { toast("Escolha a conta de destino.", "erro"); return; }
+    if (tfDestino === origemId) { toast("Destino e origem não podem ser a mesma conta.", "erro"); return; }
+    const cents = paraCents(tfValor);
+    if (Number.isNaN(cents) || cents <= 0) { toast("Informe um valor maior que zero.", "erro"); return; }
+    const corpo = {
+      data: tfData, valor_cents: cents,
+      conta_origem_id: origemId, conta_destino_id: tfDestino,
+      descricao: tfDesc.trim() || null,
+    };
+    try {
+      if (transfEditando) {
+        await api(`/transferencias/${transfEditando.id}`, {
+          method: "PATCH", body: JSON.stringify(corpo),
+          headers: { "If-Match": String(transfEditando.versao) },
+        });
+        toast("Transferência atualizada.");
+      } else {
+        await api("/transferencias", { method: "POST", body: JSON.stringify(corpo) });
+        toast("Transferência registrada.");
+      }
+      setTransfAberta(false); setTransfEditando(null);
+      carregar();
+    } catch (err) { toast((err as Error).message, "erro"); }
+  }
+
+  async function excluirTransferencia(t: Transferencia) {
+    if (!confirm("Excluir esta transferência? Ela não lança despesa nem receita — apagar não muda seus gastos, só o registro de que o dinheiro mudou de conta.")) return;
+    try {
+      await api(`/transferencias/${t.id}`, { method: "DELETE", headers: { "If-Match": String(t.versao) } });
+      toast("Transferência excluída.");
+      carregar();
+    } catch (err) { toast((err as Error).message, "erro"); }
+  }
 
   function abrirAtualizacao(c: Conta) {
     setAtualizando(c);
@@ -422,6 +526,10 @@ export default function Recursos() {
                     Fatura
                   </button>
                 )}
+                <button className="btn" onClick={() => abrirTransferencia(c)}
+                  title="Mover dinheiro desta conta para outra">
+                  Transferir
+                </button>
               </div>
 
               {expandida === c.id && (
@@ -448,6 +556,36 @@ export default function Recursos() {
               )}
             </article>
           ))}
+        </div>
+      )}
+
+      {transferencias.length > 0 && (
+        <div className="card" style={{ marginTop: "1.2rem" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "0.5rem", flexWrap: "wrap" }}>
+            <strong>Últimas transferências</strong>
+            <span className="sub" style={{ fontSize: "0.78rem" }}>não contam como despesa nem receita</span>
+          </div>
+          <div className="plano" style={{ marginTop: "0.5rem" }}>
+            {transferencias.slice(0, 10).map((t) => (
+              <div key={t.id} className="plano-item">
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div className="plano-item-linha">
+                    <span className="sub">{diaMes(t.data)}</span>
+                    <span className="num">{brl(t.valor_cents)}</span>
+                  </div>
+                  <div style={{ fontSize: "0.8rem" }}>
+                    {t.origem_nome} <span aria-hidden>→</span> {t.destino_nome}
+                    {t.destino_tipo === "cartao" && <span className="chip" title="Transferência para cartão: quitação da fatura">quitação</span>}
+                    {t.descricao && <span className="sub"> · {t.descricao}</span>}
+                  </div>
+                </div>
+                <button className="btn btn-icone" onClick={() => editarTransferencia(t)}
+                  aria-label="Editar transferência" title="Editar"><IcEditar /></button>
+                <button className="btn btn-icone btn-perigo" onClick={() => excluirTransferencia(t)}
+                  aria-label="Excluir transferência" title="Excluir"><IcFechar /></button>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -561,6 +699,33 @@ export default function Recursos() {
                 </div>
               )}
               <div className="num" style={{ fontSize: "1.15rem" }}>Subtotal: {brl(fatura.subtotal_cents)}</div>
+              {fatura.pagamentos && fatura.pagamentos.length > 0 && (
+                <div style={{ marginTop: "0.7rem" }}>
+                  <strong style={{ fontSize: "0.9rem" }}>Pagamentos</strong>
+                  <div className="plano" style={{ marginTop: "0.4rem" }}>
+                    {fatura.pagamentos.map((p) => (
+                      <div key={p.id} className="plano-item">
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div className="plano-item-linha">
+                            <span className="sub">{diaMes(p.data)} · {p.origem_nome}</span>
+                            <span className="num" style={{ color: "var(--positive)" }}>{brl(p.valor_cents)}</span>
+                          </div>
+                          {p.descricao && <div className="sub" style={{ fontSize: "0.78rem" }}>{p.descricao}</div>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="num" style={{ fontSize: "1rem", marginTop: "0.4rem" }}>
+                    Total pago: {brl(fatura.pagamentos_cents)}
+                    {fatura.pagamentos_cents >= fatura.subtotal_cents && (
+                      <span className="sub" style={{ fontSize: "0.78rem" }}> — fatura quitada</span>
+                    )}
+                  </div>
+                  <p className="sub" style={{ fontSize: "0.78rem" }}>
+                    Transferências para este cartão na janela — o subtotal acima continua sendo só as compras.
+                  </p>
+                </div>
+              )}
               <p className="sub" style={{ fontSize: "0.78rem" }}>
                 Só o que tem este cartão marcado como conta entra. Comprar no cartão sem escolher
                 a conta deixa a despesa fora da fatura — e é a soma que confere com o app do banco.
@@ -568,6 +733,43 @@ export default function Recursos() {
             </>
           )}
         </div>
+      </Modal>
+      <Modal aberto={transfAberta} aoFechar={() => { setTransfAberta(false); setTransfEditando(null); }}
+        titulo={transfEditando
+          ? "Editar transferência"
+          : transfOrigem ? `Transferir de ${transfOrigem.banco} · ${transfOrigem.nome}` : "Transferir"}>
+        <form onSubmit={salvarTransferencia} className="form">
+          <div className="sub" style={{ fontSize: "0.82rem" }}>
+            De: <strong>{(transfOrigem ? `${transfOrigem.banco} — ${transfOrigem.nome}`
+              : transfEditando ? transfEditando.origem_nome : "—")}</strong>
+          </div>
+          <label>Para
+            <select value={tfDestino ?? ""} required
+              onChange={(e) => setTfDestino(e.target.value ? Number(e.target.value) : null)}>
+              <option value="">— escolha a conta de destino —</option>
+              {(dados?.itens ?? [])
+                .filter((c) => c.ativa && c.id !== (transfEditando?.conta_origem_id ?? transfOrigem?.id))
+                .map((c) => <option key={c.id} value={c.id}>{c.banco} — {c.nome}{c.tipo === "cartao" ? " (quitação)" : ""}</option>)}
+            </select>
+          </label>
+          <label>Valor
+            <input value={tfValor} onChange={(e) => setTfValor(e.target.value)} required
+              inputMode="decimal" placeholder="250,00" autoFocus />
+          </label>
+          <label>Data
+            <input type="date" value={tfData} required
+              onChange={(e) => { if (e.target.value) setTfData(e.target.value); }} />
+          </label>
+          <label>Descrição (opcional)
+            <input value={tfDesc} onChange={(e) => setTfDesc(e.target.value)}
+              placeholder="pagamento da fatura, reserva…" />
+          </label>
+          <p className="sub" style={{ fontSize: "0.78rem" }}>
+            Isto não entra como despesa nem receita — só muda dinheiro de uma conta sua para
+            outra. Pagando um cartão, vira a quitação que aparece na fatura dele.
+          </p>
+          <button className="btn btn-primario" type="submit">{transfEditando ? "Salvar" : "Registrar"}</button>
+        </form>
       </Modal>
     </>
   );
