@@ -141,6 +141,23 @@ def aplicar_lote(body: LoteIn, db: sqlite3.Connection = Depends(get_db, scope="f
                         + ", ".join(c["item"] for c in conflitos)
                         + ". Recarregue a busca e repita.", conflitos=conflitos)
 
+    # Desdobramento (migration 022): o lote só toca categoria, data e forma —
+    # e em FILHO isso é edição normal. No PAI desdobrado seria mexer num
+    # contêiner invisível: data mudada nele não muda os filhos, e o resultado
+    # é um grupo meio-editado que ninguém consegue reconciliar na tela. Recusa
+    # com explicação, mantendo o fail-closed do resto do lote.
+    variaveis_ids = [i.id for i in body.itens if i.tabela == "variavel"]
+    if variaveis_ids:
+        marcadores = ", ".join("?" * len(variaveis_ids))
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — só a lista de "?" é interpolada; os ids vão em parâmetros
+        pais = [f"variavel #{r['id']}" for r in db.execute(
+            f"SELECT id FROM lancamentos_variaveis WHERE desdobrado = 1 AND id IN ({marcadores})",
+            variaveis_ids)]
+        if pais:
+            return _recusar(422, "Lançamento desdobrado não entra em lote — é contêiner das "
+                              "parcelas: edite cada parcela (↳) individualmente",
+                            desdobrados=pais)
+
     if body.alteracoes.categoria_id is not None:
         if not db.execute("SELECT 1 FROM categorias WHERE id = ?",
                           (body.alteracoes.categoria_id,)).fetchone():

@@ -48,6 +48,9 @@ def gastos_do_mes(
     if ate:
         where += " AND l.data <= ?"
         params.append(ate)
+    # `desdobrado = 0` (migration 022): o pai virou contêiner e o valor que ele
+    # guardava mora agora nos filhos — contar os dois dobraria o gasto da
+    # régua, e orçamento é justamente onde dobro é dinheiro falso na tela.
     return {
         r["categoria_id"]: r["t"]
         # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — where são cláusulas fixas com "?"; competência e data vão em params
@@ -55,7 +58,7 @@ def gastos_do_mes(
             f"""SELECT l.categoria_id, SUM(l.valor_cents) t
                FROM lancamentos_variaveis l
                JOIN orcamentos o ON o.categoria_id = l.categoria_id
-               WHERE {where}
+               WHERE l.desdobrado = 0 AND {where}
                GROUP BY l.categoria_id""",
             params,
         )
@@ -109,7 +112,8 @@ def sobras_acumuladas(db: sqlite3.Connection, competencia: str) -> dict[int, int
             """SELECT COALESCE(SUM(l.valor_cents), 0) t
                FROM lancamentos_variaveis l
                JOIN orcamentos o ON o.categoria_id = l.categoria_id
-               WHERE l.categoria_id = ?
+               WHERE l.desdobrado = 0
+                 AND l.categoria_id = ?
                  AND substr(l.data, 1, 7) >= ?
                  AND substr(l.data, 1, 7) < ?""",
             (r["categoria_id"], r["desde"], competencia),

@@ -47,7 +47,7 @@ def historico(
     )
     variaveis = por_mes(
         "SELECT substr(data, 1, 7) m, SUM(valor_cents) t FROM lancamentos_variaveis "
-        "WHERE substr(data, 1, 7) BETWEEN ? AND ? GROUP BY m"
+        "WHERE desdobrado = 0 AND substr(data, 1, 7) BETWEEN ? AND ? GROUP BY m"
     )
     fixas = por_mes(
         "SELECT competencia m, SUM(valor_cents) t FROM lancamentos_fixos "
@@ -77,7 +77,7 @@ def historico(
                         SUM(l.valor_cents) t
                  FROM lancamentos_variaveis l
                  LEFT JOIN categorias c ON c.id = l.categoria_id
-                 WHERE substr(l.data, 1, 7) BETWEEN ? AND ?
+                 WHERE l.desdobrado = 0 AND substr(l.data, 1, 7) BETWEEN ? AND ?
                  GROUP BY m, l.categoria_id
                  UNION ALL
                  SELECT l.competencia m, cf.categoria_id, c.nome, c.cor,

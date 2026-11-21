@@ -271,8 +271,12 @@ def reconciliacao(competencia: str, db: sqlite3.Connection = Depends(get_db, sco
     entradas = db.execute(
         "SELECT COALESCE(SUM(valor_cents), 0) t FROM entradas WHERE data LIKE ?", (prefixo,)
     ).fetchone()["t"]
+    # `desdobrado = 0` (migration 022): o pai desdobrado virou contêiner e seu
+    # valor já mora nos filhos — contá-lo aqui explicaria duas vezes o mesmo
+    # gasto, e a reconciliação é justamente a conta que não pode duplicar nada.
     variaveis = db.execute(
-        "SELECT COALESCE(SUM(valor_cents), 0) t FROM lancamentos_variaveis WHERE data LIKE ?", (prefixo,)
+        "SELECT COALESCE(SUM(valor_cents), 0) t FROM lancamentos_variaveis "
+        "WHERE data LIKE ? AND desdobrado = 0", (prefixo,)
     ).fetchone()["t"]
     fixas = db.execute(
         "SELECT COALESCE(SUM(valor_cents), 0) t FROM lancamentos_fixos "
@@ -313,13 +317,18 @@ def _janela_fatura(competencia: str, fechamento_dia: int) -> tuple[str, str]:
 
 @router.get("/{conta_id}/fatura")
 def fatura(conta_id: int, competencia: str, db: sqlite3.Connection = Depends(get_db, scope="function")):
-    """Fatura do cartão na competência: a janela, as compras e o total.
+    """Fatura do cartão na competência: a janela, as compras, os pagamentos e o total.
 
     Só leitura derivada — nada aqui é gravado (mesma regra do saldo: corrigir um
-    lançamento muda a fatura sem que ninguém precise recalcular nada). O
-    pagamento da fatura em si NÃO é desta entrega: ainda não existe
-    transferência entre contas, e inventar um lançamento de 'pagamento de
-    fatura' duplicaria o que as compras já dizem no eixo de fluxo.
+    lançamento muda a fatura sem que ninguém precise recalcular nada).
+
+    `pagamentos` (migration 022) é a quitação: transferências cujo DESTINO é
+    este cartão, na mesma janela das compras. É campo ADITIVO e o
+    `subtotal_cents` continua sendo SÓ compras — o pagamento não é gasto, é o
+    dinheiro saindo de outra conta para cobrir os gastos; misturá-lo no
+    subtotal dobraria a despesa na soma de qualquer consumidor. O que a tela
+    mostra é o contraste entre os dois: quanto a fatura é, e quanto já foi
+    pago dela.
 
     Datas comparadas como texto: `data` é ISO e o recorte por prefixo/inclusiva
     funciona igual ao resto do app.
@@ -349,8 +358,22 @@ def fatura(conta_id: int, competencia: str, db: sqlite3.Connection = Depends(get
                       c.nome AS categoria_nome
                FROM lancamentos_variaveis l
                LEFT JOIN categorias c ON c.id = l.categoria_id
-               WHERE l.conta_id = ? AND l.data >= ? AND l.data <= ?
+               WHERE l.conta_id = ? AND l.data >= ? AND l.data <= ? AND l.desdobrado = 0
                ORDER BY l.data, l.id""",
+            (conta_id, inicio, fim),
+        )
+    ]
+    # Quitações na MESMA janela das compras: pagamento registrado fora dela não
+    # aparece aqui — a régua dos dois é o mês da fatura no app do banco, e
+    # mover um dos lados inventaria uma conta que ninguém consegue conferir.
+    pagamentos = [
+        dict(r) for r in db.execute(
+            """SELECT t.id, t.valor_cents, t.data, t.descricao,
+                      co.banco || ' — ' || co.nome AS origem_nome
+               FROM transferencias t
+               JOIN contas_bancarias co ON co.id = t.conta_origem_id
+               WHERE t.conta_destino_id = ? AND t.data >= ? AND t.data <= ?
+               ORDER BY t.data, t.id""",
             (conta_id, inicio, fim),
         )
     ]
@@ -362,6 +385,9 @@ def fatura(conta_id: int, competencia: str, db: sqlite3.Connection = Depends(get
         "janela": {"inicio": inicio, "fim": fim},
         "compras": compras,
         "subtotal_cents": sum(i["valor_cents"] for i in compras),
+        # ADITIVO (migration 022): consumidores antigos ignoram os dois campos.
+        "pagamentos": pagamentos,
+        "pagamentos_cents": sum(i["valor_cents"] for i in pagamentos),
         # Data de pagar desta competência (clamp de dia 31 incluso), None se o
         # cartão histórico não tem vencimento cadastrado.
         "vencimento": vencimento(competencia, conta["vencimento_dia"])
@@ -474,12 +500,13 @@ def excluir(conta_id: int, db: sqlite3.Connection = Depends(get_db, scope="funct
     try:
         cur = db.execute("DELETE FROM contas_bancarias WHERE id = ?", (conta_id,))
     except sqlite3.IntegrityError:
-        # A migration 021 ligou lançamentos à conta SEM ON DELETE: a conta
-        # desapareceria e os lançamentos continuariam dizendo que saíram dela.
-        # Reatribuir (ou apagar) os lançamentos é decisão do dono — o app não
-        # decide por ele em silêncio, e arquivar existe exatamente para isso.
-        raise HTTPException(409, "Há lançamentos vinculados a esta conta — desvincule-os "
-                                 "na edição de cada lançamento ou arquive a conta em vez de excluir")
+        # A migration 021 ligou lançamentos à conta SEM ON DELETE (e a 022 fez
+        # o mesmo com as pontas das transferências): a conta desapareceria e os
+        # registros continuariam dizendo que saíram — ou viajaram — dela.
+        # Reatribuir (ou apagar) é decisão do dono — o app não decide por ele em
+        # silêncio, e arquivar existe exatamente para isso.
+        raise HTTPException(409, "Há lançamentos ou transferências vinculados a esta conta — "
+                                 "desvincule-os na edição de cada um ou arquive a conta em vez de excluir")
     if cur.rowcount == 0:
         raise HTTPException(404, "Conta não encontrada")
     return {"ok": True}

@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, brl, ehConflito } from "../api";
+import { api, brl, ehConflito, paraCents } from "../api";
 import AnexoCampo from "../components/AnexoCampo";
 import ContaSelect, { useContasAtivas } from "../components/ContaSelect";
-import { IcBusca, IcExcluirSerie, IcExportar, IcExtrair, IcFechar, IcVariaveis } from "../components/icones";
+import { IcBusca, IcExcluirSerie, IcExpandir, IcExportar, IcExtrair, IcFechar, IcMais, IcReativar, IcVariaveis } from "../components/icones";
+import Modal from "../components/Modal";
 import { useToast } from "../components/Toast";
 import { useAtualizacao, useCompetencia } from "../estado";
 import ValorHero from "../components/ValorHero";
 
 const ultimoDia = (comp: string) => new Date(Number(comp.slice(0, 4)), Number(comp.slice(5)), 0).getDate();
+
+// Limite do backend (DesdobrarIn): 2..10 parcelas. Espelhado aqui para a tela
+// não oferecer uma linha que o POST recusaria.
+const LINHAS_MAX = 10;
 
 type Variavel = {
   id: number;
@@ -24,8 +29,14 @@ type Variavel = {
   parcela_num: number | null;
   parcelas_total: number | null;
   parcelamento_versao: number | null;
+  // Desdobramento (migration 022): filho aponta o pai; o PAI desdobrado some
+  // das listagens, então a única porta visível para desfazer é um filho.
+  pai_id: number | null;
+  pai_descricao: string | null;
 };
 type Categoria = { id: number; nome: string; tipo: string };
+
+type LinhaDesdobrar = { valor: string; categoria: number | null; descricao: string };
 
 export default function Variaveis() {
   const toast = useToast();
@@ -162,6 +173,72 @@ export default function Variaveis() {
     } catch (e) { aoFalhar(e); carregar(); }
   }
 
+  // ---------- desdobramento (migration 022) ----------
+  const [desdobrando, setDesdobrando] = useState<Variavel | null>(null);
+  const [linhas, setLinhas] = useState<LinhaDesdobrar[]>([]);
+
+  function abrirDesdobrar(i: Variavel) {
+    // Abre com duas metades iguais (o centavo ímpar fica na primeira): a soma
+    // já fecha quando o modal abre, e o trabalho é só ajustar a divisão.
+    const metade = Math.floor(i.valor_cents / 2);
+    const resto = i.valor_cents - metade;
+    const reais = (c: number) => (c / 100).toFixed(2).replace(".", ",");
+    setLinhas([
+      { valor: reais(resto), categoria: null, descricao: "" },
+      { valor: reais(metade), categoria: null, descricao: "" },
+    ]);
+    setDesdobrando(i);
+  }
+
+  /** null = alguma linha ilegível (o botão fica desabilitado, sem mentira na soma). */
+  const somaLinhas = useMemo(() => {
+    let total = 0;
+    for (const l of linhas) {
+      if (!l.valor.trim()) return null;
+      const c = paraCents(l.valor);
+      if (Number.isNaN(c)) return null;
+      total += c;
+    }
+    return total;
+  }, [linhas]);
+
+  function mudarLinha(idx: number, campo: Partial<LinhaDesdobrar>) {
+    setLinhas((ls) => ls.map((l, k) => (k === idx ? { ...l, ...campo } : l)));
+  }
+
+  async function salvarDesdobrar() {
+    if (!desdobrando || somaLinhas === null || somaLinhas !== desdobrando.valor_cents || linhas.length < 2) return;
+    try {
+      await api(`/variaveis/${desdobrando.id}/desdobrar`, {
+        method: "POST",
+        body: JSON.stringify({
+          parcelas: linhas.map((l) => ({
+            valor_cents: paraCents(l.valor),
+            categoria_id: l.categoria,
+            descricao: l.descricao.trim() || null,
+          })),
+        }),
+        headers: { "If-Match": String(desdobrando.versao) },
+      });
+      toast(`Desdobrado em ${linhas.length} parcelas.`);
+      setDesdobrando(null);
+      atualizar();
+    } catch (e) { aoFalhar(e); }
+  }
+
+  async function desfazerDesdobramento(i: Variavel) {
+    if (i.pai_id == null) return;
+    if (!confirm(`Desfazer o desdobramento de "${i.pai_descricao ?? "lançamento original"}"?\n\n`
+      + "As parcelas (↳) desta divisão são apagadas e o lançamento original volta à lista "
+      + "com o valor que tinha antes do desdobramento.")) return;
+    try {
+      const r = await api<{ filhos_removidos: number }>(`/variaveis/${i.pai_id}/desfazer-desdobramento`,
+        { method: "POST" });
+      toast(`Desdobramento desfeito: ${r.filhos_removidos} parcela(s) removida(s), original restaurado.`);
+      atualizar();
+    } catch (e) { aoFalhar(e); }
+  }
+
   return (
     <>
       <div className="visao-hero" style={{ marginBottom: "26px" }}>
@@ -207,9 +284,17 @@ export default function Variaveis() {
                   <td>{new Date(i.data + "T00:00").toLocaleDateString("pt-BR")}</td>
                   <td>
                     <span style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem" }}>
+                      {i.pai_id != null && (
+                        <span aria-hidden title="Parcela de um desdobramento" style={{ opacity: 0.7 }}>↳</span>
+                      )}
                       <IcVariaveis /> {i.descricao}
                       {i.parcela_num != null && (
                         <span className="chip" title={`Parcela ${i.parcela_num} de ${i.parcelas_total}`}>{i.parcela_num}/{i.parcelas_total}</span>
+                      )}
+                      {i.pai_id != null && i.pai_descricao && (
+                        <span className="chip" title={`Desdobramento de: ${i.pai_descricao}`}>
+                          {i.pai_descricao.length > 22 ? `${i.pai_descricao.slice(0, 22)}…` : i.pai_descricao}
+                        </span>
                       )}
                       {pendente && <span className="chip">pendente</span>}
                     </span>
@@ -237,6 +322,16 @@ export default function Variaveis() {
                   <td className="num negativo">{brl(i.valor_cents)}</td>
                   <td>{pendente ? null : <AnexoCampo anexoId={i.anexo_id} onChange={(a) => definirAnexo(i.id, a, i.versao)} />}</td>
                   <td style={{ whiteSpace: "nowrap" }}>
+                    {!pendente && i.pai_id == null && i.valor_cents > 0 && (
+                      <button className="btn btn-icone" onClick={() => abrirDesdobrar(i)}
+                        aria-label="Desdobrar em parcelas"
+                        title="Desdobrar em parcelas (a soma tem de bater com o valor original)"><IcExpandir /></button>
+                    )}
+                    {!pendente && i.pai_id != null && (
+                      <button className="btn btn-icone" onClick={() => desfazerDesdobramento(i)}
+                        aria-label="Desfazer desdobramento"
+                        title="Desfazer desdobramento — apaga as parcelas e restaura o lançamento original"><IcReativar /></button>
+                    )}
                     {!pendente && (
                       <button className="btn btn-icone btn-perigo" onClick={() => excluir(i)}
                         aria-label={i.parcelamento_id != null ? "Excluir esta parcela" : "Excluir"}
@@ -253,6 +348,61 @@ export default function Variaveis() {
           </table>
         </div>
       )}
+
+      <Modal aberto={!!desdobrando} aoFechar={() => setDesdobrando(null)}
+        titulo={desdobrando ? `Desdobrar — ${desdobrando.descricao}` : ""}>
+        {desdobrando && (
+          <div className="form">
+            <p className="sub" style={{ fontSize: "0.82rem" }}>
+              Divide este gasto em parcelas que somam exatamente {brl(desdobrando.valor_cents)}. Cada
+              parcela entra como lançamento normal (↳ na lista), editável e recategorizável. Categoria
+              em “Herdar” mantém a do original.
+            </p>
+            {linhas.map((l, idx) => (
+              <div key={idx} className="linha-form" style={{ gap: "0.5rem", alignItems: "center" }}>
+                <input aria-label={`Valor da parcela ${idx + 1}`} value={l.valor}
+                  onChange={(e) => mudarLinha(idx, { valor: e.target.value })}
+                  inputMode="decimal" placeholder="0,00" style={{ width: "7rem", flex: "0 0 auto" }} />
+                <select aria-label={`Categoria da parcela ${idx + 1}`} value={l.categoria ?? ""}
+                  onChange={(e) => mudarLinha(idx, { categoria: e.target.value ? Number(e.target.value) : null })}
+                  style={{ flex: "0 0 auto", padding: "0.35rem 0.5rem", fontSize: "0.82rem" }}>
+                  <option value="">Herdar categoria</option>
+                  {categorias.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
+                </select>
+                <input aria-label={`Descrição da parcela ${idx + 1}`} value={l.descricao}
+                  onChange={(e) => mudarLinha(idx, { descricao: e.target.value })}
+                  placeholder="Descrição (opcional)" style={{ flex: 1, minWidth: 0 }} />
+                <button type="button" className="btn btn-icone btn-perigo"
+                  aria-label={`Remover parcela ${idx + 1}`} title="Remover esta linha"
+                  disabled={linhas.length <= 2}
+                  onClick={() => setLinhas((ls) => ls.filter((_, k) => k !== idx))}><IcFechar /></button>
+              </div>
+            ))}
+            {linhas.length < LINHAS_MAX && (
+              <button type="button" className="btn" style={{ alignSelf: "flex-start" }}
+                onClick={() => setLinhas((ls) => [...ls, { valor: "0,00", categoria: null, descricao: "" }])}>
+                <IcMais /> Adicionar parcela
+              </button>
+            )}
+            <div className="num" style={{ fontSize: "1.05rem" }}>
+              Soma: {somaLinhas === null ? "—" : brl(somaLinhas)} · original {brl(desdobrando.valor_cents)}
+              {somaLinhas !== null && somaLinhas !== desdobrando.valor_cents && (
+                <span className="sub" style={{ fontSize: "0.8rem", marginLeft: "0.4rem" }}>
+                  {somaLinhas < desdobrando.valor_cents
+                    ? `faltam ${brl(desdobrando.valor_cents - somaLinhas)}`
+                    : `sobram ${brl(somaLinhas - desdobrando.valor_cents)}`}
+                </span>
+              )}
+            </div>
+            <button className="btn btn-primario" onClick={salvarDesdobrar}
+              disabled={somaLinhas === null || somaLinhas !== desdobrando.valor_cents || linhas.length < 2}
+              title={somaLinhas !== desdobrando.valor_cents
+                ? "A soma das parcelas precisa bater exatamente com o valor original" : undefined}>
+              Desdobrar em {linhas.length} parcelas
+            </button>
+          </div>
+        )}
+      </Modal>
     </>
   );
 }
