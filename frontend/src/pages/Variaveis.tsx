@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, brl, ehConflito } from "../api";
 import AnexoCampo from "../components/AnexoCampo";
+import ContaSelect, { useContasAtivas } from "../components/ContaSelect";
 import { IcBusca, IcExcluirSerie, IcExportar, IcExtrair, IcFechar, IcVariaveis } from "../components/icones";
 import { useToast } from "../components/Toast";
 import { useAtualizacao, useCompetencia } from "../estado";
@@ -17,6 +18,8 @@ type Variavel = {
   forma_pagamento: string | null;
   anexo_id: number | null;
   categoria_id: number | null;
+  conta_id: number | null;
+  conta_nome: string | null;
   parcelamento_id: number | null;
   parcela_num: number | null;
   parcelas_total: number | null;
@@ -30,6 +33,7 @@ export default function Variaveis() {
   const { versao, atualizar } = useAtualizacao();
   const [itens, setItens] = useState<Variavel[]>([]);
   const [categorias, setCategorias] = useState<Categoria[]>([]);
+  const contas = useContasAtivas();
   const [total, setTotal] = useState(0);
   const [busca, setBusca] = useState("");
   const [erro, setErro] = useState<string | null>(null);
@@ -143,6 +147,21 @@ export default function Variaveis() {
     } catch (e) { aoFalhar(e); carregar(); }
   }
 
+  /** Vínculo conta × lançamento (migration 021). Sem pergunta de grupo: ao
+   *  contrário da categoria, conta é por parcela — cada mês sai de um
+   *  instrumento possível, e trocar o cartão de um único mês é legítimo. */
+  async function definirConta(item: Variavel, contaId: number | null) {
+    const escolhida = contaId == null ? null : contas.find((c) => c.id === contaId) ?? null;
+    setItens((l) => l.map((i) => (i.id === item.id
+      ? { ...i, conta_id: contaId, conta_nome: escolhida?.nome ?? null }
+      : i)));
+    try {
+      await api(`/variaveis/${item.id}`,
+        { method: "PATCH", body: JSON.stringify({ conta_id: contaId }), headers: { "If-Match": String(item.versao) } });
+      atualizar();
+    } catch (e) { aoFalhar(e); carregar(); }
+  }
+
   return (
     <>
       <div className="visao-hero" style={{ marginBottom: "26px" }}>
@@ -179,7 +198,7 @@ export default function Variaveis() {
       ) : (
         <div className="tabela-lisa">
           <table>
-            <thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th>Forma</th><th>Valor</th><th>Comprovante</th><th></th></tr></thead>
+            <thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th>Conta</th><th>Forma</th><th>Valor</th><th>Comprovante</th><th></th></tr></thead>
             <tbody>
               {filtrados.map((i) => {
                 const pendente = i.id < 0;
@@ -202,6 +221,17 @@ export default function Variaveis() {
                       <option value="">—</option>
                       {categorias.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
                     </select>
+                  </td>
+                  <td>
+                    {i.conta_id != null && !contas.some((c) => c.id === i.conta_id) ? (
+                      // Conta arquivada: o nome veio na listagem, e some do
+                      // seletor (que oferece só as ativas). Mostra em texto —
+                      // desvincular às cegas seria pior que não mostrar nada.
+                      <span className="chip" title="Conta arquivada">{i.conta_nome ?? "arquivada"}</span>
+                    ) : (
+                      <ContaSelect contas={contas} value={i.conta_id} disabled={pendente}
+                        onChange={(c) => definirConta(i, c)} ariaLabel={`Conta de ${i.descricao}`} />
+                    )}
                   </td>
                   <td>{i.forma_pagamento && <span className="chip">{i.forma_pagamento}</span>}</td>
                   <td className="num negativo">{brl(i.valor_cents)}</td>
