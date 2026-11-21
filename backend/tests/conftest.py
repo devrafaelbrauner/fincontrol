@@ -46,7 +46,11 @@ TABELAS_MOVIMENTO = (
     "lancamentos_variaveis", "parcelamentos", "compromissos",
     "lancamentos_fixos", "contas_fixas", "entradas",
     "metas_aportes", "metas_itens", "metas",
-    "orcamentos", "saldos_conta", "contas_bancarias",
+    "orcamentos",
+    # Importador grava o lote em importacoes com FK para conta; filho precisa
+    # sair ANTES da conta (mesma disciplina das outras FKs abaixo).
+    "importacoes",
+    "saldos_conta", "contas_bancarias",
     "lembretes_enviados", "push_subscriptions", "insights_cache",
     "conversa_mensagens",
     # Regras reescrevem lançamento na criação: quem afirme algo global sobre
