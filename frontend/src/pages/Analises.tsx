@@ -12,7 +12,14 @@ import {
 
 type Categoria = { id: number; versao: number; nome: string; tipo: string; cor: string | null; ativa: number };
 type Variavel = { valor_cents: number; categoria_id: number | null; forma_pagamento: string | null };
-type Orcamento = { categoria_id: number; versao: number; nome: string; cor: string | null; limite_cents: number; gasto_cents: number };
+type Orcamento = {
+  categoria_id: number; versao: number; nome: string; cor: string | null;
+  limite_cents: number; gasto_cents: number;
+  // Rollover (herdar sobra): `disponivel_cents` já vem pronto do servidor —
+  // limite + sobra dos meses anteriores com orçamento. Opcionais porque o
+  // cache offline pode servir a resposta anterior à migration 020.
+  rollover?: number; sobra_anterior_cents?: number; disponivel_cents?: number;
+};
 
 const corOrcamento = (pct: number) => (pct >= 100 ? "var(--negative)" : pct >= 80 ? "var(--warning)" : "var(--positive)");
 
@@ -104,6 +111,7 @@ export default function Analises() {
   const [orcamentos, setOrcamentos] = useState<Orcamento[]>([]);
   const [orcCategoria, setOrcCategoria] = useState("");
   const [orcValor, setOrcValor] = useState("");
+  const [orcRollover, setOrcRollover] = useState(false);
 
   // Trocar período/competência com resposta anterior ainda em voo: a última
   // requisição disparada é a única que pode escrever no estado — sem isto, a
@@ -224,11 +232,14 @@ export default function Analises() {
     try {
       await api(`/orcamentos/${orcCategoria}`, {
         method: "PUT",
-        body: JSON.stringify({ limite_cents: cents }),
+        // `rollover` SEMPRE vai no corpo: o checkbox na tela é o estado da
+        // flag, e omiti-lo significaria "não mexi" para o servidor — que é
+        // exatamente o que NÃO se quer de um formulário que mostra a caixa.
+        body: JSON.stringify({ limite_cents: cents, rollover: orcRollover }),
         ...(existente ? { headers: { "If-Match": String(existente.versao) } } : {}),
       });
       toast("Orçamento definido.");
-      setOrcCategoria(""); setOrcValor("");
+      setOrcCategoria(""); setOrcValor(""); setOrcRollover(false);
       atualizar();
     } catch (err) { aoFalhar(err); }
   }
@@ -362,13 +373,25 @@ export default function Analises() {
         <div className="legenda" style={{ gap: "0.8rem", margin: "0.75rem 0" }}>
           {orcamentos.length === 0 && <span className="sub">Nenhum orçamento definido ainda.</span>}
           {orcamentos.map((o) => {
-            const pct = (o.gasto_cents / o.limite_cents) * 100;
+            const herdando = o.rollover === 1;
+            // Base da régua: com rollover é o DISPONÍVEL (limite + sobra);
+            // sem, o limite de sempre. Os opcionais do tipo cobrem cache
+            // anterior à migration 020 — cai no limite, como antes.
+            const sobra = o.sobra_anterior_cents ?? 0;
+            const base = herdando ? o.disponivel_cents ?? o.limite_cents : o.limite_cents;
+            // Disponível ≤ 0 (sobra negativa maior que o limite) não é
+            // divisão: qualquer gasto já passou de tudo. Barra vermelha cheia.
+            const pct = base > 0 ? (o.gasto_cents / base) * 100 : o.gasto_cents > 0 ? 100 : 0;
             return (
               <div key={o.categoria_id}>
                 <div className="item" style={{ marginBottom: "0.25rem" }}>
                   <span className="ponto" style={{ background: corOrcamento(pct) }} />
                   <span>{o.nome}</span>
-                  <span className="pct num">{brl(o.gasto_cents)} de {brl(o.limite_cents)} · {Math.round(pct)}%</span>
+                  <span className="pct num" title={herdando ? `Limite ${brl(o.limite_cents)} + sobra herdada` : undefined}>
+                    {herdando
+                      ? <>Gasto {brl(o.gasto_cents)} · Disponível: {brl(base)} (inclui sobra {brl(sobra)}) · {Math.round(pct)}%</>
+                      : <>{brl(o.gasto_cents)} de {brl(o.limite_cents)} · {Math.round(pct)}%</>}
+                  </span>
                   <button className="anexo-remover" onClick={() => removerOrcamento(o)} aria-label={`Remover orçamento de ${o.nome}`}><IcFechar width={15} height={15} /></button>
                 </div>
                 <div className="progresso"><i style={{ width: `${Math.min(pct, 100)}%`, background: corOrcamento(pct) }} /></div>
@@ -377,7 +400,14 @@ export default function Analises() {
           })}
         </div>
         <form onSubmit={definirOrcamento} className="linha-form">
-          <select value={orcCategoria} onChange={(e) => setOrcCategoria(e.target.value)} aria-label="Categoria do orçamento" style={{ flex: "1 1 160px" }}>
+          <select value={orcCategoria} aria-label="Categoria do orçamento" style={{ flex: "1 1 160px" }}
+            onChange={(e) => {
+              setOrcCategoria(e.target.value);
+              // Editar um orçamento existente começa com o rollover dele na
+              // caixa — senão o formulário "reescreveria" a flag calado.
+              const ex = orcamentos.find((x) => x.categoria_id === Number(e.target.value));
+              setOrcRollover(ex?.rollover === 1);
+            }}>
             <option value="">Categoria…</option>
             {/* Desativada com orçamento continua editável: o limite dela segue
                 vivo na lista e no push — sem isto dava para remover, mas não
@@ -390,6 +420,10 @@ export default function Analises() {
           </select>
           <input placeholder="Limite mensal (R$)" inputMode="decimal" value={orcValor} onChange={(e) => setOrcValor(e.target.value)}
             aria-label="Limite mensal em reais" style={{ flex: "1 1 140px" }} />
+          <label className="item" style={{ gap: "0.4rem" }} title="Meses com sobra (ou estouro) passam o saldo para o mês seguinte, estilo envelope">
+            <input type="checkbox" checked={orcRollover} onChange={(e) => setOrcRollover(e.target.checked)} />
+            herdar sobra (rollover)
+          </label>
           <button className="btn btn-primario" type="submit">Definir</button>
         </form>
       </section>

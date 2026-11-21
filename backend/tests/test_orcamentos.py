@@ -280,3 +280,118 @@ def test_push_dispara_quando_a_parcela_vence(db, enviados):
 
     lembretes.enviar_lembretes(db, date(2026, 8, 25))
     assert [e["titulo"] for e in enviados] == ["Orçamento estourado"]
+
+
+# ---------- rollover ----------
+#
+# Herdar sobra (migration 020): para categoria com rollover=1, o mês corrente
+# ganha a sobra de cada mês ANTERIOR em que o orçamento já existia. Como o
+# banco guarda UM limite válido todo mês (sem grade por mês), o que delimita
+# "meses com orçamento" é o `criado_em` da linha — e o limite usado na conta
+# é o atual, não o que vigorava lá atrás (decisão documentada em
+# `sobras_acumuladas`).
+
+def orcamento(db, categoria_id, limite, *, rollover=1, criado_em="2026-06-01 09:00:00"):
+    """Insere direto para controlar `criado_em` — pelo PUT seria 'agora'."""
+    db.execute(
+        "INSERT INTO orcamentos (categoria_id, limite_cents, rollover, criado_em) VALUES (?, ?, ?, ?)",
+        (categoria_id, limite, rollover, criado_em),
+    )
+    db.commit()
+
+
+def item(autenticado, categoria_id, competencia):
+    lista = autenticado.get("/api/orcamentos", params={"competencia": competencia}).json()
+    (o,) = [x for x in lista if x["categoria_id"] == categoria_id]
+    return o
+
+
+def test_rollover_soma_a_sobra_dos_meses_anteriores(db, autenticado):
+    """2 meses de história: junho sobrou 20k, julho sobrou 40k → 60k herdados.
+
+    Agosto (a competência pedida) tem gasto próprio e ele NÃO entra na sobra:
+    rollover olha só para trás; o mês corrente é o `gasto_cents` de sempre.
+    """
+    m = cat(db, "Mercado rol")
+    orcamento(db, m, 50_000, criado_em="2026-06-01 09:00:00")
+    gasto(db, m, 30_000, data="2026-06-10")
+    gasto(db, m, 10_000, data="2026-07-20")
+    gasto(db, m, 15_000, data="2026-08-05")
+
+    o = item(autenticado, m, "2026-08")
+    assert o["rollover"] == 1
+    assert o["sobra_anterior_cents"] == 60_000
+    assert o["limite_cents"] == 50_000
+    assert o["disponivel_cents"] == 110_000
+    assert o["gasto_cents"] == 15_000
+
+
+def test_rollover_mes_antes_do_orcamento_nao_conta(db, autenticado):
+    """Abril teve gasto de 40k SEM orçamento cadastrado: some da conta.
+
+    O orçamento nasce em maio — e o mês do `criado_em` já conta, com gasto
+    zero: sobra de maio é o limite inteiro. Na competência de criação a
+    sobra ainda é zero (não há mês anterior orçado).
+    """
+    m = cat(db, "Lazer rol")
+    orcamento(db, m, 50_000, criado_em="2026-05-10 08:00:00")
+    gasto(db, m, 40_000, data="2026-04-15")  # antes de existir limite
+
+    assert item(autenticado, m, "2026-05")["sobra_anterior_cents"] == 0
+    o = item(autenticado, m, "2026-06")
+    assert o["sobra_anterior_cents"] == 50_000  # maio inteiro, gasto zero
+    assert o["disponivel_cents"] == 100_000
+
+
+def test_rollover_carrega_sobra_negativa_e_disponivel_pode_ser_negativo(db, autenticado):
+    """Estouro de junho (70k além do limite) vira buraco em julho.
+
+    Disponível negativo é o comportamento do Actual, e é de propósito:
+    clampar em zero esconderia exatamente o número que precisa ser visto.
+    """
+    m = cat(db, "Cartão rol")
+    orcamento(db, m, 50_000, criado_em="2026-06-01 09:00:00")
+    gasto(db, m, 120_000, data="2026-06-30")
+
+    o = item(autenticado, m, "2026-07")
+    assert o["sobra_anterior_cents"] == -70_000
+    assert o["disponivel_cents"] == -20_000
+
+
+def test_categoria_sem_rollover_e_imune_a_sobras(db, autenticado):
+    """rollover=0: sobra 0 e disponível = limite, por pior que foi o mês anterior."""
+    com_rol, sem_rol = cat(db, "Com rol"), cat(db, "Sem rol")
+    orcamento(db, com_rol, 50_000, rollover=1)
+    orcamento(db, sem_rol, 50_000, rollover=0)
+    gasto(db, com_rol, 80_000, data="2026-06-15")
+    gasto(db, sem_rol, 80_000, data="2026-06-15")
+
+    a, b = item(autenticado, com_rol, "2026-07"), item(autenticado, sem_rol, "2026-07")
+    assert (a["sobra_anterior_cents"], a["disponivel_cents"]) == (-30_000, 20_000)
+    assert (b["rollover"], b["sobra_anterior_cents"], b["disponivel_cents"]) == (0, 0, 50_000)
+
+
+def test_get_continua_com_os_campos_antigos(db, autenticado):
+    """Retrocompatibilidade: campos novos, nada removido — cliente velho lê o de sempre."""
+    m = cat(db, "Mercado compat")
+    orcamento(db, m, 50_000, rollover=1)
+    gasto(db, m, 10_000, data="2026-08-03")  # dentro da competência pedida
+
+    o = item(autenticado, m, "2026-08")
+    assert {"categoria_id", "nome", "cor", "limite_cents", "gasto_cents", "versao"} <= set(o)
+    assert {"rollover", "sobra_anterior_cents", "disponivel_cents"} <= set(o)
+    assert o["gasto_cents"] == 10_000  # contagem de gasto não mudou
+
+
+def test_put_de_rollover_liga_desliga_e_omitido_preserva(db, autenticado):
+    m = cat(db, "Mercado put rol")
+    assert autenticado.put(f"/api/orcamentos/{m}", json={"limite_cents": 50_000, "rollover": True}).status_code == 200
+    assert item(autenticado, m, "2026-08")["rollover"] == 1
+
+    # PUT antigo (sem o campo) mexe só no limite e não desliga a herança:
+    autenticado.put(f"/api/orcamentos/{m}", json={"limite_cents": 60_000})
+    o = item(autenticado, m, "2026-08")
+    assert (o["rollover"], o["limite_cents"], o["disponivel_cents"]) == (1, 60_000, 60_000)
+
+    autenticado.put(f"/api/orcamentos/{m}", json={"limite_cents": 60_000, "rollover": False})
+    assert item(autenticado, m, "2026-08")["rollover"] == 0
