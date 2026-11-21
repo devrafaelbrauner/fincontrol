@@ -11,6 +11,8 @@ Correções do code review (auth, If-Match da IA, offline, nativo).
 
 ### Adicionado
 
+- Rollover nos orçamentos (migration 020, estilo envelope do Actual Budget): categoria com "herdar sobra" liga o `rollover` por PUT, e o `GET /orcamentos?competencia=` passa a devolver também `rollover`, `sobra_anterior_cents` e `disponivel_cents` = limite + sobra dos meses ANTERIORES em que a categoria teve orçamento (meses antes do `criado_em` não contam; sobra negativa é carregada e o disponível pode ficar negativo, como no Actual; o gasto histórico usa a mesma contagem da listagem). PUT sem o campo não mexe na flag (retrocompatível, nada removido do GET). Análises: checkbox "herdar sobra (rollover)" no formulário e a linha mostra "Disponível: R$ X (inclui sobra R$ Y)"; Dashboard e barra do mês passam a correr contra o disponível. Push de orçamento continua julgando contra o LIMITE (rollover muda a régua da tela, não o alarme).
+
 - Desktop (etapa 2): backend embutido como executável local (`backend/app/desktop.py`, PyInstaller onedir sem UPX via `backend/desktop.spec`). Recebe os segredos e o token numa linha JSON no stdin (nunca no env, argv ou log), escuta só em `127.0.0.1`, sai quando o stdin fecha e copia o banco para `backups/pre-migracao-<versão>-<carimbo>.db` (guarda 5) antes de migração pendente.
 - `release.yml`: Python 3.12 + PyInstaller geram o backend antes do `tauri build`, com smoke do `/api/health` e da saída no EOF do stdin.
 - `.gitattributes`: `frontend/index.html` sempre em LF, para o hash do script inline da CSP valer em checkout Windows.

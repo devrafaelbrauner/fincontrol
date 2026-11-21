@@ -1,0 +1,13 @@
+-- Rollover (estilo envelope do Actual Budget): sobra de um mês pode passar para o
+-- seguinte em vez de morrer no 31.
+--
+-- `rollover = 1` na categoria faz o "disponível" do mês deixar de ser o limite
+-- fixo e virar limite + sobra acumulada dos meses ANTERIORES em que a categoria
+-- teve orçamento cadastrado. Meses antes do `criado_em` do orçamento não existem
+-- para essa conta — não havia limite para sobrar.
+--
+-- A sobra pode ser NEGATIVA (mês que estourou cria buraco nos meses seguintes),
+-- e o disponível junto: não clampamos em zero. É o comportamento do Actual, e
+-- clampar esconderia justamente o número que a pessoa precisa ver para tapar o
+-- buraco.
+ALTER TABLE orcamentos ADD COLUMN rollover INTEGER NOT NULL DEFAULT 0;
