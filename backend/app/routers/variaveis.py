@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from ..db import get_db
 from ..regras import aplicar_regras
 from ..util import DataFiltro, DataISO, conferir_versao, somar_meses, vencimento
+from .contas_bancarias import conferir_conta_lancamento
 
 router = APIRouter(prefix="/variaveis", tags=["variaveis"])
 
@@ -19,6 +20,10 @@ class VariavelIn(BaseModel):
     data: DataISO
     forma_pagamento: Literal["pix", "credito", "debito", "dinheiro", "boleto"] | None = None
     anexo_id: int | None = None
+    # Opcional (migration 021): de qual conta o gasto saiu. NULL = "não sei /
+    # sem conta" — a resposta honesta para lançamento histórico ou para quem
+    # não controla por conta.
+    conta_id: int | None = None
 
 
 class VariavelPatch(BaseModel):
@@ -28,6 +33,7 @@ class VariavelPatch(BaseModel):
     valor_cents: int | None = Field(default=None, ge=0)
     data: DataISO | None = None
     forma_pagamento: Literal["pix", "credito", "debito", "dinheiro", "boleto"] | None = None
+    conta_id: int | None = None
 
 
 @router.get("")
@@ -59,9 +65,11 @@ def listar(
         dict(r)
         # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — sql_where são cláusulas fixas com "?"; os valores vão em params
         for r in db.execute(
-            f"""SELECT l.*, p.parcelas AS parcelas_total, p.versao AS parcelamento_versao
+            f"""SELECT l.*, p.parcelas AS parcelas_total, p.versao AS parcelamento_versao,
+                       c.nome AS conta_nome
                 FROM lancamentos_variaveis l
                 LEFT JOIN parcelamentos p ON p.id = l.parcelamento_id
+                LEFT JOIN contas_bancarias c ON c.id = l.conta_id
                 WHERE {sql_where} ORDER BY l.data DESC, l.id DESC""",
             params,
         )
@@ -201,12 +209,17 @@ def criar(body: VariavelIn, db: sqlite3.Connection = Depends(get_db, scope="func
         "data": body.data,
         "forma_pagamento": body.forma_pagamento,
     })
+    # A conferência da conta roda DEPOIS das regras de propósito: se uma regra
+    # reescreve a forma para 'pix' numa compra de cartão, é o resultado final que
+    # tem de ser coerente — validar o corpo antes deixaria a contradição entrar
+    # no banco pela porta da automação.
+    conferir_conta_lancamento(db, body.conta_id, candidato["forma_pagamento"])
     try:
         cur = db.execute(
-            """INSERT INTO lancamentos_variaveis (descricao, categoria_id, valor_cents, data, forma_pagamento, anexo_id)
-               VALUES (?, ?, ?, ?, ?, ?)""",
+            """INSERT INTO lancamentos_variaveis (descricao, categoria_id, valor_cents, data, forma_pagamento, anexo_id, conta_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
             (candidato["descricao"], candidato["categoria_id"], candidato["valor_cents"],
-             candidato["data"], candidato["forma_pagamento"], body.anexo_id),
+             candidato["data"], candidato["forma_pagamento"], body.anexo_id, body.conta_id),
         )
     except sqlite3.IntegrityError:
         # Mesma regra do /parcelado: FK inexistente é erro do chamador, não 500.
@@ -221,6 +234,21 @@ def editar(lancamento_id: int, body: VariavelPatch, db: sqlite3.Connection = Dep
     campos = body.model_dump(exclude_unset=True)  # atualização parcial (anexo e/ou categoria)
     if not campos:
         raise HTTPException(400, "Nada para atualizar")
+    # Conta e forma se olham na diagonal: trocar a conta de um 'pix' existente
+    # para um cartão é a mesma contradição de mandar as duas no corpo. Daí
+    # conferir os valores FINAIS (o do corpo quando enviado, o gravado quando
+    # não) — o que entra no banco é o estado resultante, não o pedido.
+    if "conta_id" in campos or "forma_pagamento" in campos:
+        atual = db.execute(
+            "SELECT conta_id, forma_pagamento FROM lancamentos_variaveis WHERE id = ?",
+            (lancamento_id,),
+        ).fetchone()
+        if atual is None:
+            raise HTTPException(404, "Lançamento não encontrado")
+        conferir_conta_lancamento(
+            db, campos.get("conta_id", atual["conta_id"]),
+            campos.get("forma_pagamento", atual["forma_pagamento"]),
+        )
     sets = ", ".join(f"{c} = ?" for c in campos)
     try:
         cur = db.execute(

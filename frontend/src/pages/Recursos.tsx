@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import { api, brl, paraCents } from "../api";
+import { api, brl, competenciaAtual, paraCents } from "../api";
 import { IcArquivar, IcFechar, IcMais, IcReativar, IcRecursos } from "../components/icones";
 import Modal from "../components/Modal";
 import { useToast } from "../components/Toast";
@@ -10,6 +10,9 @@ type Conta = {
   banco: string;
   nome: string;
   ativa: boolean;
+  tipo: string;
+  fechamento_dia: number | null;
+  vencimento_dia: number | null;
   saldo_cents: number | null;
   saldo_anterior_cents: number | null;
   variacao_cents: number | null;
@@ -17,6 +20,38 @@ type Conta = {
   pct_do_total: number | null;
   atualizado_em: string | null;
   versao: number;
+};
+
+// Rótulos dos tipos da migration 021. Os VALORES são os do CHECK do schema —
+// trocar aqui sem trocar lá quebra na escrita, e é por isso que a lista vive
+// junto do resto do schema em vez de espiada de uma UI isolada.
+const TIPOS: [string, string][] = [
+  ["corrente", "Conta corrente"],
+  ["poupanca", "Poupança"],
+  ["cartao", "Cartão de crédito"],
+  ["dinheiro", "Dinheiro"],
+  ["outro", "Outro"],
+];
+const rotuloTipo = (t: string) => TIPOS.find(([v]) => v === t)?.[1] ?? t;
+
+type CompraFatura = {
+  id: number;
+  descricao: string;
+  valor_cents: number;
+  data: string;
+  forma_pagamento: string | null;
+  categoria_nome: string | null;
+};
+
+type Fatura = {
+  conta_id: number;
+  conta_nome: string;
+  competencia: string;
+  fechamento_dia: number;
+  janela: { inicio: string; fim: string };
+  compras: CompraFatura[];
+  subtotal_cents: number;
+  vencimento: string | null;
 };
 
 type Resumo = {
@@ -53,6 +88,12 @@ function dataHora(iso: string): string {
   return `${dia}/${m}/${a}${h ? ` ${h.slice(0, 5)}` : ""}`;
 }
 
+/** 'YYYY-MM-DD' → 'DD/MM/AAAA' por recorte de string: datas sem hora não têm
+ *  fuso, e `new Date` reinventaria o problema que `dataHora` acima já documenta. */
+function diaMes(iso: string): string {
+  return `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+}
+
 /** Variação com sinal explícito — "+" não sai do brl() e é o que diferencia
  *  ganho de perda numa lista lida de relance. */
 function Variacao({ cents, pct }: { cents: number | null; pct: number | null }) {
@@ -81,6 +122,16 @@ export default function Recursos() {
   const [banco, setBanco] = useState("");
   const [nome, setNome] = useState("");
   const [saldoInicial, setSaldoInicial] = useState("");
+  const [tipo, setTipo] = useState("corrente");
+  const [fechamento, setFechamento] = useState("");
+  const [vencimento, setVencimento] = useState("");
+
+  // Fatura do cartão: modal com mês próprio — a fatura que se consulta é a do
+  // ciclo do cartão, não a competência do topo do app (elas coincidem hoje e
+  // vão divergir na cabeça de quem olha a fatura de julho em agosto).
+  const [faturaConta, setFaturaConta] = useState<Conta | null>(null);
+  const [faturaComp, setFaturaComp] = useState(competenciaAtual());
+  const [fatura, setFatura] = useState<Fatura | null>(null);
 
   const [atualizando, setAtualizando] = useState<Conta | null>(null);
   const [modo, setModo] = useState<"total" | "delta">("total");
@@ -107,19 +158,50 @@ export default function Recursos() {
 
   async function criarConta(e: FormEvent) {
     e.preventDefault();
-    const corpo: Record<string, unknown> = { banco, nome };
+    const corpo: Record<string, unknown> = { banco, nome, tipo };
     if (saldoInicial.trim()) {
       const c = paraCents(saldoInicial);
       if (Number.isNaN(c)) { toast("Saldo inicial inválido.", "erro"); return; }
       corpo.saldo_inicial_cents = c;
     }
+    // Os dias só viajam com o cartão: mandar número solto em conta corrente é
+    // o 422 pronto do servidor — a tela nem oferece o campo fora do contexto.
+    if (tipo === "cartao") {
+      corpo.fechamento_dia = fechamento.trim() ? Number(fechamento) : null;
+      corpo.vencimento_dia = vencimento.trim() ? Number(vencimento) : null;
+    }
     try {
       await api("/contas-bancarias", { method: "POST", body: JSON.stringify(corpo) });
       toast("Conta cadastrada.");
       setBanco(""); setNome(""); setSaldoInicial(""); setNovaAberta(false);
+      setTipo("corrente"); setFechamento(""); setVencimento("");
       carregar();
     } catch (err) { toast((err as Error).message, "erro"); }
   }
+
+  // ---------- fatura do cartão ----------
+  function abrirFatura(c: Conta) {
+    setFatura(null);
+    setFaturaComp(competenciaAtual());
+    setFaturaConta(c);
+  }
+
+  function fecharFatura() {
+    setFaturaConta(null);
+    setFatura(null);
+  }
+
+  useEffect(() => {
+    if (!faturaConta) return;
+    let vivo = true;
+    // A busca refaz em cada troca de mês; `vivo` ignora a resposta que chegar
+    // depois de o modal fechar ou o mês mudar — a última tela ganha.
+    api<Fatura>(`/contas-bancarias/${faturaConta.id}/fatura?competencia=${faturaComp}`)
+      .then((r) => { if (vivo) setFatura(r); })
+      .catch((e) => { if (vivo) toast((e as Error).message, "erro"); });
+    return () => { vivo = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [faturaConta, faturaComp]);
 
   function abrirAtualizacao(c: Conta) {
     setAtualizando(c);
@@ -297,7 +379,15 @@ export default function Recursos() {
                   <strong style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
                     <IcRecursos /> {c.banco}
                   </strong>
-                  <div className="sub" style={{ fontSize: "0.82rem" }}>{c.nome}</div>
+                  <div className="sub" style={{ fontSize: "0.82rem", display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
+                    {c.nome}
+                    <span className="chip" title="Tipo de conta">{rotuloTipo(c.tipo)}</span>
+                    {c.tipo === "cartao" && c.fechamento_dia != null && (
+                      <span className="sub" style={{ fontSize: "0.75rem" }}>
+                        fecha dia {c.fechamento_dia} · vence dia {c.vencimento_dia ?? "?"}
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <div style={{ display: "flex", gap: "0.25rem", flexShrink: 0 }}>
                   <button className="btn btn-icone" onClick={() => arquivar(c)} title={c.ativa ? "Arquivar" : "Reativar"}
@@ -327,6 +417,11 @@ export default function Recursos() {
                 <button className="btn" onClick={() => verHistorico(c.id)}>
                   {expandida === c.id ? "Ocultar" : "Histórico"}
                 </button>
+                {c.tipo === "cartao" && (
+                  <button className="btn" onClick={() => abrirFatura(c)} title="Compras da fatura do mês">
+                    Fatura
+                  </button>
+                )}
               </div>
 
               {expandida === c.id && (
@@ -364,6 +459,23 @@ export default function Recursos() {
           <label>Nome da conta
             <input value={nome} onChange={(e) => setNome(e.target.value)} required placeholder="Conta corrente" />
           </label>
+          <label>Tipo
+            <select value={tipo} onChange={(e) => setTipo(e.target.value)}>
+              {TIPOS.map(([v, r]) => <option key={v} value={v}>{r}</option>)}
+            </select>
+          </label>
+          {tipo === "cartao" && (
+            <div className="linha-form" style={{ gap: "0.6rem" }}>
+              <label style={{ flex: 1 }}>Dia de fechamento
+                <input value={fechamento} onChange={(e) => setFechamento(e.target.value)}
+                  type="number" min={1} max={31} required placeholder="15" />
+              </label>
+              <label style={{ flex: 1 }}>Dia de vencimento
+                <input value={vencimento} onChange={(e) => setVencimento(e.target.value)}
+                  type="number" min={1} max={31} required placeholder="5" />
+              </label>
+            </div>
+          )}
           <label>Saldo atual (opcional)
             <input value={saldoInicial} onChange={(e) => setSaldoInicial(e.target.value)}
               inputMode="decimal" placeholder="1.500,00" />
@@ -412,6 +524,50 @@ export default function Recursos() {
           </p>
           <button className="btn btn-primario" type="submit">Registrar</button>
         </form>
+      </Modal>
+      <Modal aberto={!!faturaConta} aoFechar={fecharFatura}
+        titulo={faturaConta ? `Fatura — ${faturaConta.banco} · ${faturaConta.nome}` : ""}>
+        <div className="form">
+          <label>Mês da fatura
+            <input type="month" value={faturaComp}
+              onChange={(e) => { if (e.target.value) setFaturaComp(e.target.value); }} />
+          </label>
+          {!fatura ? (
+            <div className="skeleton" style={{ height: 120 }} />
+          ) : (
+            <>
+              <p className="sub" style={{ fontSize: "0.82rem" }}>
+                Janela de {diaMes(fatura.janela.inicio)} a {diaMes(fatura.janela.fim)} (fecha dia {fatura.fechamento_dia}).
+                {fatura.vencimento && <> Vencimento desta competência: <strong>{diaMes(fatura.vencimento)}</strong>.</>}
+              </p>
+              {fatura.compras.length === 0 ? (
+                <p className="sub">Nenhuma compra vinculada a este cartão nesta janela —
+                  {" "}você pode estar olhando um mês antes do primeiro vínculo.</p>
+              ) : (
+                <div className="tabela-lisa">
+                  <table>
+                    <thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th>Valor</th></tr></thead>
+                    <tbody>
+                      {fatura.compras.map((x) => (
+                        <tr key={x.id}>
+                          <td>{diaMes(x.data)}</td>
+                          <td>{x.descricao}</td>
+                          <td>{x.categoria_nome ?? <span className="sub">—</span>}</td>
+                          <td className="num negativo">{brl(x.valor_cents)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <div className="num" style={{ fontSize: "1.15rem" }}>Subtotal: {brl(fatura.subtotal_cents)}</div>
+              <p className="sub" style={{ fontSize: "0.78rem" }}>
+                Só o que tem este cartão marcado como conta entra. Comprar no cartão sem escolher
+                a conta deixa a despesa fora da fatura — e é a soma que confere com o app do banco.
+              </p>
+            </>
+          )}
+        </div>
       </Modal>
     </>
   );
