@@ -1,7 +1,7 @@
 import { NavLink } from "react-router-dom";
 import {
   IcAnalises, IcCalendario, IcChat, IcCompromissos, IcConfig, IcEntradas, IcFixas,
-  IcImportar, IcMetas, IcRecursos, IcVariaveis, IcVisao,
+  IcImportar, IcMetas, IcRecursos, IcRegras, IcVariaveis, IcVisao,
 } from "./icones";
 
 /** Atalhos do hub: grade de destinos acima do resumo financeiro.
@@ -21,6 +21,7 @@ export const ATALHOS = [
   { para: "/metas", rotulo: "Metas", icone: <IcMetas /> },
   { para: "/compromissos", rotulo: "Compromissos", icone: <IcCompromissos /> },
   { para: "/calendario", rotulo: "Calendário", icone: <IcCalendario /> },
+  { para: "/regras", rotulo: "Regras", icone: <IcRegras /> },
   { para: "/recursos", rotulo: "Recursos", icone: <IcRecursos /> },
   { para: "/config", rotulo: "Configurações", icone: <IcConfig /> },
 ];

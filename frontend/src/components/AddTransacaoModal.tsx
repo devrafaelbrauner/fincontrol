@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { api, hojeISO, paraCents } from "../api";
 import { useAtualizacao } from "../estado";
 import AnexoCampo from "./AnexoCampo";
+import ContaSelect, { useContasAtivas } from "./ContaSelect";
 import { IcExtrair } from "./icones";
 import Modal from "./Modal";
 import { useToast } from "./Toast";
@@ -34,6 +35,9 @@ export default function AddTransacaoModal({ aberto, aoFechar }: { aberto: boolea
   const [parcelas, setParcelas] = useState("10");
   const [categorias, setCategorias] = useState<Categoria[]>([]);
   const [categoriaId, setCategoriaId] = useState<string>("");
+  // Vínculo estrutural da migration 021: de qual conta saiu (ou caiu) o valor.
+  const [contaId, setContaId] = useState<number | null>(null);
+  const contas = useContasAtivas(aberto);
   const [sugerindo, setSugerindo] = useState(false);
   const [erros, setErros] = useState<Record<string, string>>({});
   const [enviando, setEnviando] = useState(false);
@@ -116,7 +120,7 @@ export default function AddTransacaoModal({ aberto, aoFechar }: { aberto: boolea
   function limpar() {
     setDescricao(""); setValor(""); setData(hojeISO()); setDia("10"); setRecorrente(false);
     setCategoriaId(""); setErros({}); setNlTexto(""); setAnexoId(null);
-    setParcelado(false); setParcelas("10");
+    setParcelado(false); setParcelas("10"); setContaId(null);
   }
 
   function validar(): boolean {
@@ -146,9 +150,9 @@ export default function AddTransacaoModal({ aberto, aoFechar }: { aberto: boolea
       if (tipo === "variavel" && parcelado) {
         await api("/variaveis/parcelado", { method: "POST", body: JSON.stringify({ descricao, valor_parcela_cents: cents, parcelas: Number(parcelas), primeira_data: data, forma_pagamento: forma, categoria_id: cat, anexo_id: anexoId }) });
       } else if (tipo === "variavel") {
-        await api("/variaveis", { method: "POST", body: JSON.stringify({ descricao, valor_cents: cents, data, forma_pagamento: forma, categoria_id: cat, anexo_id: anexoId }) });
+        await api("/variaveis", { method: "POST", body: JSON.stringify({ descricao, valor_cents: cents, data, forma_pagamento: forma, categoria_id: cat, anexo_id: anexoId, conta_id: contaId }) });
       } else if (tipo === "entrada") {
-        await api("/entradas", { method: "POST", body: JSON.stringify({ descricao, valor_cents: cents, data, recorrente, categoria_id: cat }) });
+        await api("/entradas", { method: "POST", body: JSON.stringify({ descricao, valor_cents: cents, data, recorrente, categoria_id: cat, conta_id: contaId }) });
       } else {
         await api("/contas-fixas", { method: "POST", body: JSON.stringify({ nome: descricao, dia_vencimento: Number(dia), valor_estimado_cents: cents }) });
       }
@@ -270,6 +274,16 @@ export default function AddTransacaoModal({ aberto, aoFechar }: { aberto: boolea
                 {sugerindo ? "…" : <><IcExtrair />IA</>}
               </button>
             </div>
+          </div>
+        )}
+
+        {tipo !== "fixa" && (
+          <div className="campo">
+            <label htmlFor="add-conta">Conta (opcional)</label>
+            <ContaSelect contas={contas} value={contaId} onChange={setContaId} labelId="add-conta" />
+            <span className="sub" style={{ fontSize: "0.78rem" }}>
+              De qual conta este valor saiu — ou caiu, no caso de receita.
+            </span>
           </div>
         )}
 

@@ -75,11 +75,18 @@ def buscar(
     itens = []
 
     w, p = clausulas("l.descricao", "l.data", "l.valor_cents")
-    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — {w} vem de clausulas(): colunas literais e "?"; os valores vão em p
+    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — {w} vem de clausulas(): colunas literais e "?"; os valores vão em p; `desdobrado = 0` (migration 022) tira o contêiner da lista — os filhos aparecem por valor próprio
     for r in db.execute(
-        f"""SELECT l.id, l.descricao, l.valor_cents, l.data, l.categoria_id, l.forma_pagamento, c.nome AS categoria
-            FROM lancamentos_variaveis l LEFT JOIN categorias c ON c.id = l.categoria_id
-            WHERE {w} ORDER BY l.data DESC, l.id DESC LIMIT ?""",
+        # `versao` sai junto para o POST /lote poder conferir edição otimista
+        # (mesmo papel do If-Match nos PATCH: a tela lê, o lote devolve).
+        # `pai_id`/`descricao do pai` alimentam o prefixo ↳ e o desfazer na tela.
+        f"""SELECT l.id, l.descricao, l.valor_cents, l.data, l.categoria_id, l.forma_pagamento, l.versao,
+                   l.pai_id, pp.descricao AS pai_descricao,
+                   c.nome AS categoria
+            FROM lancamentos_variaveis l
+            LEFT JOIN categorias c ON c.id = l.categoria_id
+            LEFT JOIN lancamentos_variaveis pp ON pp.id = l.pai_id
+            WHERE l.desdobrado = 0 AND {w} ORDER BY l.data DESC, l.id DESC LIMIT ?""",
         (*p, LIMITE + 1),
     ):
         itens.append({"tipo": "variavel", **dict(r)})
@@ -87,7 +94,7 @@ def buscar(
     w, p = clausulas("e.descricao", "e.data", "e.valor_cents")
     # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — {w} vem de clausulas(): colunas literais e "?"; os valores vão em p
     for r in db.execute(
-        f"""SELECT e.id, e.descricao, e.valor_cents, e.data, e.categoria_id, c.nome AS categoria
+        f"""SELECT e.id, e.descricao, e.valor_cents, e.data, e.categoria_id, e.versao, c.nome AS categoria
             FROM entradas e LEFT JOIN categorias c ON c.id = e.categoria_id
             WHERE {w} ORDER BY e.data DESC, e.id DESC LIMIT ?""",
         (*p, LIMITE + 1),

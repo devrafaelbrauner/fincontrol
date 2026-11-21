@@ -57,11 +57,13 @@ def _resumo_mes(db: sqlite3.Connection, competencia: str) -> str:
     prefixo = competencia + "-%"
     entradas = db.execute("SELECT COALESCE(SUM(valor_cents),0) t FROM entradas WHERE data LIKE ?", (prefixo,)).fetchone()["t"]
     fixas = db.execute("SELECT COALESCE(SUM(valor_cents),0) t FROM lancamentos_fixos WHERE competencia = ?", (competencia,)).fetchone()["t"]
-    variaveis = db.execute("SELECT COALESCE(SUM(valor_cents),0) t FROM lancamentos_variaveis WHERE data LIKE ?", (prefixo,)).fetchone()["t"]
+    # `desdobrado = 0` (migration 022): o contêiner não é gasto — quem gasta
+    # são as parcelas, e o resumo de IA leria o mesmo dinheiro duas vezes.
+    variaveis = db.execute("SELECT COALESCE(SUM(valor_cents),0) t FROM lancamentos_variaveis WHERE data LIKE ? AND desdobrado = 0", (prefixo,)).fetchone()["t"]
     por_cat = db.execute(
         """SELECT COALESCE(c.nome, 'sem categoria') nome, SUM(v.valor_cents) t, COUNT(*) n
            FROM lancamentos_variaveis v LEFT JOIN categorias c ON c.id = v.categoria_id
-           WHERE v.data LIKE ? GROUP BY c.nome ORDER BY t DESC LIMIT 6""",
+           WHERE v.data LIKE ? AND v.desdobrado = 0 GROUP BY c.nome ORDER BY t DESC LIMIT 6""",
         (prefixo,),
     ).fetchall()
     reais = lambda c: f"R$ {c/100:.2f}"
@@ -277,7 +279,7 @@ def categorizar_lote(db: sqlite3.Connection = Depends(get_db, scope="function"))
         raise HTTPException(400, "Crie categorias (tipo variável) antes de categorizar.")
     nome_para_id = {c["nome"]: c["id"] for c in cats}
     sem_cat = db.execute(
-        "SELECT id, descricao FROM lancamentos_variaveis WHERE categoria_id IS NULL ORDER BY id DESC LIMIT 100"
+        "SELECT id, descricao FROM lancamentos_variaveis WHERE categoria_id IS NULL AND desdobrado = 0 ORDER BY id DESC LIMIT 100"
     ).fetchall()
     if not sem_cat:
         return {"categorizados": 0, "total": 0}

@@ -24,7 +24,12 @@ type Categoria = { id: number; nome: string; cor: string | null };
 type Variavel = { valor_cents: number; categoria_id: number | null };
 type Insights = { destaques: string[]; alertas: string[]; acoes?: string[]; sugestao: string };
 type MetaResumo = { id: number; nome: string; valor_total_cents: number; valor_atual_cents: number; prazo: string };
-type Orcamento = { categoria_id: number; nome: string; cor: string | null; limite_cents: number; gasto_cents: number };
+type Orcamento = {
+  categoria_id: number; nome: string; cor: string | null; limite_cents: number; gasto_cents: number;
+  // Rollover (migration 020): `disponivel_cents` = limite + sobra herdada.
+  // Opcionais porque o cache offline pode servir a resposta anterior à flag.
+  rollover?: number; sobra_anterior_cents?: number; disponivel_cents?: number;
+};
 
 /** Cor da barra de orçamento: julga o consumo, não decora. */
 const corOrcamento = (pct: number) => (pct >= 100 ? "var(--negative)" : pct >= 80 ? "var(--warning)" : "var(--positive)");
@@ -341,13 +346,19 @@ export default function Dashboard() {
           <p className="sub">Gasto variável do mês exibido contra o limite atual de cada categoria.</p>
           <div className="legenda" style={{ gap: "0.8rem", marginTop: "0.5rem" }}>
             {orcamentos.map((o) => {
-              const pct = (o.gasto_cents / o.limite_cents) * 100;
+              // Mesma régua da tela de Análises: com rollover, o gasto corre
+              // contra o DISPONÍVEL (limite + sobra herdada), não o limite.
+              const herdando = o.rollover === 1;
+              const base = herdando ? o.disponivel_cents ?? o.limite_cents : o.limite_cents;
+              const pct = base > 0 ? (o.gasto_cents / base) * 100 : o.gasto_cents > 0 ? 100 : 0;
               return (
                 <NavLink key={o.categoria_id} to="/analises" style={{ color: "inherit", textDecoration: "none" }}>
                   <div className="item" style={{ marginBottom: "0.25rem" }}>
                     <span className="ponto" style={{ background: corOrcamento(pct) }} />
                     <span>{o.nome}</span>
-                    <span className="pct num">{brl(o.gasto_cents)} de {brl(o.limite_cents)} · {Math.round(pct)}%</span>
+                    <span className="pct num" title={herdando ? `Disponível inclui sobra de ${brl(o.sobra_anterior_cents ?? 0)}` : undefined}>
+                      {brl(o.gasto_cents)} de {brl(base)} · {Math.round(pct)}%{herdando ? " (disp.)" : ""}
+                    </span>
                   </div>
                   <div className="progresso"><i style={{ width: `${Math.min(pct, 100)}%`, background: corOrcamento(pct) }} /></div>
                 </NavLink>

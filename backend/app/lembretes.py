@@ -164,7 +164,7 @@ def _totais_do_mes(db: sqlite3.Connection, competencia: str) -> dict:
     um = lambda sql, p: db.execute(sql, p).fetchone()["t"]
     entradas = um("SELECT COALESCE(SUM(valor_cents),0) t FROM entradas WHERE data LIKE ?", (prefixo,))
     fixas = um("SELECT COALESCE(SUM(valor_cents),0) t FROM lancamentos_fixos WHERE competencia = ?", (competencia,))
-    variaveis = um("SELECT COALESCE(SUM(valor_cents),0) t FROM lancamentos_variaveis WHERE data LIKE ?", (prefixo,))
+    variaveis = um("SELECT COALESCE(SUM(valor_cents),0) t FROM lancamentos_variaveis WHERE data LIKE ? AND desdobrado = 0", (prefixo,))
     return {"entradas": entradas, "fixas": fixas, "variaveis": variaveis,
             "saldo": entradas - fixas - variaveis}
 

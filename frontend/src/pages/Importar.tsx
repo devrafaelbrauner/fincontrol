@@ -1,6 +1,7 @@
 import { ChangeEvent, DragEvent, useEffect, useRef, useState } from "react";
 import { api, apiUpload, brl, abrirAnexo, hojeISO, paraCents } from "../api";
 import { IcAnexo, IcExtrair, IcFechar, IcImportar, IcOk } from "../components/icones";
+import ContaSelect, { useContasAtivas } from "../components/ContaSelect";
 import { useToast } from "../components/Toast";
 import { useAtualizacao } from "../estado";
 
@@ -49,9 +50,30 @@ const TIPOS: [Tipo, string][] = [["variavel", "Despesa"], ["entrada", "Receita"]
 
 let proximaKey = 1;
 
-/** Zona de importação: solte PDFs/fotos, a IA extrai os dados e cada documento vira
- *  um cartão editável; confirmar cria o lançamento com o comprovante anexado. */
+/** Importação tem dois caminhos que se completam: a IA lê DOCUMENTOS (PDF/foto,
+ *  resultado probabilístico, precisa de chave), o importador lê PLANILHA/OFX de
+ *  banco — parsing determinístico, dedupe por hash, offline. A aba escolhe o
+ *  caminho; o fluxo de IA em si é exatamente o de sempre (FluxoIA). */
 export default function Importar() {
+  const [aba, setAba] = useState<"ia" | "planilha">("ia");
+  return (
+    <>
+      <div className="abas" role="tablist" aria-label="Formato de importação">
+        <button role="tab" aria-selected={aba === "ia"} className={aba === "ia" ? "ativa" : ""} onClick={() => setAba("ia")}>
+          Documentos com IA
+        </button>
+        <button role="tab" aria-selected={aba === "planilha"} className={aba === "planilha" ? "ativa" : ""} onClick={() => setAba("planilha")}>
+          Planilha / OFX
+        </button>
+      </div>
+      {aba === "ia" ? <FluxoIA /> : <FluxoPlanilha />}
+    </>
+  );
+}
+
+/** Zona de importação por IA: solte PDFs/fotos, a IA lê cada um e preenche
+ *  valor, data, descrição e categoria para você só conferir e confirmar. */
+function FluxoIA() {
   const toast = useToast();
   const { versao, atualizar } = useAtualizacao();
   const [itens, setItens] = useState<Item[]>([]);
@@ -396,6 +418,357 @@ export default function Importar() {
           </div>
         ))}
       </div>
+    </>
+  );
+}
+
+/* ---------- aba Planilha/OFX: importador determinístico (router /importar) ---------- */
+
+type LinhaPlanilha = {
+  data: string | null; valor_cents: number | null; descricao: string;
+  sinal: "despesa" | "receita" | null; forma: string | null; categoria_id: number | null;
+  regra: number[]; duplicada: boolean; motivo_dup: "banco" | "arquivo" | null;
+  conta_id: number | null; erro: string | null;
+};
+type AnalisePlanilha = {
+  formato: "ofx" | "csv";
+  linhas: LinhaPlanilha[];
+  resumo: { total: number; duplicadas: number; despesas: number; receitas: number };
+};
+type ImportacaoAnterior = {
+  id: number; arquivo: string; formato: string; itens_inseridos: number;
+  itens_pulados: number; criado_em: string; conta_nome: string | null;
+};
+
+// Data em qualquer um dos formatos que o backend reconhece — só para a
+// TELA decidir "a 1ª linha é cabeçalho?"; a palavra final sobre o arquivo é
+// sempre do parser do servidor (esta regex nunca toca parsing de valor).
+const RE_DATA_PREVIEW = /^\d{4}-\d{2}-\d{2}$|^\d{1,2}[/\-]\d{1,2}[/\-]\d{4}$/;
+const SEPARADORES: [string, string][] = [[",", ", vírgula"], [";", "; ponto e vírgula"], ["\t", "tab"], ["|", "| pipe"]];
+
+/** Divide UMA linha para o preview de colunas (com aspas, sem parser: a
+ *  verdade sobre o CSV inteiro é do servidor — isto só desenha selects). */
+function celulasPreview(linha: string, sep: string): string[] {
+  const celulas: string[] = [];
+  let atual = "";
+  let dentro = false;
+  for (let i = 0; i < linha.length; i++) {
+    const ch = linha[i];
+    if (ch === '"') {
+      if (dentro && linha[i + 1] === '"') { atual += '"'; i++; } else dentro = !dentro;
+    } else if (ch === sep && !dentro) { celulas.push(atual); atual = ""; }
+    else atual += ch;
+  }
+  celulas.push(atual);
+  return celulas;
+}
+
+const semAcento = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+function FluxoPlanilha() {
+  const toast = useToast();
+  const { atualizar } = useAtualizacao();
+  const contas = useContasAtivas();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [categorias, setCategorias] = useState<Categoria[]>([]);
+  const [sobre, setSobre] = useState(false);
+  const [arquivo, setArquivo] = useState<File | null>(null);
+  const [ehCsv, setEhCsv] = useState(false);
+  const [colunasCabecalho, setColunasCabecalho] = useState<string[]>([]);
+  const [nColunas, setNColunas] = useState(0);
+  const [separador, setSeparador] = useState(",");
+  const [mapa, setMapa] = useState({ data: "", valor: "", descricao: "" });
+  const [contaId, setContaId] = useState<number | null>(null);
+  const [analise, setAnalise] = useState<AnalisePlanilha | null>(null);
+  const [sel, setSel] = useState<boolean[]>([]);
+  const [carregando, setCarregando] = useState(false);
+  const [gravando, setGravando] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const [resultado, setResultado] = useState<{ inseridos: number; pulados: number } | null>(null);
+  const [historico, setHistorico] = useState<ImportacaoAnterior[] | null>(null);
+
+  useEffect(() => {
+    api<Categoria[]>("/categorias").then(setCategorias).catch(() => {});
+  }, []);
+
+  /** Lê o começo do CSV para desenhar o mapeamento; OFX não precisa de nada. */
+  async function abrir(f: File) {
+    setArquivo(f); setAnalise(null); setResultado(null); setErro(null); setHistorico(null);
+    const csv = !/\.ofx$/i.test(f.name);
+    setEhCsv(csv);
+    setColunasCabecalho([]); setNColunas(0);
+    setMapa({ data: "", valor: "", descricao: "" });
+    if (!csv) return;
+    try {
+      const texto = await f.text();
+      const primeira = texto.split(/\r?\n/).find((l) => l.trim()) ?? "";
+      const celulas = primeira ? celulasPreview(primeira, separador) : [];
+      setNColunas(celulas.length);
+      const temCabecalho = celulas.length > 0 && !celulas.some((c) => RE_DATA_PREVIEW.test(c.trim()));
+      if (temCabecalho) {
+        setColunasCabecalho(celulas.map((c) => c.trim()));
+        // Mesmos alias do servidor: a tela já nasce preenchida no óbvio.
+        const acha = (prefixos: string[]) => celulas.find((c) => prefixos.some((p) => semAcento(c).startsWith(p))) ?? "";
+        setMapa({
+          data: acha(["data", "date"]),
+          valor: acha(["valor", "amount", "value", "montante"]),
+          descricao: acha(["descr", "name", "hist", "memo"]),
+        });
+      } else {
+        setMapa({ data: "0", valor: "1", descricao: "2" });
+      }
+    } catch {
+      setErro("Não deu para ler o começo do CSV.");
+    }
+  }
+
+  function soltar(e: DragEvent) {
+    e.preventDefault(); setSobre(false);
+    const f = e.dataTransfer.files[0];
+    if (f) abrir(f);
+  }
+
+  function selecionarArquivo(e: ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0];
+    if (f) abrir(f);
+    e.target.value = "";
+  }
+
+  function mudarSeparador(sep: string) {
+    setSeparador(sep);
+    if (arquivo && ehCsv) abrir(arquivo); // o preview muda inteiro com o separador
+  }
+
+  const opcoesColuna = colunasCabecalho.length > 0
+    ? colunasCabecalho.map((c, i) => [c, c] as [string, string])
+    : Array.from({ length: nColunas }, (_, i) => [String(i), `Coluna ${i + 1}`] as [string, string]);
+
+  async function analisar() {
+    if (!arquivo) return;
+    if (ehCsv && (!mapa.data || !mapa.valor || !mapa.descricao)) {
+      setErro("Escolha as colunas de data, valor e descrição antes de analisar.");
+      return;
+    }
+    setCarregando(true); setErro(null); setResultado(null); setHistorico(null);
+    try {
+      const campos: Record<string, string> = {};
+      if (contaId != null) campos.conta_id = String(contaId);
+      if (ehCsv) {
+        campos.separador = separador;
+        const valorColuna = (v: string) => (/^\d+$/.test(v) ? Number(v) : v);
+        campos.mapeamento = JSON.stringify({ data: valorColuna(mapa.data), valor: valorColuna(mapa.valor), descricao: valorColuna(mapa.descricao) });
+      }
+      const a = await apiUpload<AnalisePlanilha>("/importar/analisar", arquivo, campos);
+      setAnalise(a);
+      setSel(a.linhas.map((l) => !l.duplicada && !l.erro));
+    } catch (e) {
+      setErro((e as Error).message);
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  const escolhidas = (analise?.linhas ?? [])
+    .map((l, i) => ({ l, i }))
+    .filter(({ l, i }) => sel[i] && !l.erro && !l.duplicada && l.data && l.valor_cents != null && l.sinal);
+  const somaDespesas = escolhidas.reduce((s, { l }) => s + (l.sinal === "despesa" ? (l.valor_cents ?? 0) : 0), 0);
+
+  async function confirmar() {
+    if (!arquivo || !analise || escolhidas.length === 0) return;
+    setGravando(true); setErro(null);
+    try {
+      const r = await api<{ inseridos: number; pulados_duplicados: number }>("/importar/confirmar", {
+        method: "POST",
+        body: JSON.stringify({
+          arquivo: arquivo.name,
+          formato: analise.formato,
+          // As linhas voltam no formato do analisar; o servidor RE-CHECA o dedupe
+          // e RE-aplica as regras — o que a tela mostra é intenção, nunca verdade.
+          linhas: escolhidas.map(({ l }) => ({
+            data: l.data, valor_cents: l.valor_cents, descricao: l.descricao,
+            sinal: l.sinal, conta_id: l.conta_id,
+          })),
+        }),
+      });
+      setResultado({ inseridos: r.inseridos, pulados: r.pulados_duplicados });
+      toast(`${r.inseridos} lançamento(s) importado(s)` + (r.pulados_duplicados ? ` · ${r.pulados_duplicados} duplicado(s) pulado(s)` : "") + ".");
+      atualizar();
+    } catch (e) {
+      setErro((e as Error).message);
+    } finally {
+      setGravando(false);
+    }
+  }
+
+  async function verHistorico() {
+    setErro(null);
+    try {
+      const r = await api<{ itens: ImportacaoAnterior[] }>("/importar/historico");
+      setHistorico(r.itens);
+    } catch (e) {
+      setErro((e as Error).message);
+    }
+  }
+
+  const nomeCategoria = (id: number | null) => categorias.find((c) => c.id === id)?.nome ?? null;
+
+  return (
+    <>
+      <p className="sub">
+        Solte um extrato OFX ou CSV do banco. O parsing é determinístico (sem IA, sem chave):
+        linhas repetidas são deduplicadas contra o que já existe no app e contra o próprio
+        arquivo, e as regras de automação categorizam cada linha antes de você marcar.
+      </p>
+
+      <div
+        className={`dropzone${sobre ? " ativo" : ""}`}
+        onDragOver={(e) => { e.preventDefault(); setSobre(true); }}
+        onDragLeave={() => setSobre(false)}
+        onDrop={soltar}
+        onClick={() => inputRef.current?.click()}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); inputRef.current?.click(); } }}
+        aria-label="Enviar extrato (OFX ou CSV)"
+      >
+        <IcImportar />
+        <strong>{arquivo ? arquivo.name : "Arraste o extrato aqui ou toque para escolher"}</strong>
+        <span className="sub">.ofx ou .csv · até 10 MB · um arquivo por vez</span>
+        <input ref={inputRef} type="file" accept=".ofx,.csv,text/csv" hidden onChange={selecionarArquivo} />
+      </div>
+
+      {arquivo && !analise && (
+        <div className="card" style={{ marginTop: "0.8rem" }}>
+          <div className="linha-form" style={{ flexWrap: "wrap", alignItems: "center" }}>
+            <label className="sub">Conta
+              <ContaSelect contas={contas} value={contaId} onChange={setContaId} ariaLabel="Conta do extrato" />
+            </label>
+            {ehCsv && (
+              <>
+                <label className="sub">Separador
+                  <select value={separador} onChange={(e) => mudarSeparador(e.target.value)} aria-label="Separador do CSV">
+                    {SEPARADORES.map(([v, r]) => <option key={v} value={v}>{r}</option>)}
+                  </select>
+                </label>
+                {opcoesColuna.length > 0 && ([["data", "Data"], ["valor", "Valor"], ["descricao", "Descrição"]] as const).map(([campo, rotulo]) => (
+                  <label className="sub" key={campo}>{rotulo}
+                    <select value={mapa[campo]} onChange={(e) => setMapa((m) => ({ ...m, [campo]: e.target.value }))}
+                      aria-label={`Coluna de ${rotulo.toLowerCase()} no CSV`}>
+                      <option value="">— coluna —</option>
+                      {opcoesColuna.map(([v, r]) => <option key={v} value={v}>{r}</option>)}
+                    </select>
+                  </label>
+                ))}
+              </>
+            )}
+            <button className="btn btn-primario" onClick={analisar} disabled={carregando || (ehCsv && opcoesColuna.length === 0)}>
+              {carregando ? "Analisando…" : "Analisar"}
+            </button>
+          </div>
+          {ehCsv && colunasCabecalho.length > 0 && (
+            <p className="sub" style={{ margin: "0.5rem 0 0" }}>Cabeçalho detectado: {colunasCabecalho.join(" · ")}</p>
+          )}
+          {ehCsv && colunasCabecalho.length === 0 && nColunas > 0 && (
+            <p className="sub" style={{ margin: "0.5rem 0 0" }}>Sem cabeçalho — mapeie pela posição das {nColunas} colunas.</p>
+          )}
+          {carregando && <div className="skeleton" style={{ height: 80, marginTop: "0.8rem" }} />}
+        </div>
+      )}
+
+      {erro && <p className="erro" style={{ marginTop: "0.6rem" }}>{erro}</p>}
+
+      {analise && resultado === null && (
+        <div className="card" style={{ marginTop: "0.8rem" }}>
+          <div className="importar-topo">
+            <strong>{arquivo?.name}</strong>
+            <span className="chip">{analise.formato.toUpperCase()}</span>
+            {contaId != null && <span className="chip">{contas.find((c) => c.id === contaId)?.nome ?? "conta"}</span>}
+            <button className="btn btn-icone" style={{ marginLeft: "auto" }} aria-label="Trocar arquivo"
+              onClick={() => { setAnalise(null); setArquivo(null); setSel([]); }}><IcFechar /></button>
+          </div>
+          <p className="sub" style={{ margin: "0 0 0.6rem" }}>
+            {analise.resumo.despesas} despesas · {analise.resumo.receitas} receitas · {analise.resumo.duplicadas} duplicada(s)
+            {analise.linhas.some((l) => l.erro) && ` · ${analise.linhas.filter((l) => l.erro).length} linha(s) ilegível(is), marcar depois`}
+          </p>
+          <div style={{ overflowX: "auto" }}>
+            <table>
+              <thead>
+                <tr>
+                  <th>
+                    <input type="checkbox" style={{ width: "auto" }} aria-label="Selecionar tudo"
+                      checked={escolhidas.length > 0 && escolhidas.length === analise.linhas.filter((l) => !l.erro && !l.duplicada).length}
+                      onChange={(e) => setSel(analise.linhas.map((l) => e.target.checked && !l.erro && !l.duplicada))} />
+                  </th>
+                  <th>Data</th><th>Descrição</th><th>Valor</th><th>Categoria</th><th>Situação</th>
+                </tr>
+              </thead>
+              <tbody>
+                {analise.linhas.map((l, i) => (
+                  <tr key={i} style={{ opacity: sel[i] ? 1 : 0.45 }}>
+                    <td>
+                      <input type="checkbox" style={{ width: "auto" }} checked={!!sel[i]}
+                        disabled={!!l.erro || l.duplicada} aria-label={`Incluir linha ${i + 1}`}
+                        onChange={(e) => setSel((s) => s.map((v, j) => (j === i ? e.target.checked : v)))} />
+                    </td>
+                    <td className="num">{l.data ?? "—"}</td>
+                    <td>{l.descricao || "—"}</td>
+                    <td className="num">
+                      {l.valor_cents != null ? `${l.sinal === "despesa" ? "−" : "+"}${brl(l.valor_cents)}` : "—"}
+                    </td>
+                    <td>
+                      {l.regra.length > 0 ? (
+                        <span title={`Categoria definida pela regra${l.regra.length > 1 ? "s" : ""} nº ${l.regra.join(", ")}`}>
+                          {nomeCategoria(l.categoria_id) ?? "—"}
+                        </span>
+                      ) : (nomeCategoria(l.categoria_id) ?? "—")}
+                    </td>
+                    <td>
+                      {l.erro ? <span className="chip" title="Sem data ou valor reconhecidos; não entra na importação">ignorar</span>
+                        : l.duplicada ? <span className="chip" title={`Já existe — repetida no ${l.motivo_dup === "arquivo" ? "próprio arquivo" : "banco"}`}>duplicada: {l.motivo_dup}</span>
+                        : ""}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="linha-form" style={{ marginTop: "0.8rem", alignItems: "center" }}>
+            <strong className="num">{escolhidas.length} selecionada(s) · despesas {brl(somaDespesas)}</strong>
+            <button className="btn btn-primario" onClick={confirmar} disabled={gravando || escolhidas.length === 0}>
+              {gravando ? "Importando…" : `Confirmar ${escolhidas.length}`}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {resultado && (
+        <div className="card" style={{ marginTop: "0.8rem" }}>
+          <div className="linha-form" style={{ alignItems: "center" }}>
+            <span className="chip"><IcOk width={14} height={14} /> {resultado.inseridos} importado(s)</span>
+            {resultado.pulados > 0 && <span className="chip">{resultado.pulados} duplicado(s) pulado(s)</span>}
+            <button className="btn" onClick={verHistorico}>histórico</button>
+          </div>
+        </div>
+      )}
+
+      {historico && (
+        <div className="card" style={{ marginTop: "0.8rem" }}>
+          <strong>Importações recentes</strong>
+          {historico.length === 0 && <p className="sub" style={{ margin: "0.4rem 0 0" }}>Nenhuma importação ainda.</p>}
+          <table>
+            <tbody>
+              {historico.map((h) => (
+                <tr key={h.id}>
+                  <td>{h.arquivo} <span className="sub">({h.formato})</span></td>
+                  <td className="sub">{h.criado_em}</td>
+                  <td className="num">{h.itens_inseridos} lançado(s){h.itens_pulados > 0 ? ` · ${h.itens_pulados} pulado(s)` : ""}</td>
+                  <td className="sub">{h.conta_nome ?? ""}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </>
   );
 }

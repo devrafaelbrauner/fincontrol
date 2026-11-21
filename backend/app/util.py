@@ -143,7 +143,7 @@ TABELAS_VERSIONADAS = frozenset({
     "compromissos", "contas_fixas", "contas_bancarias",
     "lancamentos_variaveis", "lancamentos_fixos", "entradas",
     "metas", "metas_itens", "metas_aportes", "categorias",
-    "orcamentos", "parcelamentos",
+    "orcamentos", "parcelamentos", "transferencias",
 })
 
 

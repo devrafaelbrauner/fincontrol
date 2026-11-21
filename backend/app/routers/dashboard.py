@@ -21,7 +21,8 @@ def dashboard(competencia: str, db: sqlite3.Connection = Depends(get_db, scope="
         "SELECT COALESCE(SUM(valor_cents), 0) AS t FROM entradas WHERE data LIKE ?", (prefixo,)
     ).fetchone()["t"]
     variaveis = db.execute(
-        "SELECT COALESCE(SUM(valor_cents), 0) AS t FROM lancamentos_variaveis WHERE data LIKE ?", (prefixo,)
+        "SELECT COALESCE(SUM(valor_cents), 0) AS t FROM lancamentos_variaveis "
+        "WHERE data LIKE ? AND desdobrado = 0", (prefixo,)
     ).fetchone()["t"]
     fixas = db.execute(
         "SELECT COALESCE(SUM(valor_cents), 0) AS t FROM lancamentos_fixos WHERE competencia = ?", (competencia,)
