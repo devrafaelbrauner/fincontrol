@@ -16,6 +16,7 @@ App pessoal de finanças (single-user) — contas fixas, variáveis, entradas, m
 | Calendário | **Feed `.ics` assinável (`webcal://`)** servido pelo backend | Uma implementação cobre Apple Calendar e Google Calendar; a API OAuth do Google fica descartada (complexidade sem ganho real para 1 usuário) |
 | IA | **OpenRouter como caminho único no MVP** | Uma chave, múltiplos modelos (inclusive multimodais para ler PDF/foto). Suporte a chaves diretas (Anthropic/OpenAI/xAI) só se um dia fizer falta — não construir agora |
 | Local do projeto | `~/projects/fincontrol/` (monorepo: `backend/` + `frontend/`) | Ao lado dos seus outros projetos |
+| Entrada de dados financeiros | **100% manual — sem integração com instituições financeiras** (digitação, exportação OFX/CSV, comprovante via IA; nada de Pluggy/Open Finance/agregadores/sync bancário) | Decisão do dono (21/nov/2026): dado financeiro não passa por terceiro. O importador OFX/CSV (migration 023) + regras de automação (019) existem para tirar o esforço da rotina manual sem buscar dado lá fora. Não propor integração bancária de novo |
 
 **Nota sobre OAuth com assinatura Claude/ChatGPT:** confirmado — não existe fluxo público de "login com sua conta de assinatura" para uso de API por apps de terceiros (jul/2026). Removido do plano; acesso programático é só via chave de API paga por uso, e o OpenRouter resolve isso melhor.
 
