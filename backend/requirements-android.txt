@@ -10,7 +10,8 @@
 # - cryptography, cffi, argon2-cffi-bindings e chaquopy-libffi (dependência da wheel de
 #   cffi): wheels do índice do Chaquopy, as únicas cp313 de lá (o cryptography liga no
 #   OpenSSL do runtime, libcrypto_python.so);
-# - o resto: wheels puras do PyPI (o wrapt usa a py3-none-any).
+# - o resto: wheels puras do PyPI (o wrapt usa a py3-none-any; o defusedxml é py2.py3-none-any,
+#   usado pelo importador OFX).
 # Fora de propósito: webauthn (pede cryptography>=49; a passkey é rota só da VPS),
 # pywebpush (push é rota só da VPS) e o [standard] do uvicorn (fica asyncio + h11).
 #
@@ -44,6 +45,7 @@ cffi==1.17.1
 chaquopy-libffi==3.3
 click==8.5.0
 cryptography==42.0.8
+defusedxml==0.7.1
 deprecated==3.0.1
 fastapi==0.162.0
 h11==0.16.0
