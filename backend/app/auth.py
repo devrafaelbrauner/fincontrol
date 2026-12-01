@@ -507,7 +507,8 @@ def require_auth(authorization: str | None = Header(default=None),
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(401, "Não autenticado")
     try:
-        dados = jwt.decode(authorization[7:], SECRET_KEY, algorithms=["HS256"])
+        dados = jwt.decode(authorization[7:], SECRET_KEY, algorithms=["HS256"],
+                           options={"require": ["exp", "type", "ver"]})
     except jwt.PyJWTError:
         raise HTTPException(401, "Sessão inválida ou expirada")
     if dados.get("type") != "access":
@@ -591,6 +592,9 @@ def mfa_desativar(body: CodigoBody, db: sqlite3.Connection = Depends(get_db, sco
     if not pyotp.TOTP(secret).verify(body.codigo.strip(), valid_window=1):
         raise HTTPException(400, "Código incorreto")
     db.execute("DELETE FROM config WHERE chave = 'totp_secret'")
+    # Desativar + reativar é a troca de autenticador pela interface: encerra as
+    # sessões abertas (access incluídos), como a troca direta em mfa_confirmar.
+    _bump_refresh_version(db)
     return {"ativo": False}
 
 

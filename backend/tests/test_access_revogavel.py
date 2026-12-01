@@ -108,3 +108,32 @@ def test_trocar_o_autenticador_derruba_o_access_mas_a_primeira_ativacao_nao(clie
                      json={"codigo": pyotp.TOTP(novo).now(), "senha": SENHA}, headers=H)
     assert r.status_code == 200, r.text
     assert cliente.get("/api/auth/mfa", headers=H).status_code == 401
+
+
+def test_desativar_e_reativar_o_2fa_derruba_o_access_antigo(cliente):
+    """Pela interface a troca de autenticador é desativar + reativar: o access
+    emitido antes não pode seguir valendo."""
+    access, refresh = _login(cliente)
+    H = {"Authorization": f"Bearer {access}"}
+    secret = cliente.post("/api/auth/mfa/iniciar", json={}, headers=H).json()["secret"]
+    assert cliente.post("/api/auth/mfa/confirmar", json={"codigo": pyotp.TOTP(secret).now()},
+                        headers=H).status_code == 200
+    # Primeira ativação não derruba: o access ainda vale.
+    assert cliente.get("/api/auth/mfa", headers=H).status_code == 200
+
+    r = cliente.post("/api/auth/mfa/desativar",
+                     json={"codigo": pyotp.TOTP(secret).at(time.time() + 30)}, headers=H)
+    assert r.status_code == 200, r.text
+    assert cliente.get("/api/auth/mfa", headers=H).status_code == 401
+    assert _refresh(cliente, refresh).status_code == 401
+
+
+def test_access_sem_exp_e_recusado(cliente):
+    """Access assinado com a chave certa mas sem expiração valeria para sempre."""
+    _login(cliente)
+    from app.db import connect
+    db = connect()
+    ver = auth._refresh_version(db)
+    db.close()
+    eterno = jwt.encode({"sub": "dono", "type": "access", "ver": ver}, auth.SECRET_KEY, algorithm="HS256")
+    assert _get(cliente, eterno).status_code == 401
