@@ -142,6 +142,60 @@ def test_rebuild_que_deixa_orfao_falha_e_faz_rollback_inteiro(banco):
     assert _registradas() == ["001_pai_filho.sql"]
 
 
+def _orfao_antigo_em_tabela_alheia(migrations):
+    """001 com pai/filho e uma tabela sem relação com o rebuild, já com um órfão dentro."""
+    _pai_e_filhos(migrations)
+    (migrations / "001b_alheia.sql").write_text(
+        "CREATE TABLE outro (id INTEGER PRIMARY KEY);\n"
+        "CREATE TABLE solto (id INTEGER PRIMARY KEY, outro_id INTEGER REFERENCES outro(id));\n",
+        encoding="utf-8",
+    )
+    db.migrate()
+    conn = db.connect()
+    try:
+        conn.execute("PRAGMA foreign_keys=OFF")
+        conn.execute("INSERT INTO solto (id, outro_id) VALUES (1, 999)")
+        conn.commit()
+        assert len(conn.execute("PRAGMA foreign_key_check").fetchall()) == 1
+    finally:
+        conn.close()
+
+
+def test_orfao_antigo_em_outra_tabela_nao_bloqueia_o_rebuild(banco):
+    _orfao_antigo_em_tabela_alheia(banco)
+    (banco / "002_rebuild.sql").write_text(REBUILD_PAI, encoding="utf-8")
+
+    db.migrate()
+
+    assert _registradas() == ["001_pai_filho.sql", "001b_alheia.sql", "002_rebuild.sql"]
+    conn = db.connect()
+    try:
+        assert [r["id"] for r in conn.execute("SELECT id FROM filho ORDER BY id")] == [10, 11, 20]
+        # O órfão antigo continua lá, intocado: a migration não é dona dele.
+        assert conn.execute("SELECT outro_id FROM solto").fetchone()[0] == 999
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("citar", [lambda n: n, lambda n: f'"{n}"', lambda n: f"`{n}`", lambda n: f"[{n}]"])
+def test_orfao_criado_pela_migration_bloqueia_mesmo_com_orfao_antigo_alheio(banco, citar):
+    _orfao_antigo_em_tabela_alheia(banco)
+    ruim = REBUILD_PAI.replace("SELECT id, nome FROM pai;", "SELECT id, nome FROM pai WHERE id = 1;")
+    for nome in ("pai_novo", "pai"):
+        ruim = ruim.replace(f" {nome} ", f" {citar(nome)} ").replace(f" {nome};", f" {citar(nome)};")
+    (banco / "002_rebuild_ruim.sql").write_text(ruim, encoding="utf-8")
+
+    with pytest.raises(sqlite3.IntegrityError) as erro:
+        db.migrate()
+
+    mensagem = str(erro.value)
+    assert "002_rebuild_ruim.sql" in mensagem
+    assert "filho -> pai: 1 linha(s)" in mensagem  # só o que a migration criou, sem ids de linha
+    assert "solto" not in mensagem
+    assert _registradas() == ["001_pai_filho.sql", "001b_alheia.sql"]
+    assert "pai_novo" not in _tabelas()
+
+
 def test_pragma_so_em_comentario_roda_com_fks_ligadas(banco):
     _pai_e_filhos(banco)
     (banco / "002_apaga_pai.sql").write_text(

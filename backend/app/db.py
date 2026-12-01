@@ -44,6 +44,64 @@ def get_db():
 _FK_OFF = re.compile(r"^\s*PRAGMA\s+foreign_keys\s*=\s*['\"]?(off|0|false|no)\b", re.IGNORECASE | re.MULTILINE)
 
 
+# Tabelas que um script cria, apaga, renomeia ou altera: o nome logo depois de
+# CREATE/DROP/ALTER TABLE, INSERT INTO, REPLACE INTO, DELETE FROM e UPDATE (e o
+# destino de um RENAME TO). Aspas (", `, [ ]) e prefixo `main.` são aceitos.
+_NOME = r"""(?:main\s*\.\s*)?["`\[]?(\w+)["`\]]?"""
+_TABELAS_DO_SCRIPT = re.compile(
+    rf"""\b(?:
+        CREATE\s+(?:TEMP(?:ORARY)?\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?
+      | DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?
+      | ALTER\s+TABLE\s+
+      | INSERT\s+(?:OR\s+\w+\s+)?INTO\s+
+      | REPLACE\s+INTO\s+
+      | DELETE\s+FROM\s+
+      | UPDATE\s+(?:OR\s+\w+\s+)?
+      | RENAME\s+TO\s+
+    ){_NOME}""",
+    re.IGNORECASE | re.VERBOSE,
+)
+_COMENTARIOS_SQL = re.compile(r"--[^\n]*|/\*.*?\*/", re.DOTALL)
+
+
+def _tabelas_a_conferir(conn: sqlite3.Connection, script: str) -> list[str]:
+    """Tabelas existentes (depois do script) que ele mexe, mais as que têm FK para elas.
+
+    `PRAGMA foreign_key_check(t)` confere as linhas de `t` contra os pais dela. Num rebuild
+    do pai o órfão aparece nos filhos (que a migration nem toca), então eles entram também.
+    """
+    citadas = {m.group(1).lower() for m in _TABELAS_DO_SCRIPT.finditer(_COMENTARIOS_SQL.sub(" ", script))}
+    existentes = [
+        r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+    ]
+    mexidas = {t for t in existentes if t.lower() in citadas}
+    filhas = {
+        t
+        for t in existentes
+        if any(fk[0].lower() in mexidas for fk in conn.execute('SELECT "table" FROM pragma_foreign_key_list(?)', (t,)))
+    }
+    return sorted(mexidas | filhas)
+
+
+def _conferir_orfaos(conn: sqlite3.Connection, migration: str, script: str) -> None:
+    """Levanta IntegrityError (em português, sem dados do usuário) se a migration deixou órfãos."""
+    por_par: dict[tuple[str, str], int] = {}
+    for tabela in _tabelas_a_conferir(conn, script):
+        for linha in conn.execute("SELECT * FROM pragma_foreign_key_check(?)", (tabela,)):
+            par = (linha[0], linha[2])
+            por_par[par] = por_par.get(par, 0) + 1
+    if not por_par:
+        return
+    exemplos = "; ".join(f"{filha} -> {pai}: {n} linha(s)" for (filha, pai), n in list(por_par.items())[:5])
+    if len(por_par) > 5:
+        exemplos += f"; e mais {len(por_par) - 5} relação(ões)"
+    raise sqlite3.IntegrityError(
+        f"A migração {migration} deixaria registros órfãos (chave estrangeira sem o registro "
+        f"de origem): {exemplos}. A migração foi desfeita e o banco ficou como estava; "
+        f"restaure a cópia de antes da migração (pasta backups) ou procure o suporte."
+    )
+
+
 def migrate() -> None:
     """Aplica as migrations pendentes, cada uma numa transação só.
 
@@ -80,14 +138,10 @@ def migrate() -> None:
                 if fk_off:
                     # Com as FKs desligadas o rebuild não é conferido pelo SQLite:
                     # checa antes do COMMIT, e um órfão derruba a migration inteira
-                    # (rollback abaixo) em vez de ficar no banco para sempre.
-                    orfaos = conn.execute("PRAGMA foreign_key_check").fetchall()
-                    if orfaos:
-                        exemplos = ", ".join(f"{o[0]}(rowid {o[1]}) -> {o[2]}" for o in orfaos[:5])
-                        raise sqlite3.IntegrityError(
-                            f"migration {sql_file.name} deixou {len(orfaos)} linha(s) com chave "
-                            f"estrangeira órfã: {exemplos}"
-                        )
+                    # (rollback abaixo) em vez de ficar no banco para sempre. Só as
+                    # tabelas que a migration mexe (e as que apontam para elas): um
+                    # órfão antigo e alheio a ela não pode derrubar o boot.
+                    _conferir_orfaos(conn, sql_file.name, script)
                 conn.execute("INSERT INTO schema_migrations (nome) VALUES (?)", (sql_file.name,))
                 conn.commit()
             except BaseException:
