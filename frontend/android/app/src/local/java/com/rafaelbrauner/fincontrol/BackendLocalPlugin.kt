@@ -10,12 +10,13 @@ import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
 import java.io.File
+import java.io.IOException
 
 /**
  * Ponte `BackendLocal`, só no sabor `local`: o par dos comandos `backend_*` do Tauri, para o
  * `backendLocal.ts` e a `TelaBackend` servirem igual (o adaptador do front é da S1b).
  *
- * - `estado()` → `{estado: "iniciando" | "pronto" | "falhou", motivo?}`; o evento `estado`
+ * - `estado()` → `{estado: "iniciando" | "pronto" | "falhou", motivo?, codigo?}`; o evento `estado`
  *   leva o mesmo payload a cada troca;
  * - `info()` → `{base: "http://127.0.0.1:<porta>", token}`, só em `pronto`; fora dele rejeita
  *   com `nao_pronto`. Token e porta valem o processo: o front os guarda só em memória;
@@ -66,8 +67,11 @@ class BackendLocalPlugin : Plugin() {
      * quem chama é o WebView: só um arquivo que existe dentro de `uploads/` (depois de resolver
      * `..` e links) e só os tipos que o backend aceita. O outro app recebe um `content://` do
      * FileProvider, que neste sabor só expõe `uploads/` e `exportacoes/` (`res/xml/file_paths.xml`),
-     * com leitura concedida só para esta abertura. Rejeita com `caminho_invalido`, `tipo_invalido`
-     * ou `sem_app`; o logcat leva só o tipo, nunca o caminho.
+     * com leitura concedida só para esta abertura. Rejeita com `caminho_invalido` (inclui o caminho
+     * malformado, que faz o `canonicalFile` lançar `IOException`), `tipo_invalido` ou `sem_app`
+     * (nenhum app abre o tipo, ou o sistema recusou a abertura com `SecurityException`); nada
+     * escapa como exceção, que o Capacitor relançaria e derrubaria o app. O logcat leva só o
+     * tipo, nunca o caminho.
      */
     @PluginMethod
     fun abrirAnexo(call: PluginCall) {
@@ -84,6 +88,8 @@ class BackendLocalPlugin : Plugin() {
             atividade.startActivity(abrir)
         } catch (e: ActivityNotFoundException) {
             return recusar(call, "sem_app")
+        } catch (e: SecurityException) {
+            return recusar(call, "sem_app")
         }
         Log.i(TAG, "abrirAnexo: $tipo entregue ao app padrão")
         call.resolve()
@@ -93,9 +99,13 @@ class BackendLocalPlugin : Plugin() {
     private fun anexoEmUploads(relativo: String?): File? {
         if (relativo.isNullOrBlank()) return null
         val dados = RuntimeBackend.pastaDeDados(context)
-        val uploads = File(dados, "uploads").canonicalFile
-        val arquivo = File(dados, relativo).canonicalFile
-        return arquivo.takeIf { it.path.startsWith(uploads.path + File.separator) && it.isFile }
+        return try {
+            val uploads = File(dados, "uploads").canonicalFile
+            val arquivo = File(dados, relativo).canonicalFile
+            arquivo.takeIf { it.path.startsWith(uploads.path + File.separator) && it.isFile }
+        } catch (e: IOException) {
+            null // caminho malformado (ex.: com NUL): o `canonicalFile` não resolve
+        }
     }
 
     private fun recusar(call: PluginCall, codigo: String) {
@@ -105,7 +115,10 @@ class BackendLocalPlugin : Plugin() {
 
     private fun js(estado: RuntimeBackend.Estado) = JSObject().apply {
         put("estado", estado.nome)
-        if (estado is RuntimeBackend.Estado.Falhou) put("motivo", estado.motivo)
+        if (estado is RuntimeBackend.Estado.Falhou) {
+            put("motivo", estado.motivo)
+            estado.codigo?.let { put("codigo", it) }
+        }
     }
 
     private companion object {

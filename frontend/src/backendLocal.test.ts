@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
   _definirBackendParaTeste, _definirCascaParaTeste, baseLocal, ESPERA_RELEITURA_MS,
-  type EstadoBackend, MOTIVO_SEM_INFO, observarBackend, relerInfo, tokenLocal,
+  type EstadoBackend, MOTIVO_SEM_INFO, observarBackend, relerInfo, textoDaFalha, tokenLocal,
 } from "./backendLocal";
 
 vi.mock("@tauri-apps/api/core", async (original) => ({
@@ -447,5 +447,26 @@ describe("casca Android (plugin BackendLocal)", () => {
     await expect(relerInfo()).rejects.toBe("nao_pronto");
     expect(baseLocal()).toBeNull();
     expect(tokenLocal()).toBeNull();
+  });
+});
+
+describe("textoDaFalha", () => {
+  it("troca cada código de falha do banco por uma explicação, não o texto técnico", () => {
+    for (const codigo of ["banco_corrompido", "copia_antes_de_migrar_falhou", "migracao_falhou"]) {
+      const texto = textoDaFalha({ motivo: "tipo técnico (X)", codigo });
+      expect(texto).not.toContain("tipo técnico");
+      expect(texto).not.toBe(codigo);
+      expect(texto.length).toBeGreaterThan(40);
+    }
+    expect(textoDaFalha({ motivo: "m", codigo: "banco_corrompido" })).toContain("danificado");
+    expect(textoDaFalha({ motivo: "m", codigo: "copia_antes_de_migrar_falhou" })).toContain("cópia de segurança");
+    expect(textoDaFalha({ motivo: "m", codigo: "migracao_falhou" })).toContain("atualizar o banco");
+  });
+
+  it("sem código, ou com um que não conhece, mostra o motivo da casca", () => {
+    expect(textoDaFalha({ motivo: "cofre: falhou (X)" })).toBe("cofre: falhou (X)");
+    expect(textoDaFalha({ motivo: "motivo", codigo: "codigo_novo" })).toBe("motivo");
+    // Nome herdado de Object: não é código.
+    expect(textoDaFalha({ motivo: "motivo", codigo: "constructor" })).toBe("motivo");
   });
 });
