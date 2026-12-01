@@ -258,18 +258,18 @@ S9, Q2 antes de S11a.
 # TAREFAS — onda de correções 2026-12 (verificação completa de prontidão nativa)
 
 Run NEXUS (perfil `patch`/`feature` por PR; revisores novos; nenhum PR mesclado). Detalhes e decisões em
-`docs/runs/onda-1-2026-12/DECISIONS.md`. Ordem de merge sugerida: **#87** (react-router; zera o
+`docs/runs/onda-1-2026-12/DECISIONS.md`. Ordem de merge (feita até o #94; ficam o #98 e os drafts): **#87** (react-router; zera o
 `npm audit`) → #91 (CI) → #88 → #95 (regerar o `package-lock.json` depois do #87, em vez de resolver à mão) → #89 → #93/#90 → #94 →
 #97, #96 e #92 só depois de fechar os MÉDIOs / validar (draft).
 
-- [ ] **#87** `fix(deps)` react-router-dom 7.18.5.
-- [ ] **#91** `ci` workflow `Testes` + guarda do `release.yml`.
-- [ ] **#88** `fix(front)` logout limpa cache e fila offline.
-- [ ] **#95** `fix(frontend)` esquema IndexedDB da fila offline (a fila nunca gravou em IDB real).
-- [ ] **#89** `fix(desktop)` allowlist do cofre.
-- [ ] **#93** `fix(auth)` access token revogável + passkey com UV.
-- [ ] **#90** `fix(seguranca)` limites de IA, OFX com defusedxml, `foreign_key_check`, backup offsite.
-- [ ] **#94** `fix(tauri)` Job Object obrigatório (decisão em aberto).
+- [x] **#87** (mesclado, 044ca39) `fix(deps)` react-router-dom 7.18.5.
+- [x] **#91** (mesclado, 0e1fb6b) `ci` workflow `Testes` + guarda do `release.yml`.
+- [x] **#88** (mesclado, 4f557d0) `fix(front)` logout limpa cache e fila offline.
+- [x] **#95** (mesclado, 5610930) `fix(frontend)` esquema IndexedDB da fila offline (a fila nunca gravou em IDB real).
+- [x] **#89** (mesclado, 57db321) `fix(desktop)` allowlist do cofre.
+- [x] **#93** (mesclado, 2792b5c) `fix(auth)` access token revogável + passkey com UV.
+- [x] **#90** (mesclado, f63e06d) `fix(seguranca)` limites de IA, OFX com defusedxml, `foreign_key_check`, backup offsite.
+- [x] **#94** (mesclado, ce67448) `fix(tauri)` Job Object obrigatório (decisão em aberto).
 - [ ] **#97** (draft) `feat(backend)` backup em zip: exportar, analisar, aplicar (S4a; sem UI). 3 revisões appsec; 2 MÉDIOs abertos (ver MELHORIAS).
 - [ ] **#96** (draft) Android S3a parcial — **NOT_TESTED**, não compila neste host.
 - [ ] **#92** (draft) CSP estrita do Tauri — **NOT_TESTED** com o app aberto.
