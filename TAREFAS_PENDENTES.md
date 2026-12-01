@@ -259,7 +259,7 @@ S9, Q2 antes de S11a.
 
 Run NEXUS (perfil `patch`/`feature` por PR; revisores novos; nenhum PR mesclado). Detalhes e decisões em
 `docs/runs/onda-1-2026-12/DECISIONS.md`. Ordem de merge sugerida: **#87** (react-router; zera o
-`npm audit`) → #91 (CI) → #88/#95 (frontend; regerar o lock em vez de resolver à mão) → #89 → #93/#90 → #94/#97 →
+`npm audit`) → #91 (CI) → #88 → #95 (regerar o `package-lock.json` depois do #87, em vez de resolver à mão) → #89 → #93/#90 → #94/#97 →
 #96 e #92 só depois de validar (draft).
 
 - [ ] **#87** `fix(deps)` react-router-dom 7.18.5.
