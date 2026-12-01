@@ -29,6 +29,19 @@ def _refresh(c, token):
     return c.post("/api/auth/refresh", headers={**NATIVO, "X-Refresh-Token": token})
 
 
+def test_refresh_assinado_sem_exp_e_recusado(cliente):
+    """Sem `require`, o PyJWT aceita um token sem `exp` — que nunca expiraria."""
+    import jwt
+
+    valido = _login(cliente)
+    claims = jwt.decode(valido, auth.SECRET_KEY, algorithms=["HS256"])
+    del claims["exp"]  # mesmo jti, ainda vigente no banco: só a falta do exp o derruba
+    sem_exp = jwt.encode(claims, auth.SECRET_KEY, algorithm="HS256")
+
+    assert _refresh(cliente, sem_exp).status_code == 401
+    assert _refresh(cliente, valido).status_code == 200, "o token legítimo segue valendo"
+
+
 def test_refresh_rotaciona_o_token(cliente):
     inicial = _login(cliente)
     r = _refresh(cliente, inicial)

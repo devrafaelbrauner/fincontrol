@@ -9,6 +9,7 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.datastructures import Headers
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from slowapi.errors import RateLimitExceeded
@@ -263,6 +264,34 @@ def origens_cors(extras: str = "", producao: bool = True) -> list[str]:
     return [*ORIGENS_NATIVAS, *dev, *(o.strip() for o in extras.split(",") if o.strip())]
 
 
+class CorsPorOrigem:
+    """CORS com credenciais só onde há cookie; as origens dos apps ficam sem.
+
+    `https://localhost` (Android) é o origin de QUALQUER app Capacitor no aparelho,
+    e `capacitor://localhost` o de qualquer app iOS: com `allow_credentials=True`,
+    um app alheio instalado no mesmo celular leria respostas autenticadas pelo
+    cookie. Os apps do dono usam Bearer + `X-Refresh-Token` (o cliente manda
+    `credentials: "omit"`), então não precisam disso. O cookie httpOnly do web só
+    trafega cross-origin nas origens extras (`FINCONTROL_CORS_ORIGINS`, dev server).
+
+    O `CORSMiddleware` do Starlette tem um único `allow_credentials`; por isso são
+    duas instâncias, escolhidas pelo `Origin` (uma só não distingue origens, e duas
+    empilhadas fariam a de fora recusar o preflight das origens da de dentro).
+    """
+
+    def __init__(self, app, nativas: tuple[str, ...], credenciadas: list[str]):
+        base = {"allow_methods": ["*"], "allow_headers": ["*"]}
+        self._nativas = frozenset(nativas)
+        self._sem_cookie = CORSMiddleware(app, allow_origins=list(nativas), allow_credentials=False, **base)
+        self._com_cookie = CORSMiddleware(app, allow_origins=credenciadas, allow_credentials=True, **base)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and Headers(scope=scope).get("origin") in self._nativas:
+            await self._sem_cookie(scope, receive, send)
+        else:
+            await self._com_cookie(scope, receive, send)
+
+
 # Headers que o WebView do app desktop manda (CORS sem curinga nem credenciais).
 HEADERS_DESKTOP = (
     "X-FinControl-Token", "X-FinControl-Nonce", "X-Refresh-Token", "X-Client",
@@ -289,11 +318,10 @@ if MODO_DESKTOP:
     )
 else:
     app.add_middleware(
-        CORSMiddleware,
-        allow_origins=origens_cors(os.environ.get("FINCONTROL_CORS_ORIGINS", ""), IS_PROD),
-        allow_credentials=True,  # necessário para o cookie httpOnly de refresh
-        allow_methods=["*"],
-        allow_headers=["*"],
+        CorsPorOrigem,
+        nativas=ORIGENS_NATIVAS,
+        credenciadas=[o for o in origens_cors(os.environ.get("FINCONTROL_CORS_ORIGINS", ""), IS_PROD)
+                      if o not in ORIGENS_NATIVAS],
     )
 
 # Rotas de servidor ficam fora do app desktop (404): passkey (rpId do domínio), push

@@ -100,9 +100,9 @@ def listar(
         where.append("(t.conta_origem_id = ? OR t.conta_destino_id = ?)")
         params += [conta_id, conta_id]
     sql_where = " AND ".join(where)
-    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — sql_where são cláusulas fixas com "?"; os valores vão em params
     itens = [
         dict(r)
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — sql_where são cláusulas fixas com "?"; os valores vão em params
         for r in db.execute(
             f"""SELECT t.id, t.data, t.valor_cents, t.conta_origem_id, t.conta_destino_id,
                        t.descricao, t.criado_em, t.atualizado_em, t.versao,

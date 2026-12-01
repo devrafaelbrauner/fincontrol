@@ -24,8 +24,42 @@ def test_preflight_das_origens_nativas_passa(cliente, origem):
     )
     assert r.status_code == 200, r.text
     assert r.headers.get("access-control-allow-origin") == origem
-    # allow_credentials: sem isto o cookie de refresh do web não trafega.
-    assert r.headers.get("access-control-allow-credentials") == "true"
+    # Origem de app nativo NÃO recebe credenciais: `https://localhost` é de qualquer
+    # app Capacitor no aparelho. Os apps usam Bearer + X-Refresh-Token.
+    assert "access-control-allow-credentials" not in r.headers
+
+
+def _app_com_cors(credenciadas):
+    from starlette.applications import Starlette
+    from starlette.middleware import Middleware
+    from starlette.responses import PlainTextResponse
+    from starlette.routing import Route
+    from starlette.testclient import TestClient
+
+    from app.main import CorsPorOrigem
+
+    async def ola(_request):
+        return PlainTextResponse("ok")
+
+    app = Starlette(routes=[Route("/", ola)], middleware=[
+        Middleware(CorsPorOrigem, nativas=ORIGENS_NATIVAS, credenciadas=credenciadas)])
+    return TestClient(app)
+
+
+def test_credenciais_so_nas_origens_do_web_com_cookie():
+    """O cookie httpOnly do web (origem extra) precisa de credenciais; o app não."""
+    c = _app_com_cors(["https://front.exemplo.com"])
+    web = c.get("/", headers={"Origin": "https://front.exemplo.com"})
+    assert web.headers["access-control-allow-origin"] == "https://front.exemplo.com"
+    assert web.headers["access-control-allow-credentials"] == "true"
+    for origem in ORIGENS_NATIVAS:
+        app_ = c.get("/", headers={"Origin": origem})
+        assert app_.headers["access-control-allow-origin"] == origem
+        assert "access-control-allow-credentials" not in app_.headers
+    pre = c.options("/", headers={"Origin": "https://front.exemplo.com", "Access-Control-Request-Method": "GET"})
+    assert pre.status_code == 200 and pre.headers["access-control-allow-credentials"] == "true"
+    estranha = c.options("/", headers={"Origin": "https://x.example", "Access-Control-Request-Method": "GET"})
+    assert estranha.status_code == 400
 
 
 def test_origem_desconhecida_nao_e_liberada(cliente):

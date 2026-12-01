@@ -243,6 +243,11 @@ def _emitir_access(db: sqlite3.Connection) -> str:
     )
 
 
+# Claims que todo refresh emitido por `_emitir_refresh` carrega. O PyJWT só valida
+# `exp` SE ele existir: sem `require`, um token assinado sem `exp` nunca expiraria.
+_CLAIMS_REFRESH = {"options": {"require": ["exp", "type", "ver", "jti"]}}
+
+
 def _emitir_refresh(db: sqlite3.Connection, substituir_jti: str | None = None) -> str | None:
     """Emite um refresh token. None quando a rotação perdeu a corrida (ver
     `_registrar_jti`) — aí quem chama devolve o sucessor já emitido."""
@@ -412,7 +417,7 @@ def refresh(request: Request, response: Response, db: sqlite3.Connection = Depen
     if not cookie:
         raise HTTPException(401, "Sem refresh token")
     try:
-        dados = jwt.decode(cookie, SECRET_KEY, algorithms=["HS256"])
+        dados = jwt.decode(cookie, SECRET_KEY, algorithms=["HS256"], **_CLAIMS_REFRESH)
     except jwt.PyJWTError:
         raise HTTPException(401, "Refresh token inválido ou expirado")
     if dados.get("type") != "refresh" or dados.get("ver") != _refresh_version(db):
@@ -491,7 +496,7 @@ def logout(request: Request, response: Response, todos: bool = False,
     token = _cookie_refresh(request) or x_refresh_token
     if token:
         try:
-            dados = jwt.decode(token, SECRET_KEY, algorithms=["HS256"])
+            dados = jwt.decode(token, SECRET_KEY, algorithms=["HS256"], **_CLAIMS_REFRESH)
             if dados.get("type") == "refresh" and dados.get("ver") == _refresh_version(db):
                 if todos:
                     _bump_refresh_version(db)  # invalida todos os refresh tokens existentes

@@ -69,9 +69,13 @@ async function enviarLocal(caminho: string, init: RequestInit): Promise<Response
   return fetch(base + caminho, { ...init, headers, credentials: "omit" });
 }
 
-/** Único ponto de saída para a API. Fora do modo local é o `fetch` de sempre. */
+/** Único ponto de saída para a API. Fora do modo local é o `fetch` de sempre,
+ *  exceto no app nativo: ali o cookie não trafega (WebView cross-origin), o refresh
+ *  vai em `X-Refresh-Token`, e o backend responde CORS SEM credenciais para as
+ *  origens dos apps (`https://localhost` é de qualquer app Capacitor). Pedir
+ *  `include` contra uma resposta sem `Allow-Credentials` o navegador recusa. */
 async function buscar(caminho: string, init: RequestInit): Promise<Response> {
-  if (!isBackendLocal()) return fetch(getApiBase() + caminho, init);
+  if (!isBackendLocal()) return fetch(getApiBase() + caminho, isNativo() ? { ...init, credentials: "omit" } : init);
   const res = await enviarLocal(caminho, init);
   if (res.status !== 401 || !(await ehTokenLocal(res))) return res;
   // O backend reiniciou (porta e token novos): relê e repete uma vez. Não é
