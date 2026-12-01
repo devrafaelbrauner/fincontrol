@@ -8,10 +8,27 @@ use tauri::{AppHandle, Manager, RunEvent, State};
 
 pub(crate) const SERVICO: &str = "com.rafaelbrauner.fincontrol";
 
+/// Chaves do cofre que a interface (JS no WebView) pode tocar: o JWT de acesso e o
+/// refresh token da sessão (`sessao.ts`). Todo o resto do mesmo serviço — em
+/// especial `backend_secret_key` e `backend_fernet_key`, que o sidecar usa para
+/// cifrar o banco — só é acessível pelo Rust (`sidecar.rs`); qualquer script no
+/// WebView que chame `cofre_*` com outra chave recebe erro, não o segredo.
+const CHAVES_DA_INTERFACE: [&str; 2] = ["token", "refresh_token"];
+
+/// Valida a chave de um comando `cofre_*`: só as da lista fechada passam.
+fn chave_permitida(chave: &str) -> Result<&str, String> {
+    if CHAVES_DA_INTERFACE.contains(&chave) {
+        Ok(chave)
+    } else {
+        Err(format!("cofre: chave não permitida ({chave:?})"))
+    }
+}
+
 /// Le um segredo do cofre. Ausente = `None` (reautenticar), nunca erro fatal.
 #[tauri::command]
 fn cofre_ler(chave: String) -> Result<Option<String>, String> {
-    let entrada = keyring::Entry::new(SERVICO, &chave).map_err(|e| e.to_string())?;
+    let chave = chave_permitida(&chave)?;
+    let entrada = keyring::Entry::new(SERVICO, chave).map_err(|e| e.to_string())?;
     match entrada.get_password() {
         Ok(valor) => Ok(Some(valor)),
         Err(keyring::Error::NoEntry) => Ok(None),
@@ -22,7 +39,8 @@ fn cofre_ler(chave: String) -> Result<Option<String>, String> {
 /// Grava um segredo no cofre do aparelho.
 #[tauri::command]
 fn cofre_gravar(chave: String, valor: String) -> Result<(), String> {
-    keyring::Entry::new(SERVICO, &chave)
+    let chave = chave_permitida(&chave)?;
+    keyring::Entry::new(SERVICO, chave)
         .map_err(|e| e.to_string())?
         .set_password(&valor)
         .map_err(|e| e.to_string())
@@ -31,7 +49,8 @@ fn cofre_gravar(chave: String, valor: String) -> Result<(), String> {
 /// Apaga um segredo. Já ausente não é erro: o logout é idempotente.
 #[tauri::command]
 fn cofre_apagar(chave: String) -> Result<(), String> {
-    let entrada = keyring::Entry::new(SERVICO, &chave).map_err(|e| e.to_string())?;
+    let chave = chave_permitida(&chave)?;
+    let entrada = keyring::Entry::new(SERVICO, chave).map_err(|e| e.to_string())?;
     match entrada.delete_credential() {
         Ok(()) => Ok(()),
         Err(keyring::Error::NoEntry) => Ok(()),
@@ -193,5 +212,28 @@ mod testes {
         let base = base_temporaria("ausente");
         assert!(!apagar_pasta_service_worker(&base).unwrap());
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn cofre_aceita_so_as_chaves_da_sessao() {
+        assert_eq!(chave_permitida("token"), Ok("token"));
+        assert_eq!(chave_permitida("refresh_token"), Ok("refresh_token"));
+    }
+
+    #[test]
+    fn cofre_recusa_os_segredos_do_backend_e_variacoes() {
+        for chave in [
+            "backend_secret_key",
+            "backend_fernet_key",
+            "api_base",
+            "",
+            "Token",
+            "token ",
+            "refresh_token\0",
+            "../token",
+        ] {
+            let erro = chave_permitida(chave).unwrap_err();
+            assert!(erro.contains("não permitida"), "{chave:?}: {erro}");
+        }
     }
 }

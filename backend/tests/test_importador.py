@@ -172,6 +172,33 @@ def test_ofx_header_sgml_analisar(autenticado):
     assert primeiras[1]["valor_cents"] == 500000
 
 
+OFX_XXE = """<?xml version="1.0"?>
+<!DOCTYPE OFX [<!ENTITY segredo SYSTEM "file:///etc/hostname">]>
+<OFX><BANKTRANLIST>
+<STMTTRN><TRNTYPE>DEBIT</TRNTYPE><DTPOSTED>20261105</DTPOSTED><TRNAMT>-10.00</TRNAMT><NAME>&segredo;</NAME></STMTTRN>
+</BANKTRANLIST></OFX>"""
+
+OFX_BILHAO = """<?xml version="1.0"?>
+<!DOCTYPE OFX [
+<!ENTITY a "aaaaaaaaaa">
+<!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;">
+<!ENTITY c "&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;">
+<!ENTITY d "&c;&c;&c;&c;&c;&c;&c;&c;&c;&c;">
+]>
+<OFX><BANKTRANLIST>
+<STMTTRN><TRNTYPE>DEBIT</TRNTYPE><DTPOSTED>20261105</DTPOSTED><TRNAMT>-10.00</TRNAMT><NAME>&d;</NAME></STMTTRN>
+</BANKTRANLIST></OFX>"""
+
+
+@pytest.mark.parametrize("ofx", [OFX_XXE, OFX_BILHAO], ids=["entidade-externa", "bilhao-de-risadas"])
+def test_ofx_com_dtd_ou_entidade_e_recusado_sem_expandir(autenticado, ofx):
+    r = analisar(autenticado, ofx.encode("utf-8"), nome="x.ofx")
+    assert r.status_code == 422, r.text
+    assert "DTD ou entidades" in r.json()["detail"]
+    # Nada do conteúdo expandido vaza na resposta nem vira lançamento.
+    assert "aaaaaaaaaa" not in r.text
+
+
 def test_ofx_xml_bem_formado(autenticado):
     r = analisar(autenticado, OFX_XML.encode("utf-8"), nome="x.ofx")
     assert r.status_code == 200, r.text

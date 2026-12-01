@@ -261,7 +261,8 @@ class CategorizarIn(BaseModel):
 
 
 @router.post("/categorizar")
-def categorizar(body: CategorizarIn, db: sqlite3.Connection = Depends(get_db, scope="function")):
+@limiter.limit("10/minute")
+def categorizar(request: Request, body: CategorizarIn, db: sqlite3.Connection = Depends(get_db, scope="function")):
     categorias = [r["nome"] for r in db.execute("SELECT nome FROM categorias WHERE ativa = 1 AND tipo = 'variavel'")]
     if not categorias:
         return {"categoria": None}
@@ -272,7 +273,8 @@ def categorizar(body: CategorizarIn, db: sqlite3.Connection = Depends(get_db, sc
 
 
 @router.post("/categorizar-lote")
-def categorizar_lote(db: sqlite3.Connection = Depends(get_db, scope="function")):
+@limiter.limit("10/minute")
+def categorizar_lote(request: Request, db: sqlite3.Connection = Depends(get_db, scope="function")):
     """Classifica todos os gastos variáveis SEM categoria numa passada e aplica."""
     cats = db.execute("SELECT id, nome FROM categorias WHERE ativa = 1 AND tipo = 'variavel'").fetchall()
     if not cats:
@@ -303,7 +305,8 @@ def categorizar_lote(db: sqlite3.Connection = Depends(get_db, scope="function"))
 # ---------- estratégia de meta ----------
 
 @router.post("/estrategia-meta/{meta_id}")
-def estrategia_meta(meta_id: int, db: sqlite3.Connection = Depends(get_db, scope="function")):
+@limiter.limit("10/minute")
+def estrategia_meta(request: Request, meta_id: int, db: sqlite3.Connection = Depends(get_db, scope="function")):
     row = db.execute(
         """SELECT m.*, COALESCE(SUM(a.valor_cents), 0) AS valor_atual_cents
            FROM metas m LEFT JOIN metas_aportes a ON a.meta_id = m.id
@@ -353,7 +356,8 @@ def _valor_cents(bruto) -> int | None:
 
 
 @router.post("/planejar-meta/{meta_id}")
-def planejar_meta(meta_id: int, db: sqlite3.Connection = Depends(get_db, scope="function")):
+@limiter.limit("10/minute")
+def planejar_meta(request: Request, meta_id: int, db: sqlite3.Connection = Depends(get_db, scope="function")):
     """Sugere itens de planejamento para a meta (sem gravar — o usuário aceita os que quiser)."""
     row = db.execute(
         """SELECT m.*, COALESCE(SUM(a.valor_cents), 0) AS valor_atual_cents
@@ -396,7 +400,8 @@ class InterpretarIn(BaseModel):
 
 
 @router.post("/interpretar")
-def interpretar(body: InterpretarIn, db: sqlite3.Connection = Depends(get_db, scope="function")):
+@limiter.limit("10/minute")
+def interpretar(request: Request, body: InterpretarIn, db: sqlite3.Connection = Depends(get_db, scope="function")):
     cats = [r["nome"] for r in db.execute("SELECT nome FROM categorias WHERE ativa = 1")]
     try:
         return openrouter.interpretar_transacao(db, body.texto, hoje().isoformat(), cats)
@@ -546,7 +551,8 @@ def _compromisso_para_ia(db: sqlite3.Connection, compromisso_id: int) -> dict:
 
 
 @router.post("/orientacao-compromisso/{compromisso_id}")
-def orientacao_compromisso(compromisso_id: int, db: sqlite3.Connection = Depends(get_db, scope="function")):
+@limiter.limit("10/minute")
+def orientacao_compromisso(request: Request, compromisso_id: int, db: sqlite3.Connection = Depends(get_db, scope="function")):
     """Plano para quitar este compromisso. Salva em `orientacao_texto`.
 
     Sob demanda, nunca automático: cada chamada é paga, e gerar orientação para
@@ -567,7 +573,8 @@ def orientacao_compromisso(compromisso_id: int, db: sqlite3.Connection = Depends
 
 
 @router.post("/priorizar-compromissos")
-def priorizar_compromissos(db: sqlite3.Connection = Depends(get_db, scope="function")):
+@limiter.limit("10/minute")
+def priorizar_compromissos(request: Request, db: sqlite3.Connection = Depends(get_db, scope="function")):
     """Ordem sugerida de quitação — uma chamada olhando todos os abertos."""
     linhas = db.execute(
         """SELECT c.id, c.nome, c.credor, c.data_limite,
@@ -607,7 +614,8 @@ def priorizar_compromissos(db: sqlite3.Connection = Depends(get_db, scope="funct
 
 
 @router.post("/plano-compromisso/{compromisso_id}")
-def plano_compromisso(compromisso_id: int, db: sqlite3.Connection = Depends(get_db, scope="function")):
+@limiter.limit("10/minute")
+def plano_compromisso(request: Request, compromisso_id: int, db: sqlite3.Connection = Depends(get_db, scope="function")):
     """Parcelas sugeridas até o prazo. NÃO grava nada — o dono aceita o que quiser."""
     comp = _compromisso_para_ia(db, compromisso_id)
     h = hoje()
