@@ -7,8 +7,9 @@ O zip entra como CORPO CRU (não multipart): o multipart é parseado e derramado
 das dependências de auth, o que deixaria um anônimo gastar disco. Com corpo cru, o `require_auth`
 barra antes de a rota ler um byte.
 """
-
+import asyncio
 import shutil
+import time
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -47,13 +48,35 @@ def exportar(request: Request):
     )
 
 
+async def _proximo(iterador):
+    try:
+        return await iterador.__anext__()
+    except StopAsyncIteration:
+        return None
+
+
 async def _receber_corpo(request: Request, destino) -> None:
+    """Grava o corpo no disco com dois relógios: `ESPERA_PEDACO_S` sem receber nada e
+    `TEMPO_MAXIMO_CORPO_S` no total. Sem eles, uma conexão parada (ou pingando um byte por vez)
+    seguraria a trava `exclusivo()` e bloquearia toda importação."""
     declarado = request.headers.get("content-length", "")
     if declarado.isdigit() and int(declarado) > backup_zip.TAMANHO_MAXIMO_ZIP:
         raise backup_zip.ErroBackup("O zip excede o tamanho máximo permitido", 413)
+    demorou = backup_zip.ErroBackup("O envio do zip demorou demais e foi cancelado; tente de novo", 408)
+    inicio = time.monotonic()
+    iterador = request.stream().__aiter__()
     total = 0
     with open(destino, "wb") as f:
-        async for pedaco in request.stream():
+        while True:
+            restante = backup_zip.TEMPO_MAXIMO_CORPO_S - (time.monotonic() - inicio)
+            if restante <= 0:
+                raise demorou
+            try:
+                pedaco = await asyncio.wait_for(_proximo(iterador), min(backup_zip.ESPERA_PEDACO_S, restante))
+            except asyncio.TimeoutError:
+                raise demorou from None
+            if pedaco is None:
+                break
             total += len(pedaco)
             if total > backup_zip.TAMANHO_MAXIMO_ZIP:
                 raise backup_zip.ErroBackup("O zip excede o tamanho máximo permitido", 413)

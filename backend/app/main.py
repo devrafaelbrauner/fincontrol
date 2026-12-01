@@ -16,7 +16,7 @@ from slowapi.errors import RateLimitExceeded
 
 from .auth import COOKIE_SECURE, IS_PROD, MODO_DESKTOP, SECRET_KEY, SECRET_KEY_DEFAULT, limiter, require_auth
 from .auth import router as auth_router
-from .backup_zip import TAMANHO_MAXIMO_ZIP
+from .backup_zip import TAMANHO_MAXIMO_ZIP, em_troca, limpar_staging_vencido
 from .db import connect, migrate
 from .desktop_guard import DesktopGuard, origens_desktop
 from .util import ConflitoDeVersao
@@ -101,6 +101,7 @@ _avisar_se_sem_conta()
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     """Sobe o agendador de lembretes junto com o app (e o encerra junto)."""
+    limpar_staging_vencido()  # análise vencida ou largada por uma queda do processo
     from . import lembretes
 
     tarefa = asyncio.create_task(lembretes.agendador()) if lembretes.agendador_habilitado() else None
@@ -142,6 +143,9 @@ async def _conflito(_req, exc: ConflitoDeVersao):
 LIMITE_CORPO_BYTES = 25 * 1024 * 1024
 _CORPO_413 = b'{"detail":"Corpo da requisi\\u00e7\\u00e3o excede 25 MB"}'
 
+_CORPO_503 = b'{"detail":"Importa\\u00e7\\u00e3o de backup em andamento: tente de novo em alguns segundos."}'
+_METODOS_DE_ESCRITA = frozenset(("POST", "PUT", "PATCH", "DELETE"))
+
 
 class LimiteCorpo:
     """Teto de bytes no corpo da requisição (ASGI puro).
@@ -160,6 +164,10 @@ class LimiteCorpo:
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
+
+        # Durante a troca do banco (curta) escrita se perderia: 503 em vez de aceitar e sumir.
+        if em_troca() and scope["method"] in _METODOS_DE_ESCRITA and scope["path"].startswith("/api/"):
+            return await self._responder_503(send)
 
         limite = self.limites_por_caminho.get(scope["path"], self.limite)
         declarado = next((v for k, v in scope["headers"] if k == b"content-length"), b"")
@@ -207,6 +215,19 @@ class LimiteCorpo:
             ],
         })
         await send({"type": "http.response.body", "body": _CORPO_413})
+
+    @staticmethod
+    async def _responder_503(send) -> None:
+        await send({
+            "type": "http.response.start",
+            "status": 503,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(_CORPO_503)).encode()),
+                (b"retry-after", b"5"),
+            ],
+        })
+        await send({"type": "http.response.body", "body": _CORPO_503})
 
 
 # O zip de backup entra como corpo cru em rota autenticada (o auth barra antes de ler um byte),

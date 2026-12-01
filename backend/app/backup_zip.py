@@ -20,6 +20,11 @@ chave de IA cifrada). A `SECRET_KEY` e a chave Fernet nunca entram: vivem no amb
    API de backup do SQLite, numa transação só: interrompida, o banco antigo fica como estava.
    Os anexos novos entram antes da troca (nome = sha256, então só acrescentam); os do destino que
    o banco novo não referencia vão para `backups/uploads-pre-importacao-<carimbo>/`.
+
+Antes de gravar, cada etapa exige `MARGEM_ESPACO` × o que vai gastar em disco (507 se faltar). Na
+troca, as rotas de escrita devolvem 503 (`em_troca`, lida pelo middleware do `main`). Depois de
+aplicar, só as `COPIAS_MANTIDAS` últimas cópias `pre-importacao-*` ficam; análises vencidas ou
+largadas por uma queda são apagadas na subida do app (`limpar_staging_vencido`).
 """
 
 from __future__ import annotations
@@ -64,6 +69,14 @@ VALIDADE_IMPORTACAO_S = 2 * 3600
 PAGINAS_POR_PASSO = 64  # troca do banco em passos; todos na mesma transação do destino
 MAXIMO_LISTADOS = 20
 
+# Tempo do corpo do upload da análise: sem isto, quem abre a conexão e não envia nada segura a trava.
+ESPERA_PEDACO_S = 60  # sem nenhum byte por este tempo, o envio é cancelado
+TEMPO_MAXIMO_CORPO_S = 1800  # teto do envio inteiro (512 MiB a ~0,3 MiB/s)
+MARGEM_ESPACO = 1.5  # espaço livre exigido = esta margem × o que a etapa vai gravar
+COPIAS_MANTIDAS = 3  # `pre-importacao-*.db` e `uploads-pre-importacao-*` que sobram depois de aplicar
+MARGEM_SEQUENCIA = 1_000_000  # `sqlite_sequence.seq` aceita acima do maior id da tabela
+ID_MAXIMO = 2**53  # acima disto o JavaScript do frontend perde precisão
+
 # O que é do aparelho (login e canais), não dos dados do usuário.
 TABELAS_DE_ACESSO = ("refresh_tokens", "push_subscriptions", "webauthn_credenciais", "webauthn_desafios")
 CHAVES_SEGREDO = (
@@ -101,6 +114,25 @@ def exclusivo():
         yield
     finally:
         _trava.release()
+
+
+_em_troca = threading.Event()
+
+
+def em_troca() -> bool:
+    """True enquanto banco e anexos vivos estão sendo trocados: as rotas de escrita devolvem 503."""
+    return _em_troca.is_set()
+
+
+@contextmanager
+def _troca_em_andamento():
+    """A flag sempre cai ao sair (sucesso, erro ou queda de thread): a falha da troca não pode
+    deixar o app em 503 para sempre."""
+    _em_troca.set()
+    try:
+        yield
+    finally:
+        _em_troca.clear()
 
 
 def _pasta_staging() -> Path:
@@ -176,22 +208,122 @@ def _objetos_programaveis(conn: sqlite3.Connection) -> dict[str, str | None]:
 
 
 def _esquema(conn: sqlite3.Connection) -> list[tuple]:
-    """Todo o DDL do banco, com espaços normalizados. Sem filtrar `sqlite_%`: com `writable_schema`
-    dá para esconder um índice sob esse prefixo. `sqlite_autoindex_*` e `sqlite_sequence` saem
-    iguais nos dois lados; `sqlite_stat*` é removido antes (ver `_sanear`)."""
+    """Todo o DDL do banco, TEXTO EXATO do `sqlite_master`. Sem filtrar `sqlite_%`: com
+    `writable_schema` dá para esconder um índice sob esse prefixo. `sqlite_autoindex_*` e
+    `sqlite_sequence` saem iguais nos dois lados; `sqlite_stat*` é removido antes (ver `_sanear`)."""
     linhas = conn.execute("SELECT type, name, tbl_name, sql FROM sqlite_master")
-    return sorted((t, n, tbl, " ".join(sql.split()) if sql else None) for t, n, tbl, sql in linhas)
+    return sorted(((t, n, tbl, sql) for t, n, tbl, sql in linhas), key=lambda r: (r[0], r[1], r[2], r[3] or ""))
 
 
-def _diferencas(obtido: list[tuple], esperado: list[tuple]) -> str:
-    """Quais objetos (tipo + nome, sem o SQL) divergem, para o usuário diagnosticar."""
-    a = {(t, n): sql for t, n, _, sql in obtido}
-    b = {(t, n): sql for t, n, _, sql in esperado}
-    diferem = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k) or k not in a or k not in b)
-    return ", ".join(f"{t} {n[:60]}" for t, n in diferem[:5]) + (" e outros" if len(diferem) > 5 else "")
+def _canonico(sql: str) -> str:
+    """O SQL como o SQLite o lê, sem formatação: comentários (`--` até o fim da LINHA, `/* */`)
+    saem ANTES de os espaços serem colapsados (colapsar primeiro funde a linha seguinte ao
+    comentário e esconde uma coluna engolida), e nada dentro de literal ou identificador entre
+    aspas é tocado."""
+    saida: list[str] = []
+    pendente = False  # houve espaço/comentário entre o token anterior e o próximo
+    i, n = 0, len(sql)
+
+    def emitir(trecho: str) -> None:
+        nonlocal pendente
+        if pendente and saida:
+            saida.append(" ")
+        pendente = False
+        saida.append(trecho)
+
+    while i < n:
+        c = sql[i]
+        if c in "'\"`":
+            j = i + 1
+            while j < n:
+                if sql[j] == c:
+                    if sql[j + 1:j + 2] == c:  # aspas dobrada = aspas literal
+                        j += 2
+                        continue
+                    break
+                j += 1
+            emitir(sql[i:j + 1])
+            i = j + 1
+        elif c == "[":
+            j = sql.find("]", i + 1)
+            j = n - 1 if j < 0 else j
+            emitir(sql[i:j + 1])
+            i = j + 1
+        elif sql.startswith("--", i):
+            j = sql.find("\n", i)
+            i = n if j < 0 else j
+            pendente = True
+        elif sql.startswith("/*", i):
+            j = sql.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+            pendente = True
+        elif c in " \t\n\f\r":  # o espaço em branco do SQLite (não o do Unicode)
+            pendente = True
+            i += 1
+        else:
+            emitir(c)
+            i += 1
+    return "".join(saida)
 
 
-def _esquema_de_referencia() -> list[tuple]:
+def _estrutura(conn: sqlite3.Connection) -> dict[str, tuple]:
+    """O que o SQLite entende de cada tabela (não o que o texto do DDL parece dizer): colunas,
+    chaves estrangeiras e índices com suas colunas. Lido de `pragma_*`, nomes só como parâmetro."""
+    saida: dict[str, tuple] = {}
+    for (tabela,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall():
+        colunas = tuple(
+            (cid, nome, tipo, nn, _canonico(padrao) if isinstance(padrao, str) else padrao, pk, oculta)
+            for cid, nome, tipo, nn, padrao, pk, oculta in conn.execute(
+                'SELECT cid, name, type, "notnull", dflt_value, pk, hidden FROM pragma_table_xinfo(?)', (tabela,)
+            )
+        )
+        chaves = tuple(sorted(
+            tuple(r) for r in conn.execute(
+                'SELECT id, seq, "table", "from", "to", on_update, on_delete, "match" FROM pragma_foreign_key_list(?)', (tabela,)
+            )
+        ))
+        indices = []
+        for nome, unico, origem, parcial in conn.execute('SELECT name, "unique", origin, partial FROM pragma_index_list(?)', (tabela,)).fetchall():
+            membros = tuple(tuple(r) for r in conn.execute(
+                'SELECT seqno, cid, name, "desc", coll, key FROM pragma_index_xinfo(?)', (nome,)
+            ))
+            indices.append((nome, unico, origem, parcial, membros))
+        saida[tabela] = (colunas, chaves, tuple(sorted(indices)))
+    return saida
+
+
+def _esquema_completo(conn: sqlite3.Connection) -> tuple[list[tuple], dict[str, tuple]]:
+    return _esquema(conn), _estrutura(conn)
+
+
+def _diferencas_de_esquema(obtido: tuple, esperado: tuple) -> str:
+    """Texto vazio se o schema é o do app; senão quais objetos divergem (tipo + nome), para o usuário
+    diagnosticar. Vale o texto exato do DDL OU o texto canônico (ver `_canonico`), e SEMPRE a
+    igualdade do que o SQLite entende (`_estrutura`): um banco legítimo cujo DDL só difere em
+    espaço ou comentário (o `RENAME` da migration 016 reescreve o texto) passa; uma coluna ou
+    constraint a menos, não."""
+    (objetos_a, estrutura_a), (objetos_b, estrutura_b) = obtido, esperado
+    a = {(t, n): (tbl, sql) for t, n, tbl, sql in objetos_a}
+    b = {(t, n): (tbl, sql) for t, n, tbl, sql in objetos_b}
+    diferem: set[str] = set()
+    if len(a) != len(objetos_a) or len(b) != len(objetos_b):
+        diferem.add("objeto duplicado")
+    for chave in a.keys() | b.keys():
+        if chave not in a or chave not in b:
+            diferem.add(f"{chave[0]} {chave[1][:60]}")
+            continue
+        (tbl_a, sql_a), (tbl_b, sql_b) = a[chave], b[chave]
+        igual = sql_a == sql_b or (sql_a is not None and sql_b is not None and _canonico(sql_a) == _canonico(sql_b))
+        if tbl_a != tbl_b or not igual:
+            diferem.add(f"{chave[0]} {chave[1][:60]}")
+    for tabela in estrutura_a.keys() | estrutura_b.keys():
+        if estrutura_a.get(tabela) != estrutura_b.get(tabela):
+            diferem.add(f"table {tabela[:60]}")
+    ordenados = sorted(diferem)
+    return ", ".join(ordenados[:5]) + (" e outros" if len(ordenados) > 5 else "")
+
+
+def _esquema_de_referencia() -> tuple[list[tuple], dict[str, tuple]]:
     """O schema que um banco recém-migrado pelo app tem. Um banco importado, depois de migrado,
     precisa ser idêntico: coluna trocada de ordem ou a mais, CHECK/DEFAULT diferente ou índice
     estranho mudariam o que o aplicar copia e o que o app lê."""
@@ -200,7 +332,7 @@ def _esquema_de_referencia() -> list[tuple]:
         db.migrate(arquivo)
         conn = _abrir(arquivo, somente_leitura=True)
         try:
-            return _esquema(conn)
+            return _esquema_completo(conn)
         finally:
             conn.close()
 
@@ -234,14 +366,40 @@ def _copiar_banco(origem: Path, destino: Path) -> None:
         de.close()
 
 
-def _compactar(caminho: Path, tamanho_pagina: int | None = None) -> None:
+def _limitar_sequencias(conn: sqlite3.Connection) -> None:
+    """`sqlite_sequence` vem do zip: um `seq` (ou um id) perto de 2^63 faria todo INSERT da tabela
+    falhar com SQLITE_FULL. Mantém o `seq` entre o maior id e esse id + `MARGEM_SEQUENCIA` (o
+    AUTOINCREMENT legítimo, que nunca reusa id apagado, segue valendo dentro da margem)."""
+    tabelas = set(_nomes_tabelas(conn))
+    conn.execute("DELETE FROM sqlite_sequence WHERE rowid NOT IN (SELECT MIN(rowid) FROM sqlite_sequence GROUP BY name)")
+    for nome, seq in conn.execute("SELECT name, seq FROM sqlite_sequence").fetchall():
+        if nome not in tabelas:
+            conn.execute("DELETE FROM sqlite_sequence WHERE name = ?", (nome,))
+            continue
+        # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — nome de tabela validado por _IDENTIFICADOR em _nomes_tabelas
+        maior = conn.execute(f'SELECT COALESCE(MAX(rowid), 0) FROM "{nome}"').fetchone()[0]
+        if maior > ID_MAXIMO:
+            raise ErroBackup(f"A tabela {nome} tem um id grande demais ({maior})")
+        ajustado = min(max(seq if isinstance(seq, int) else 0, maior), maior + MARGEM_SEQUENCIA)
+        if ajustado != seq:
+            conn.execute("UPDATE sqlite_sequence SET seq = ? WHERE name = ?", (ajustado, nome))
+
+
+def _compactar(caminho: Path, tamanho_pagina: int | None = None, auto_vacuum: int | None = None) -> None:
     """Fecha o WAL, volta ao modo DELETE (um arquivo só) e reescreve as páginas: o VACUUM
-    com `secure_delete` apaga de verdade o que o saneamento removeu."""
+    com `secure_delete` apaga de verdade o que o saneamento removeu. `user_version` e
+    `application_id` voltam a 0 e o `auto_vacuum` passa a ser o do banco vivo: o cabeçalho do
+    arquivo é copiado inteiro para o banco vivo na troca, então o do zip não pode ir junto."""
     conn = sqlite3.connect(caminho)
     try:
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         conn.execute("PRAGMA journal_mode=DELETE")
         conn.execute("PRAGMA secure_delete=ON")
+        conn.execute("PRAGMA user_version=0")
+        conn.execute("PRAGMA application_id=0")
+        if auto_vacuum is not None:
+            # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — int() do auto_vacuum do banco vivo
+            conn.execute(f"PRAGMA auto_vacuum={int(auto_vacuum)}")
         if tamanho_pagina:
             # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — tamanho de página é int() do page_size do banco vivo
             conn.execute(f"PRAGMA page_size={int(tamanho_pagina)}")
@@ -467,6 +625,21 @@ def _extrair(zf: zipfile.ZipFile, info: zipfile.ZipInfo, raiz: Path, esperado: d
         raise ErroBackup(f"O sha256 de {info.filename[:80]!r} não confere com o manifest.json")
 
 
+def _conferir_tipos_dos_centavos(conn: sqlite3.Connection) -> None:
+    """Coluna `*_cents` só guarda inteiro (ou NULL). Texto passa pelo CHECK (`'abc' > 0`), soma
+    como 0 no manifest e estoura quando o app faz conta com o valor."""
+    for tabela in _nomes_tabelas(conn):
+        if tabela in _NAO_DADOS:
+            continue
+        # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — nome de tabela validado por _IDENTIFICADOR
+        for coluna in [r[1] for r in conn.execute(f'PRAGMA table_info("{tabela}")') if r[1].endswith("_cents")]:
+            if not _IDENTIFICADOR.fullmatch(coluna):
+                raise ErroBackup("O banco tem uma coluna com nome inválido")
+            # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — identificadores validados por _IDENTIFICADOR; sem valores do usuário
+            if conn.execute(f'SELECT 1 FROM "{tabela}" WHERE typeof("{coluna}") NOT IN (\'integer\', \'null\') LIMIT 1').fetchone():
+                raise ErroBackup(f"A coluna {tabela}.{coluna} do backup tem valor que não é um número inteiro")
+
+
 def _conferir_banco_extraido(staging_db: Path, manifest: dict) -> list[str]:
     """Checagens no banco como veio no zip, antes de qualquer migration. Devolve as migrations
     aplicadas nele."""
@@ -493,6 +666,7 @@ def _conferir_banco_extraido(staging_db: Path, manifest: dict) -> list[str]:
                 vivo.close()
             if set(_objetos_programaveis(conn)) - permitidos:
                 raise ErroBackup("O banco do backup tem triggers ou views que o app não define")
+            _conferir_tipos_dos_centavos(conn)
             if _resumo(conn) != manifest["tabelas"]:
                 raise ErroBackup("O conteúdo do banco não confere com a contagem do manifest.json")
         except sqlite3.DatabaseError as e:
@@ -518,19 +692,22 @@ def _preparar_staging(staging_db: Path) -> None:
     try:
         _sanear(conn)  # a migration 005 recria `refresh_version`
         _verificar_integridade(conn)
-        obtido, esperado = _esquema(conn), _esquema_de_referencia()
-        if obtido != esperado:
-            raise ErroBackup("O schema do banco do backup difere do schema do app: " + _diferencas(obtido, esperado))
+        diferenca = _diferencas_de_esquema(_esquema_completo(conn), _esquema_de_referencia())
+        if diferenca:
+            raise ErroBackup("O schema do banco do backup difere do schema do app: " + diferenca)
+        _limitar_sequencias(conn)
+        conn.commit()
         vivo = db.connect()
         try:
             tamanho_pagina = vivo.execute("PRAGMA page_size").fetchone()[0]
+            auto_vacuum = vivo.execute("PRAGMA auto_vacuum").fetchone()[0]
         finally:
             vivo.close()
         pagina_atual = conn.execute("PRAGMA page_size").fetchone()[0]
     finally:
         conn.close()
     # A API de backup exige o mesmo tamanho de página quando o destino está em WAL.
-    _compactar(staging_db, tamanho_pagina if pagina_atual != tamanho_pagina else None)
+    _compactar(staging_db, tamanho_pagina if pagina_atual != tamanho_pagina else None, auto_vacuum)
 
 
 # ---------- importar: análise (dry-run) ----------
@@ -553,6 +730,52 @@ def preparar_importacao() -> tuple[str, Path]:
     pasta = raiz / importacao_id
     pasta.mkdir(parents=True)
     return importacao_id, pasta / "entrada.zip"
+
+
+def limpar_staging_vencido() -> int:
+    """Apaga análises vencidas ou abandonadas (queda do processo no meio da análise): chamada na
+    subida do app. Vale a idade da pasta e de `meta.json`, então uma análise em curso (pasta
+    recém-criada) nunca é apagada. Devolve quantas apagou."""
+    if not _trava.acquire(blocking=False):  # há importação em andamento: não é hora
+        return 0
+    try:
+        raiz = _pasta_staging()
+        if not raiz.is_dir():
+            return 0
+        apagadas = 0
+        for pasta in raiz.iterdir():
+            try:
+                marcas = [pasta.stat().st_mtime]
+                meta = pasta / "meta.json"
+                if meta.is_file():
+                    marcas.append(meta.stat().st_mtime)
+                if time.time() - max(marcas) > VALIDADE_IMPORTACAO_S:
+                    shutil.rmtree(pasta, ignore_errors=True)
+                    apagadas += 1
+            except OSError:
+                _log.warning("não consegui examinar o staging %s", pasta.name)
+        return apagadas
+    finally:
+        _trava.release()
+
+
+def _livre() -> int:
+    return shutil.disk_usage(db.DATA_DIR).free
+
+
+def _exigir_espaco(necessario: int, para: str) -> None:
+    """Recusa antes de gravar (507) se o disco não tem `MARGEM_ESPACO` × o que a etapa vai gastar."""
+    livre = _livre()
+    if livre < necessario * MARGEM_ESPACO:
+        raise ErroBackup(
+            f"Espaço em disco insuficiente para {para}: são necessários cerca de "
+            f"{int(necessario * MARGEM_ESPACO / MIB) + 1} MB livres e há {livre // MIB} MB",
+            507,
+        )
+
+
+def _tamanho_banco_vivo() -> int:
+    return sum(p.stat().st_size for p in (db.DB_PATH, db.DB_PATH.with_name(db.DB_PATH.name + "-wal")) if p.exists())
 
 
 def descartar(importacao_id: str) -> None:
@@ -643,6 +866,10 @@ def analisar(importacao_id: str) -> dict:
         with zf:
             entradas = _validar_entradas(zf)
             manifest = _ler_manifest(zf, entradas)
+            # zip (já gravado) + extraído + banco para compactar + `aplicar.db` + cópia prévia do banco vivo
+            extraido = sum(i.file_size for i in entradas.values())
+            banco_zip = entradas[NOME_DB].file_size if NOME_DB in entradas else 0
+            _exigir_espaco(arquivo_zip.stat().st_size + extraido + 2 * banco_zip + _tamanho_banco_vivo(), "analisar o backup")
             for nome, info in entradas.items():
                 if nome != NOME_MANIFEST:
                     _extrair(zf, info, staging, manifest["arquivos"][nome])
@@ -736,6 +963,8 @@ def _transferir_acesso(staging_db: Path) -> None:
                 # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — nome de tabela vem da constante TABELAS_DE_ACESSO
                 # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — tabela de TABELAS_DE_ACESSO; colunas validadas por _IDENTIFICADOR
                 conn.execute(f'INSERT INTO main."{tabela}" ({colunas}) SELECT {colunas} FROM vivo."{tabela}"')
+        # `perfil_*` só do zip não pode ficar: um `perfil_email` de terceiro passa a ser exigido no login.
+        conn.execute("DELETE FROM main.config WHERE chave LIKE 'perfil\\_%' ESCAPE '\\'")
         marcas = ",".join("?" * len(CHAVES_SEGREDO))
         conn.execute(
             f"INSERT OR REPLACE INTO main.config (chave, valor) SELECT chave, valor FROM vivo.config "
@@ -802,38 +1031,69 @@ def _guardar_orfaos(carimbo: str, mantidos: set[str]) -> int:
     return movidos
 
 
+def _podar_copias() -> int:
+    """Depois de uma importação que deu certo, só as `COPIAS_MANTIDAS` mais recentes de
+    `pre-importacao-*.db` e de `uploads-pre-importacao-*` ficam. Devolve quantas apagou."""
+    raiz = _pasta_backups()
+    apagadas = 0
+    for padrao, eh_pasta in (("pre-importacao-*.db", False), ("uploads-pre-importacao-*", True)):
+        try:
+            itens = sorted(
+                (p for p in raiz.glob(padrao) if p.is_dir() == eh_pasta),
+                key=lambda p: (p.stat().st_mtime_ns, p.name),
+            )
+        except OSError:
+            continue
+        for velho in itens[:-COPIAS_MANTIDAS]:
+            try:
+                shutil.rmtree(velho) if eh_pasta else velho.unlink()
+                apagadas += 1
+            except OSError:
+                _log.warning("não consegui apagar a cópia antiga %s", velho.name)
+    return apagadas
+
+
 def aplicar(importacao_id: str) -> dict:
     """Troca banco e anexos pelos do staging analisado. Ordem pensada para que a falha em
     qualquer ponto deixe o banco antigo como estava: cópia de segurança, anexos novos (só
-    acrescentam), e por último a troca atômica do banco."""
+    acrescentam), e por último a troca atômica do banco. Do início da cópia até os anexos órfãos
+    guardados, as rotas de escrita do app devolvem 503 (`em_troca`): escrita nesse intervalo seria
+    perdida pela troca."""
     pasta = _id_valido(importacao_id)
     meta = _reverificar(pasta)
     staging = pasta / "staging"
+    novos = [p for p in _anexos_do_disco(staging / PASTA_UPLOADS) if not (anexos.UPLOADS_DIR / p.name).exists()]
+    # `aplicar.db` + a troca (o banco novo inteiro passa pelo WAL do destino) + cópia prévia + anexos novos
+    _exigir_espaco(
+        2 * (staging / NOME_DB).stat().st_size + _tamanho_banco_vivo() + sum(p.stat().st_size for p in novos),
+        "aplicar a importação",
+    )
     carimbo = datetime.now().strftime("%Y%m%d-%H%M%S")
-    try:
-        _pasta_backups().mkdir(parents=True, exist_ok=True)
-        copia = _pasta_backups() / f"pre-importacao-{carimbo}.db"
-        n = 1
-        while copia.exists():
-            copia = copia.with_name(f"pre-importacao-{carimbo}-{n}.db")
-            n += 1
-        parcial = copia.with_name(copia.name + ".parcial")
-        _copiar_banco(db.DB_PATH, parcial)
-        parcial.replace(copia)  # cópia interrompida não conta como backup
+    with _troca_em_andamento():
+        try:
+            _pasta_backups().mkdir(parents=True, exist_ok=True)
+            copia = _pasta_backups() / f"pre-importacao-{carimbo}.db"
+            n = 1
+            while copia.exists():
+                copia = copia.with_name(f"pre-importacao-{carimbo}-{n}.db")
+                n += 1
+            parcial = copia.with_name(copia.name + ".parcial")
+            _copiar_banco(db.DB_PATH, parcial)
+            parcial.replace(copia)  # cópia interrompida não conta como backup
 
-        # Trabalha numa cópia do banco do staging: se algo falhar, a análise segue válida.
-        trabalho = pasta / "aplicar.db"
-        shutil.copyfile(staging / NOME_DB, trabalho)
-        _transferir_acesso(trabalho)
-        _copiar_anexos(staging / PASTA_UPLOADS, anexos.UPLOADS_DIR)
-        _trocar_banco(trabalho)
-    except ErroBackup:
-        raise
-    except Exception as e:
-        _log.warning("importação falhou: %s", type(e).__name__)
-        raise ErroBackup("A importação falhou e os dados do app foram mantidos como estavam", 500) from e
+            # Trabalha numa cópia do banco do staging: se algo falhar, a análise segue válida.
+            trabalho = pasta / "aplicar.db"
+            shutil.copyfile(staging / NOME_DB, trabalho)
+            _transferir_acesso(trabalho)
+            _copiar_anexos(staging / PASTA_UPLOADS, anexos.UPLOADS_DIR)
+            _trocar_banco(trabalho)
+        except ErroBackup:
+            raise
+        except Exception as e:
+            _log.warning("importação falhou: %s", type(e).__name__)
+            raise ErroBackup("A importação falhou e os dados do app foram mantidos como estavam", 500) from e
+        guardados = _guardar_orfaos(carimbo, set(meta["anexos"]))
 
-    guardados = _guardar_orfaos(carimbo, set(meta["anexos"]))
     vivo = db.connect()
     try:
         resumo = _resumo(vivo)
@@ -847,4 +1107,5 @@ def aplicar(importacao_id: str) -> dict:
         "tabelas": {nome: dado["linhas"] for nome, dado in resumo.items()},
         "anexos": n_vivos,
         "anexos_guardados_na_copia": guardados,
+        "copias_antigas_apagadas": _podar_copias(),
     }

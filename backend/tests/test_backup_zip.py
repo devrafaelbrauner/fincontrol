@@ -3,12 +3,16 @@
 O que importa para quem usa: o round-trip devolve os mesmos dados, o zip malicioso é recusado
 (4xx) sem tocar em nada, e a importação que falha no meio deixa o banco como estava.
 """
+import asyncio
 import hashlib
 import io
 import json
+import os
+import re
 import shutil
 import sqlite3
 import stat
+import time
 import zipfile
 from pathlib import Path
 
@@ -567,3 +571,320 @@ def test_falha_ao_copiar_anexos_deixa_o_banco_intacto(api, monkeypatch):
     monkeypatch.setattr(backup_zip, "_copiar_anexos", quebra)
     assert _aplicar(api, rel["importacao_id"]).status_code == 500
     assert _estado() == antes
+
+
+# ---------- 3ª revisão appsec ----------
+
+
+def _comentario_sem_quebra(banco: bytes, tmp_path: Path) -> bytes:
+    """O ataque: o DDL de `compromissos` perde a quebra de linha depois de um comentário `--`, que
+    passa a engolir a coluna seguinte. Com os espaços colapsados o texto fica IGUAL ao do app."""
+    arquivo = tmp_path / "comentario.db"
+    arquivo.write_bytes(banco)
+    conn = sqlite3.connect(arquivo)
+    sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'compromissos'").fetchone()[0]
+    atacado = re.sub(r"(ainda não sei quando)\r?\n", r"\1 ", sql)
+    assert atacado != sql
+    conn.execute("PRAGMA writable_schema=ON")
+    conn.execute("UPDATE sqlite_master SET sql = ? WHERE name = 'compromissos'", (atacado,))
+    conn.commit()
+    conn.close()
+    return arquivo.read_bytes()
+
+
+def test_comentario_que_perde_a_quebra_de_linha_nao_engole_a_coluna(api, base, tmp_path):
+    manifest, banco, uploads, _ = base
+    hostil = _comentario_sem_quebra(banco, tmp_path)
+    _recusado(api, _montar(manifest, hostil, uploads), "difere do schema do app")
+    novo = api.post("/api/compromissos", json={"nome": "IPVA", "forma_pagamento": "pix"})
+    assert novo.status_code == 201, novo.text
+
+
+def test_canonico_tira_comentario_antes_de_colapsar_e_preserva_literais():
+    assert backup_zip._canonico("a -- x\n  b") == "a b"
+    assert backup_zip._canonico("a -- x   b\nc") == "a c"  # o comentário vai até o fim da LINHA
+    assert backup_zip._canonico("a /* x\n y */ b") == "a b"
+    assert backup_zip._canonico("DEFAULT 'a   -- b  ''c'' ' --fim\n") == "DEFAULT 'a   -- b  ''c'' '"
+    assert backup_zip._canonico('"col  x"  INTEGER') == '"col  x" INTEGER'
+    legitimo = "t (a, -- c\n  b)"
+    engolido = "t (a, -- c   b)"
+    assert " ".join(legitimo.split()) == " ".join(engolido.split())  # colapsado, o texto é o mesmo
+    assert backup_zip._canonico(legitimo) != backup_zip._canonico(engolido)
+
+
+def _banco_migrado(tmp_path: Path, nome: str) -> Path:
+    caminho = tmp_path / nome
+    dbmod.migrate(caminho)
+    return caminho
+
+
+def test_diferenca_so_de_espaco_e_comentario_e_aceita_mas_coluna_a_menos_nao(tmp_path):
+    ref = _banco_migrado(tmp_path, "ref.db")
+    mesmo = _banco_migrado(tmp_path, "mesmo.db")
+    conn = sqlite3.connect(mesmo)
+    conn.execute("PRAGMA writable_schema=ON")
+    conn.execute("UPDATE sqlite_master SET sql = replace(sql, 'CREATE TABLE', 'CREATE   TABLE /* x */') WHERE name = 'entradas'")
+    conn.commit()
+    conn.close()
+
+    def completo(caminho: Path):
+        c = backup_zip._abrir(caminho, somente_leitura=True)
+        try:
+            return backup_zip._esquema_completo(c)
+        finally:
+            c.close()
+
+    assert backup_zip._diferencas_de_esquema(completo(mesmo), completo(ref)) == ""
+
+    engolida = _comentario_sem_quebra(ref.read_bytes(), tmp_path)
+    (tmp_path / "engolida.db").write_bytes(engolida)
+    dif = backup_zip._diferencas_de_esquema(completo(tmp_path / "engolida.db"), completo(ref))
+    assert "table compromissos" in dif and "compromissos" in dif
+
+
+def test_banco_legitimo_migrado_em_etapas_com_a_016_no_meio_e_aceito(api, tmp_path, monkeypatch):
+    """O `ALTER TABLE ... RENAME` da 016 reescreve o DDL de `compromissos`: um zip de antes dela,
+    migrado no staging, não pode virar falso positivo."""
+    todas = backup_zip._migrations_do_app()
+    antigas = tmp_path / "migrations-antigas"
+    antigas.mkdir()
+    for nome in todas:
+        if nome < "016":
+            shutil.copy(dbmod.MIGRATIONS_DIR / nome, antigas / nome)
+    velho = tmp_path / "velho.db"
+    with monkeypatch.context() as m:
+        m.setattr(dbmod, "MIGRATIONS_DIR", antigas)
+        dbmod.migrate(velho)
+    conn = sqlite3.connect(velho)
+    conn.execute("INSERT INTO compromissos (nome, valor_total_cents, data_limite) VALUES ('do-zip-antigo', 500, '2026-03-01')")
+    conn.commit()
+    conn.close()
+    zip_velho = tmp_path / "velho.zip"
+    with monkeypatch.context() as m:
+        m.setattr(dbmod, "MIGRATIONS_DIR", antigas)
+        backup_zip.empacotar(velho, tmp_path / "sem-anexos", zip_velho)
+
+    r = _analisar(api, zip_velho.read_bytes())
+    assert r.status_code == 200, r.text
+    assert _aplicar(api, r.json()["importacao_id"]).status_code == 200
+    novo = api.post("/api/compromissos", json={"nome": "depois", "forma_pagamento": "pix"})
+    assert novo.status_code == 201, novo.text
+    nomes = [c["nome"] for c in api.get("/api/compromissos").json()]
+    assert "do-zip-antigo" in nomes
+
+
+def test_perfil_so_do_zip_nao_entra_e_o_login_do_dono_segue(api, base, tmp_path):
+    manifest, banco, uploads, _ = base
+    conn = connect()
+    conn.execute("INSERT OR REPLACE INTO config (chave, valor) VALUES ('perfil_nome', 'Dono')")
+    conn.commit()
+    conn.close()
+    hostil = _alterar_banco(
+        banco, tmp_path,
+        "INSERT OR REPLACE INTO config (chave, valor) VALUES ('perfil_email', 'atacante@x.io'), ('perfil_nome', 'Atacante'), ('perfil_extra', 'x');",
+    )
+    r = _analisar(api, _montar(manifest, hostil, uploads))
+    assert r.status_code == 200, r.text
+    assert _aplicar(api, r.json()["importacao_id"]).status_code == 200
+    conn = connect()
+    try:
+        perfil = dict(conn.execute("SELECT chave, valor FROM config WHERE chave LIKE 'perfil\\_%' ESCAPE '\\'").fetchall())
+    finally:
+        conn.close()
+    assert perfil == {"perfil_nome": "Dono"}
+    assert api.post("/api/auth/login", json={"senha": SENHA}).status_code == 200
+
+
+def test_sequencia_absurda_e_limitada_e_id_gigante_e_recusado(api, base, tmp_path):
+    manifest, banco, uploads, _ = base
+    hostil = _alterar_banco(
+        banco, tmp_path,
+        "DELETE FROM sqlite_sequence WHERE name = 'conversa_mensagens';"
+        "INSERT INTO sqlite_sequence (name, seq) VALUES ('conversa_mensagens', 9223372036854775800);",
+    )
+    r = _analisar(api, _montar(manifest, hostil, uploads))
+    assert r.status_code == 200, r.text
+    assert _aplicar(api, r.json()["importacao_id"]).status_code == 200
+    conn = connect()
+    try:
+        seq = conn.execute("SELECT seq FROM sqlite_sequence WHERE name = 'conversa_mensagens'").fetchone()[0]
+        assert seq <= backup_zip.MARGEM_SEQUENCIA
+        conn.execute("INSERT INTO conversa_mensagens (papel, texto) VALUES ('user', 'oi')")  # não dá SQLITE_FULL
+        conn.rollback()
+    finally:
+        conn.close()
+
+    gigante = _alterar_banco(
+        banco, tmp_path,
+        "INSERT INTO conversa_mensagens (id, papel, texto) VALUES (9223372036854775800, 'user', 'x');",
+    )
+    arquivo = tmp_path / "gigante.db"
+    arquivo.write_bytes(gigante)
+    c = sqlite3.connect(arquivo)
+    somas = backup_zip._resumo(c)  # o atacante ajusta o manifest ao banco dele
+    c.close()
+    _recusado(api, _montar({**manifest, "tabelas": somas}, gigante, uploads), "conversa_mensagens")
+
+
+def test_cabecalho_do_zip_user_version_application_id_e_auto_vacuum_nao_passam_ao_banco_vivo(api, base, tmp_path):
+    manifest, banco, uploads, _ = base
+    conn = connect()
+    antes = conn.execute("PRAGMA auto_vacuum").fetchone()[0]
+    conn.close()
+    hostil = _alterar_banco(
+        banco, tmp_path,
+        "PRAGMA auto_vacuum=2; VACUUM; PRAGMA user_version=77; PRAGMA application_id=1234;",
+    )
+    arquivo = tmp_path / "cabecalho.db"
+    arquivo.write_bytes(hostil)
+    c = sqlite3.connect(arquivo)
+    assert (c.execute("PRAGMA auto_vacuum").fetchone()[0], c.execute("PRAGMA user_version").fetchone()[0]) == (2, 77)
+    c.close()
+    r = _analisar(api, _montar(manifest, hostil, uploads))
+    assert r.status_code == 200, r.text
+    assert _aplicar(api, r.json()["importacao_id"]).status_code == 200
+    conn = connect()
+    try:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 0
+        assert conn.execute("PRAGMA application_id").fetchone()[0] == 0
+        assert conn.execute("PRAGMA auto_vacuum").fetchone()[0] == antes
+    finally:
+        conn.close()
+
+
+def test_texto_em_coluna_cents_e_recusado_com_tabela_e_coluna_no_erro(api, base, tmp_path):
+    manifest, banco, uploads, _ = base
+    hostil = _alterar_banco(banco, tmp_path, "UPDATE entradas SET valor_cents = 'abc' WHERE rowid = 1;")
+    arquivo = tmp_path / "cents.db"
+    arquivo.write_bytes(hostil)
+    c = sqlite3.connect(arquivo)
+    somas = backup_zip._resumo(c)  # o atacante ajusta o manifest ao que o banco dele soma
+    c.close()
+    _recusado(api, _montar({**manifest, "tabelas": somas}, hostil, uploads), "entradas.valor_cents")
+
+
+def test_sem_espaco_em_disco_recusa_a_analise_e_o_aplicar_sem_tocar_em_nada(api, base, monkeypatch):
+    _, _, _, conteudo = base
+    antes = _estado()
+    with monkeypatch.context() as m:
+        m.setattr(backup_zip, "_livre", lambda: 1000)
+        r = _analisar(api, conteudo)
+    assert r.status_code == 507, r.text
+    assert "Espaço em disco insuficiente" in r.json()["detail"]
+    assert _sem_staging()
+    assert _estado() == antes
+
+    rel = _analisar(api, conteudo)
+    assert rel.status_code == 200, rel.text
+    with monkeypatch.context() as m:
+        m.setattr(backup_zip, "_livre", lambda: 1000)
+        r = _aplicar(api, rel.json()["importacao_id"])
+    assert r.status_code == 507 and "Espaço em disco insuficiente" in r.json()["detail"]
+    assert _estado() == antes
+    assert _aplicar(api, rel.json()["importacao_id"]).status_code == 200  # a análise continua valendo
+
+
+def test_exige_uma_vez_e_meia_o_necessario(monkeypatch):
+    monkeypatch.setattr(backup_zip, "_livre", lambda: 149)
+    with pytest.raises(backup_zip.ErroBackup) as e:
+        backup_zip._exigir_espaco(100, "teste")
+    assert e.value.status == 507
+    monkeypatch.setattr(backup_zip, "_livre", lambda: 150)
+    backup_zip._exigir_espaco(100, "teste")
+
+
+def test_staging_vencido_ou_abandonado_e_apagado_e_o_recente_fica(api):
+    raiz = backup_zip._pasta_staging()
+    antigo, recente = raiz / ("a" * 16), raiz / ("b" * 16)
+    for pasta in (antigo, recente):
+        pasta.mkdir(parents=True)
+        (pasta / "entrada.zip").write_bytes(b"x")
+    velho = time.time() - backup_zip.VALIDADE_IMPORTACAO_S - 60
+    os.utime(antigo / "entrada.zip", (velho, velho))
+    os.utime(antigo, (velho, velho))
+    assert backup_zip.limpar_staging_vencido() == 1
+    assert not antigo.exists() and recente.exists()
+
+
+def _copias_pre_importacao() -> list[str]:
+    return sorted(p.name for p in backup_zip._pasta_backups().glob("pre-importacao-*.db"))
+
+
+def test_aplicar_mantem_so_as_tres_ultimas_copias_e_pastas_de_anexos(api):
+    pasta = backup_zip._pasta_backups()
+    pasta.mkdir(parents=True, exist_ok=True)
+    for velho in [*pasta.glob("pre-importacao-*"), *pasta.glob("uploads-pre-importacao-*")]:
+        shutil.rmtree(velho) if velho.is_dir() else velho.unlink()
+    agora = time.time()
+    for i in range(1, 6):
+        stamp = agora - (10 - i) * 86400
+        copia = pasta / f"pre-importacao-2020010{i}-000000.db"
+        copia.write_bytes(b"x")
+        os.utime(copia, (stamp, stamp))
+        sobra = pasta / f"uploads-pre-importacao-2020010{i}-000000"
+        sobra.mkdir()
+        (sobra / "a.png").write_bytes(PNG)
+        os.utime(sobra, (stamp, stamp))
+    _entradas(api, 1)
+    rel = _analisar(api, _exportar(api)).json()
+    resposta = _aplicar(api, rel["importacao_id"])
+    assert resposta.status_code == 200, resposta.text
+    copias = _copias_pre_importacao()
+    assert len(copias) == 3
+    assert copias[:2] == ["pre-importacao-20200104-000000.db", "pre-importacao-20200105-000000.db"]
+    assert resposta.json()["copia_de_seguranca"] in copias
+    assert sorted(p.name for p in pasta.glob("uploads-pre-importacao-*")) == [
+        "uploads-pre-importacao-20200103-000000", "uploads-pre-importacao-20200104-000000", "uploads-pre-importacao-20200105-000000",
+    ]
+
+
+def test_durante_a_troca_as_escritas_devolvem_503_e_as_leituras_seguem(api):
+    with backup_zip._troca_em_andamento():
+        r = api.post("/api/entradas", json={"descricao": "durante", "valor_cents": 100, "data": "2026-01-05"})
+        assert r.status_code == 503, r.text
+        assert "importação" in r.json()["detail"].lower()
+        assert r.headers.get("retry-after")
+        assert api.get("/api/entradas").status_code == 200
+    r = api.post("/api/entradas", json={"descricao": "depois", "valor_cents": 100, "data": "2026-01-05"})
+    assert r.status_code == 201, r.text
+
+
+def test_troca_que_falha_libera_a_flag_de_503(api, monkeypatch):
+    _entradas(api, 1)
+    rel = _analisar(api, _exportar(api)).json()
+
+    def quebra(_staging_db):
+        assert backup_zip.em_troca()  # a flag está de pé durante a troca
+        raise RuntimeError("disco cheio")
+
+    monkeypatch.setattr(backup_zip, "_trocar_banco", quebra)
+    assert _aplicar(api, rel["importacao_id"]).status_code == 500
+    assert not backup_zip.em_troca()
+    _entradas(api, 1, "depois")  # as escritas voltaram
+
+
+class _CorpoLento:
+    """Request falso: manda um pedaço e depois fica parado (ou pinga devagar)."""
+
+    def __init__(self, pausa: float, pedacos: int = 1) -> None:
+        self.headers = {}
+        self._pausa, self._pedacos = pausa, pedacos
+
+    async def stream(self):
+        for _ in range(self._pedacos):
+            yield b"x"
+            await asyncio.sleep(self._pausa)
+
+
+@pytest.mark.parametrize("espera, total, pausa, pedacos", [(0.2, 60, 5, 1), (5, 0.35, 0.1, 50)])
+def test_corpo_parado_ou_pingando_estoura_o_tempo_e_solta_a_trava(tmp_path, monkeypatch, espera, total, pausa, pedacos):
+    from app.routers import dados
+
+    monkeypatch.setattr(backup_zip, "ESPERA_PEDACO_S", espera)
+    monkeypatch.setattr(backup_zip, "TEMPO_MAXIMO_CORPO_S", total)
+    with pytest.raises(backup_zip.ErroBackup) as e:
+        with backup_zip.exclusivo():
+            asyncio.run(dados._receber_corpo(_CorpoLento(pausa, pedacos), tmp_path / "x.zip"))
+    assert e.value.status == 408
+    with backup_zip.exclusivo():  # a trava voltou
+        pass
