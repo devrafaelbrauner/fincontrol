@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { abreviarBRL, abrirAnexo, api, cadastrar, competenciaAtual, contaConfigurada, hojeISO, isNativo, mensagemDeErro, paraCents, sincronizar } from "./api";
+import { abreviarBRL, abrirAnexo, api, cadastrar, competenciaAtual, contaConfigurada, hojeISO, isNativo, mensagemDeErro, mfaAlterar, paraCents, sincronizar } from "./api";
 import { _definirBackendParaTeste } from "./backendLocal";
 import { _definirCofreParaTeste } from "./nativo/cofre";
 import { _definirArmazemParaTeste, armazemMemoria } from "./offline/banco";
 import { listarFila } from "./offline/fila";
-import { getToken, guardarToken } from "./sessao";
+import { getRefresh, getToken, guardarRefresh, guardarToken } from "./sessao";
 
 // Só o `invoke` é trocado; o `isTauri` real lê o global, que os testes do
 // desktop ligam com `vi.stubGlobal("isTauri", true)`.
@@ -96,6 +96,54 @@ describe("erros de auth", () => {
       .then(() => null, (e) => e as Error & { status?: number });
 
     expect(erro?.status).toBe(409);
+  });
+});
+
+describe("troca/desativação do 2FA reemite a sessão deste aparelho", () => {
+  afterEach(async () => { vi.unstubAllGlobals(); await guardarToken(null); });
+
+  it("web: aplica o token novo da resposta e não vai ao login nem renova", async () => {
+    await guardarToken("access-velho");
+    const fetchMock = vi.fn().mockResolvedValue(new Response(
+      JSON.stringify({ ativo: false, token: "access-novo", sessoes_encerradas: true }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const r = await mfaAlterar("desativar", "123456");
+
+    expect(r).toEqual({ ativo: false, sessoesEncerradas: true });
+    expect(getToken()).toBe("access-novo");
+    expect(fetchMock).toHaveBeenCalledTimes(1); // sem /refresh: a sessão nova já veio na resposta
+    expect(fetchMock.mock.calls[0][0]).toContain("/api/auth/mfa/desativar");
+  });
+
+  it("primeira ativação (resposta sem token) mantém o token e não avisa de sessões encerradas", async () => {
+    await guardarToken("access-atual");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
+      JSON.stringify({ ativo: true }), { status: 200, headers: { "Content-Type": "application/json" } },
+    )));
+
+    expect(await mfaAlterar("confirmar", "123456")).toEqual({ ativo: true, sessoesEncerradas: false });
+    expect(getToken()).toBe("access-atual");
+  });
+
+  it("resposta sem token (servidor não reconheceu a sessão): limpa a sessão e vai ao login", async () => {
+    await guardarToken("access-roubado");
+    const janela = { location: { href: "/config" } };
+    vi.stubGlobal("window", janela);
+    vi.stubGlobal("localStorage", { removeItem: () => {}, setItem: () => {}, getItem: () => null });
+    _definirArmazemParaTeste(armazemMemoria());
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
+      JSON.stringify({ ativo: false, sessoes_encerradas: true }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    )));
+
+    await mfaAlterar("desativar", "123456");
+
+    expect(getToken()).toBeNull();
+    expect(janela.location.href).toBe("/login");
+    _definirArmazemParaTeste(null);
   });
 });
 
@@ -245,6 +293,23 @@ describe("desktop: backend local", () => {
       { url: "http://127.0.0.1:5123/api/dashboard", credentials: "omit", token: TOKEN_A, auth: `Bearer ${JWT}` },
       { url: "http://127.0.0.1:5123/api/auth/cadastro", credentials: "omit", token: TOKEN_A, auth: null },
     ]);
+  });
+
+  it("troca de 2FA: manda o refresh atual e troca token e refresh pelos da resposta, sem logout", async () => {
+    await guardarRefresh("refresh-atual");
+    const fetchMock = vi.fn().mockResolvedValue(json({
+      ativo: false, token: "jwt-novo", refresh_token: "refresh-novo", sessoes_encerradas: true,
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await mfaAlterar("desativar", "123456");
+
+    // Sem o refresh da sessão atual o servidor não reemite nada.
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(new Headers(init.headers).get("X-Refresh-Token")).toBe("refresh-atual");
+    expect(getToken()).toBe("jwt-novo");
+    expect(getRefresh()).toBe("refresh-novo");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("sem backend pronto a requisição nem sai, e falha como falta de rede", async () => {
