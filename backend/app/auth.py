@@ -226,9 +226,13 @@ def _sucessor_vigente(db: sqlite3.Connection, jti: str) -> str | None:
     return None
 
 
-def _emitir_access() -> str:
+def _emitir_access(db: sqlite3.Connection) -> str:
+    # `ver` amarra o access à mesma versão de sessão dos refresh tokens: revogar
+    # as sessões (`?todos=1`, reuso de refresh, troca de senha/2FA) também mata os
+    # access já emitidos, em vez de deixá-los valer até ACCESS_TTL_SEGUNDOS.
     return jwt.encode(
-        {"sub": "dono", "type": "access", "exp": int(time.time()) + ACCESS_TTL_SEGUNDOS},
+        {"sub": "dono", "type": "access", "ver": _refresh_version(db),
+         "exp": int(time.time()) + ACCESS_TTL_SEGUNDOS},
         SECRET_KEY,
         algorithm="HS256",
     )
@@ -350,7 +354,7 @@ def cadastro(request: Request, response: Response, body: CadastroBody, db: sqlit
     # Auto-login: emite a mesma sessão que o /login emitiria.
     refresh_token = _emitir_refresh(db)
     _set_cookie(response, refresh_token)
-    resposta = {"token": _emitir_access(), "nome": nome}
+    resposta = {"token": _emitir_access(db), "nome": nome}
     if _cliente_nativo(request):
         resposta["refresh_token"] = refresh_token
     return resposta
@@ -382,7 +386,7 @@ def login(request: Request, response: Response, body: LoginBody, db: sqlite3.Con
             raise HTTPException(401, "Código incorreto — confira o app autenticador")
     refresh_token = _emitir_refresh(db)
     _set_cookie(response, refresh_token, persistente=body.lembrar)
-    resposta = {"token": _emitir_access(), "nome": config_get(db, "perfil_nome")}
+    resposta = {"token": _emitir_access(db), "nome": config_get(db, "perfil_nome")}
     if _cliente_nativo(request):
         resposta["refresh_token"] = refresh_token
     return resposta
@@ -406,7 +410,7 @@ def refresh(request: Request, response: Response, db: sqlite3.Connection = Depen
 
     def _responder(token_refresh: str):
         _set_cookie(response, token_refresh)
-        corpo = {"token": _emitir_access()}
+        corpo = {"token": _emitir_access(db)}
         if _cliente_nativo(request):
             corpo["refresh_token"] = token_refresh
         return corpo
@@ -498,15 +502,22 @@ def logout(request: Request, response: Response, todos: bool = False,
     return {"ok": True}
 
 
-def require_auth(authorization: str | None = Header(default=None)):
+def require_auth(authorization: str | None = Header(default=None),
+                 db: sqlite3.Connection = Depends(get_db, scope="function")):
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(401, "Não autenticado")
     try:
-        dados = jwt.decode(authorization[7:], SECRET_KEY, algorithms=["HS256"])
+        dados = jwt.decode(authorization[7:], SECRET_KEY, algorithms=["HS256"],
+                           options={"require": ["exp", "type", "ver"]})
     except jwt.PyJWTError:
         raise HTTPException(401, "Sessão inválida ou expirada")
     if dados.get("type") != "access":
         raise HTTPException(401, "Token inválido para esta operação")
+    # Uma leitura barata de `config` por requisição (a conexão é a mesma do
+    # endpoint). Token sem `ver` (emitido antes desta checagem) é recusado de
+    # propósito: o cliente renova pelo /refresh e segue sem pedir login.
+    if dados.get("ver") != _refresh_version(db):
+        raise HTTPException(401, "Sessão encerrada — entre novamente")
 
 
 # ---------- MFA (TOTP) — ativação em duas etapas, com o usuário logado ----------
@@ -564,6 +575,10 @@ def mfa_confirmar(body: CodigoBody, db: sqlite3.Connection = Depends(get_db, sco
         raise HTTPException(400, "Nenhuma ativação de MFA em andamento")
     if not pyotp.TOTP(secret).verify(body.codigo.strip(), valid_window=1):
         raise HTTPException(400, "Código incorreto — confira o app autenticador")
+    if config_get(db, "totp_secret") is not None:
+        # Troca de autenticador (o anterior pode estar comprometido): encerra as
+        # sessões abertas, access tokens incluídos. A primeira ativação não derruba ninguém.
+        _bump_refresh_version(db)
     _config_set(db, "totp_secret", secret)
     db.execute("DELETE FROM config WHERE chave = 'totp_secret_pendente'")
     return {"ativo": True}
@@ -577,6 +592,9 @@ def mfa_desativar(body: CodigoBody, db: sqlite3.Connection = Depends(get_db, sco
     if not pyotp.TOTP(secret).verify(body.codigo.strip(), valid_window=1):
         raise HTTPException(400, "Código incorreto")
     db.execute("DELETE FROM config WHERE chave = 'totp_secret'")
+    # Desativar + reativar é a troca de autenticador pela interface: encerra as
+    # sessões abertas (access incluídos), como a troca direta em mfa_confirmar.
+    _bump_refresh_version(db)
     return {"ativo": False}
 
 

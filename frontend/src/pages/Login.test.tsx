@@ -12,6 +12,7 @@ const m = vi.hoisted(() => ({
   isDesktopLocal: vi.fn(() => false),
   isBackendLocal: vi.fn(() => false),
   temSessao: vi.fn(() => false),
+  limparSessao: vi.fn(async (_opcoes?: { preservarFila?: boolean }) => {}),
   contaConfigurada: vi.fn(async (): Promise<boolean | null> => true),
   // O backend embutido já nasce `pronto`; o espião conta quem passou pelo boot local.
   observarBackend: vi.fn(async (aoMudar: (e: { estado: "pronto" }) => void) => {
@@ -26,7 +27,7 @@ vi.mock("../plataforma", async (original) => ({
   isBackendLocal: m.isBackendLocal,
   isNativo: () => true,
 }));
-vi.mock("../sessao", () => ({ carregarSessao: async () => {}, limparSessao: async () => {}, temSessao: m.temSessao }));
+vi.mock("../sessao", () => ({ carregarSessao: async () => {}, limparSessao: m.limparSessao, temSessao: m.temSessao }));
 vi.mock("../servidor", () => ({ carregarServidor: async () => {}, temApiBase: () => true }));
 vi.mock("../nativo/biometria", () => ({
   biometriaDisponivel: async () => true,
@@ -173,6 +174,18 @@ describe.each([
     expect(screen.getByText("FinControl bloqueado")).toBeTruthy();
     // Modo local: o boot passou pelo `iniciarLocal` (TelaBackend → `pronto`), não pelo do servidor.
     expect(m.observarBackend).toHaveBeenCalledTimes(local ? 1 : 0);
+  });
+
+  it("\"Entrar com senha\" na tela de bloqueio vai ao login e preserva a fila offline", async () => {
+    m.temSessao.mockReturnValue(true);
+    m.limparSessao.mockClear();
+    const idas = capturarNavegacao();
+    await bootar(plataforma);
+
+    fireEvent.click(screen.getByRole("button", { name: "Entrar com senha" }));
+
+    await waitFor(() => expect(idas).toEqual([{ para: "/login", marca: null }]));
+    expect(m.limparSessao).toHaveBeenCalledWith({ preservarFila: true });
   });
 
   it("logo depois de um login por senha, abre sem trancar e consome a marca", async () => {

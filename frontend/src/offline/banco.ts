@@ -19,18 +19,56 @@ export const LOJA_CACHE = "cache";
 export const LOJA_FILA = "fila";
 
 const BANCO = "fincontrol-offline";
-const VERSAO = 1;
+/** v1 criou `fila` com keyPath "id", mas `gravar` sempre guardou `{ chave, valor }`
+ *  (sem `id`): em IndexedDB real todo `put` na fila falhava com DataError. v2
+ *  recria `fila` com keyPath "chave", igual ao `cache`. */
+const VERSAO = 2;
+const KEY_PATH = "chave";
+
+/** Recria a `fila` v1 (keyPath "id") com o keyPath certo, levando junto os
+ *  registros `{ chave, valor }` que sobreviverem. Na prática a v1 nunca guardou
+ *  nada; o `cache` não é tocado. */
+function migrarFila(db: IDBDatabase, tx: IDBTransaction): void {
+  if (!db.objectStoreNames.contains(LOJA_FILA)) {
+    db.createObjectStore(LOJA_FILA, { keyPath: KEY_PATH });
+    return;
+  }
+  const velha = tx.objectStore(LOJA_FILA);
+  if (velha.keyPath === KEY_PATH) return;
+  const todos = velha.getAll();
+  todos.onsuccess = () => {
+    db.deleteObjectStore(LOJA_FILA);
+    const nova = db.createObjectStore(LOJA_FILA, { keyPath: KEY_PATH });
+    for (const r of todos.result as { chave?: unknown; valor?: unknown }[]) {
+      if (typeof r?.chave === "string" && r.valor !== undefined) nova.put({ chave: r.chave, valor: r.valor });
+    }
+  };
+}
 
 class ArmazemIndexedDB implements Armazem {
   private abrir(): Promise<IDBDatabase> {
     return new Promise((resolve, reject) => {
       const req = indexedDB.open(BANCO, VERSAO);
+      let bloqueado = false;
       req.onupgradeneeded = () => {
         const db = req.result;
-        if (!db.objectStoreNames.contains(LOJA_CACHE)) db.createObjectStore(LOJA_CACHE, { keyPath: "chave" });
-        if (!db.objectStoreNames.contains(LOJA_FILA)) db.createObjectStore(LOJA_FILA, { keyPath: "id" });
+        if (!db.objectStoreNames.contains(LOJA_CACHE)) db.createObjectStore(LOJA_CACHE, { keyPath: KEY_PATH });
+        migrarFila(db, req.transaction!);
       };
-      req.onsuccess = () => resolve(req.result);
+      // Outra aba ainda segura o banco antigo aberto: sem rejeitar aqui a
+      // promessa ficaria pendurada até ela fechar.
+      req.onblocked = () => {
+        bloqueado = true;
+        reject(new Error("Banco offline bloqueado por outra aba; feche as outras abas do app e tente de novo."));
+      };
+      req.onsuccess = () => {
+        const db = req.result;
+        // Conexão já rejeitada por onblocked: não a deixa aberta bloqueando outros.
+        if (bloqueado) { db.close(); return; }
+        // Aba nova quer atualizar o esquema: libera, não bloqueia.
+        db.onversionchange = () => db.close();
+        resolve(db);
+      };
       req.onerror = () => reject(req.error);
     });
   }
@@ -38,11 +76,17 @@ class ArmazemIndexedDB implements Armazem {
   private async com<T>(loja: string, modo: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest): Promise<T> {
     const db = await this.abrir();
     return new Promise<T>((resolve, reject) => {
-      const tx = db.transaction(loja, modo);
-      const req = fn(tx.objectStore(loja));
-      req.onsuccess = () => resolve(req.result as T);
-      req.onerror = () => reject(req.error);
-      tx.oncomplete = () => db.close();
+      try {
+        const tx = db.transaction(loja, modo);
+        const req = fn(tx.objectStore(loja));
+        // Só resolve no commit: o dado já está durável quando a promessa volta.
+        tx.oncomplete = () => { db.close(); resolve(req.result as T); };
+        tx.onerror = () => { db.close(); reject(tx.error ?? req.error); };
+        tx.onabort = () => { db.close(); reject(tx.error ?? req.error ?? new Error("Transação IndexedDB abortada")); };
+      } catch (e) {
+        db.close();
+        reject(e);
+      }
     });
   }
 
