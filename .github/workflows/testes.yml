@@ -11,10 +11,10 @@ on:
 permissions:
   contents: read
 
-# Um push novo no mesmo ref cancela a execução antiga (só vale a última).
+# Um push novo no mesmo ref cancela a execução antiga (só vale a última), exceto na main.
 concurrency:
   group: testes-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   backend:
@@ -77,7 +77,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable (commit de 2026-10-16, mesmo SHA do release.yml)
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
