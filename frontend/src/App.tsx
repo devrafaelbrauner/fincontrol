@@ -1,7 +1,8 @@
 import { Component, Fragment, type ReactNode, useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { getToken, logout } from "./api";
+import { getToken } from "./api";
 import AddTransacaoModal from "./components/AddTransacaoModal";
+import { useSairComAviso } from "./components/AvisoSair";
 import BannerVersao from "./components/BannerVersao";
 import BuscaGlobal from "./components/BuscaGlobal";
 import Logo from "./components/Logo";
@@ -104,6 +105,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", atalho);
   }, [pathname]);
   const { competencia, setCompetencia } = useCompetencia();
+  const { sair, dialogo: dialogoSair } = useSairComAviso();
 
   if (!getToken() && pathname !== "/login") return <Navigate to="/login" replace />;
   if (pathname === "/login") return <Login />;
@@ -149,7 +151,7 @@ export default function App() {
             aria-label={tema === "dark" ? "Tema claro" : "Tema escuro"}>
             {tema === "dark" ? <IcSol /> : <IcLua />}
           </button>
-          <button className="btn btn-icone btn-perigo" onClick={() => void logout()} aria-label="Sair"><IcSair /></button>
+          <button className="btn btn-icone btn-perigo" onClick={() => void sair()} aria-label="Sair"><IcSair /></button>
           <button className="btn btn-primario" onClick={() => setAddAberto(true)}>
             <IcMais /><span className="btn-adicionar-texto">Transação</span>
           </button>
@@ -183,6 +185,7 @@ export default function App() {
 
       <AddTransacaoModal aberto={addAberto} aoFechar={() => setAddAberto(false)} />
       <BuscaGlobal aberto={buscaAberta} aoFechar={() => setBuscaAberta(false)} />
+      {dialogoSair}
     </div>
   );
 }
