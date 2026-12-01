@@ -21,7 +21,7 @@ delas é compromisso de entrega.
 - [ ] **Importar backup `.age` dentro do app** — hoje o plano é decifrar fora.
 - [ ] **`--locked` no `tauri build` da CI** — garante que o `Cargo.lock`
   versionado é o que vai para o pacote (hoje um lock velho é regerado em silêncio).
-- [ ] **Guardar o job `release` com `if: startsWith(github.ref, 'refs/tags/v')`** —
+- [x] **Guardar o job `release` com `if: startsWith(github.ref, 'refs/tags/v')`** — feito no PR #91 (job `guarda`, que também confere a versão).
   um `workflow_dispatch` num branch publicaria um release com o nome do branch.
 - [ ] **`latest-json.mjs`: falhar quando a plataforma repetir** — dois `.msi` (ex.:
   cache velho da CI) hoje fazem o último vencer sem aviso. A arquitetura do Mac sai
@@ -244,3 +244,34 @@ delas é compromisso de entrega.
   explícito evitaria escrita inválida presa no IndexedDB. 429 também cai em
   `permanente` (não retenta).
 - [ ] **ErrorBoundary** mostra `erro.message` cru ao usuário — filtrar/genericizar.
+
+## Onda de correções 2026-12 (verificação completa; PRs #87–#97)
+
+Achados que ficaram fora do raio dos PRs. Cada um tem dono provável (fatia) em vez de linha solta.
+
+### Apps / distribuição
+- [ ] **Marcar `Testes` (backend, frontend, tauri) como check obrigatório na proteção da `main`** — ação manual do dono; a `main` hoje não tem proteção.
+- [ ] **Assinatura de código e notarização** — Authenticode (Windows), Developer ID + notarização + hardened runtime no `.app` e no sidecar PyInstaller (Mac), keystore de release do Android `local` com backup (HA5). Pré-requisito humano e de custo; sem isso: SmartScreen/Gatekeeper.
+- [ ] **Release distribuível** — `RELEASES_PAT` (só `contents:write` em `fincontrol-releases`) e `VITE_API_BASE` nos secrets; só existe `TAURI_SIGNING_PRIVATE_KEY`. Tags v1.1.0 e v1.2.1 não têm release (só v1.0.0). Smoke em Windows 11 e Mac limpos com atualização vN→vN+1 (etapa 6 / H6).
+- [ ] **Validar o PR #92 (CSP estrita do Tauri) no Mac e no Windows** — login/refresh, backend local, atualização, `tauri dev` (HMR) e console sem violação. Não foi testado com o app aberto.
+- [ ] **Validar a política "Job Object obrigatório" (PR #94)** — `taskkill /F` real com GUI + sidecar; falha real de `CreateJobObjectW`/`AssignProcessToJobObject` em sandbox/WDAG/job restritivo.
+- [ ] **Android `local`: confirmar o nome da tarefa do Chaquopy 17.2** — `./gradlew :app:tasks --all | grep -i PythonRequirements`; o regex de `conferirWheelsLocal` (build.gradle ~l.243) pode nunca casar e a trava de SHA256SUMS/sdist não rodar (o `shasum -c` do `apk-local.sh` foi mantido por isso). Compilar o PR #96 e provar S3a.2 (`bmgr`/transferência) e S3a.3 (3 falhas na `TelaBackend`) em aparelho ou emulador.
+- [ ] **S3a restante** — CSP do Capacitor (provar em web, `nuvem`, `local`, iOS e desktop), cadeia de suprimentos (`--require-hashes`, attestation, sem gatilho `push` no `wheels-android.yml`, pip-audit do `requirements-android.txt`, reauditoria da `cryptography`), decisão de autofill do WebView.
+- [ ] **UI do backup (S4b / etapa 5)** — exige Open Design antes: PrimeiroUso, AssistenteImport, Config › Dados. Script que transforme o par da VPS (`deploy/backup.sh`) em zip com manifest; limite de 25 MB do Caddy na VPS barra importar zip maior (subir o teto só para `/api/dados/importar/analisar`).
+- [ ] **Dependências travadas com hash** — `requirements*.txt` usam `>=`; o sidecar sai de `pip install` flutuante. `cargo audit` e troca do `semgrep-action` (obsoleto) no `security.yml`.
+- [ ] **Passkeys nativas** — dependem de domínio real, AASA/`assetlinks` com Team ID/fingerprint e da origin real do WKWebView; hoje o login local é senha.
+
+### Segurança / acesso
+- [ ] **Cifra em repouso** — SQLite e anexos ficam em claro em `app_data_dir`; o `totp_secret` está em claro em `config`. Decidir BitLocker/FileVault × SQLCipher; política de privacidade/LGPD do que vai ao OpenRouter.
+- [ ] **Biometria só trava a UI** — o cofre não tem controle de acesso biométrico.
+- [ ] **Teto global de login `30/minute`** com chave única: um atacante esgota a cota e tranca o dono. Mantido (anti-brute-force distribuído); reavaliar teto por IP + global.
+- [ ] **`comAuth` não renova em 401 para `/auth/webauthn/credenciais|register`** e reemissão de sessão ao aparelho atual na troca de 2FA (que hoje derruba a própria sessão).
+- [ ] **`PRAGMA foreign_key_check` restrito às tabelas reconstruídas** (hoje o banco inteiro; um órfão antigo derruba o boot quando há migration FK-OFF pendente) e mensagem legível no boot.
+- [ ] **429 em português** — o handler padrão do slowapi devolve `{"error": …}` e o front mostra "Too Many Requests".
+- [ ] **Claims do JWT / `jwt.decode`** com `require` também no refresh; `file_paths.xml` do Android com `external-path path="."` amplo; `minifyEnabled false`; `login/begin` revela se há passkey; `ORIGENS_NATIVAS` sempre com `allow_credentials`.
+- [ ] **Importador OFX/CSV sem teto por IP próprio** em `/importar/*` (conferir os tetos existentes); semgrep: 3 falsos positivos de SQL em `entradas.py:51`, `lote.py:126`, `transferencias.py:106` (os `nosemgrep` de `lote` não casam a linha).
+
+### Dados / offline
+- [ ] **Chavear cache e fila do IndexedDB por servidor + usuário**, contador de geração para gravação em voo depois da limpeza de sessão, `Login` limpar offline quando o usuário do token muda, aviso antes do "Sair" quando há escritas pendentes (a fila é descartada no logout), cifrar o cache de GET com a chave do cofre no nativo.
+- [ ] **Fila offline**: `enfileirar` calcula o próximo id e grava sem transação única (duas abas podem colidir); mensagem amigável quando o IndexedDB falha; `getAll` da migração sem tratamento.
+- [ ] **Backup em zip (PR #97) — 2 MÉDIOs abertos da 3ª revisão appsec (ciclos esgotados; cabem numa próxima fatia antes de expor na UI)**: (a) a comparação de schema normaliza espaços e um comentário `--` com a quebra de linha removida engole colunas/CHECK sem diferença visível (comparar o `sql` sem normalizar e por `pragma_table_xinfo`/`foreign_key_list`/`index_xinfo`); (b) `perfil_*` que só existe no zip fica no banco vivo e pode trancar o login (apagar todas as `perfil_%` do destino antes de copiar). BAIXOs: `sqlite_sequence` do zip com `seq` gigante; `user_version`/`application_id`/`auto_vacuum` do zip chegam ao banco vivo; tipos errados em `*_cents`. Antes de confiar: importar uma cópia REAL do banco da VPS/Android em ambiente descartável. Outros itens do PR #97 — espaço em disco no Android (zip + extraído + `aplicar.db` + cópia prévia; `pre-importacao-*` nunca são podadas; staging expirado fica até a próxima análise), escritas entre a cópia prévia e a troca se perdem, trava presa durante upload lento, import com banco virgem sem sessão (S4b).
