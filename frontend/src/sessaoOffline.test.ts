@@ -71,7 +71,7 @@ describe("fim de sessão apaga os dados offline", () => {
     expect(await listarFila()).toEqual([]);
   });
 
-  it("sessão vencida (refresh recusado) leva ao login e apaga cache e fila", async () => {
+  it("sessão vencida (refresh recusado) leva ao login, apaga token e cache e PRESERVA a fila", async () => {
     await semearOffline();
     vi.stubGlobal("fetch", vi.fn(async (url: string) =>
       url === "/api/auth/refresh" ? json({ detail: "Sessão expirada" }, 401) : json({ detail: "Não autenticado" }, 401)));
@@ -79,8 +79,11 @@ describe("fim de sessão apaga os dados offline", () => {
     await expect(api("/dashboard")).rejects.toThrow("Não autenticado");
 
     expect(local.href).toBe("/login");
+    expect(getToken()).toBeNull();
     expect(await chavesCache()).toEqual([]);
-    expect(await listarFila()).toEqual([]);
+    // Não foi o dono quem encerrou a sessão: as edições offline (inclusive o
+    // conflito) esperam o novo login para serem reenviadas.
+    expect(await listarFila()).toHaveLength(2);
   });
 
   it("refresh bem-sucedido NÃO apaga a fila: a sessão continua", async () => {

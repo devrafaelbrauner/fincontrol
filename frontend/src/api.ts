@@ -2,7 +2,7 @@ import { guardarGet, lerGet } from "./offline/cache";
 import { atualizarContadores, definirOffline, registrarCacheEm } from "./offline/estadoOffline";
 import { type ItemFila, enfileirar } from "./offline/fila";
 import { aplicarOtimista } from "./offline/otimista";
-import { drenarFila } from "./offline/sincronizador";
+import { drenarFila, type Resultado } from "./offline/sincronizador";
 import { baseLocal, relerInfo, tokenLocal } from "./backendLocal";
 import { abrirAnexoNaCasca } from "./nativo/cascaAndroid";
 import { isAndroidLocal, isBackendLocal, isNativo } from "./plataforma";
@@ -142,6 +142,33 @@ async function postAuth(path: string, body: unknown): Promise<void> {
   await salvarSessao(corpo);
 }
 
+export interface ResultadoMfa {
+  ativo: boolean;
+  /** A troca/desativação derrubou as outras sessões (esta já foi reemitida). */
+  sessoesEncerradas: boolean;
+}
+
+/** Confirma (troca de autenticador) ou desativa o 2FA.
+ *
+ *  Trocar o autenticador revoga TODAS as sessões no servidor. Se o pedido provou
+ *  ser da sessão atual (refresh no cookie da web, ou no header `X-Refresh-Token`
+ *  do nativo), a resposta traz uma sessão nova para este aparelho: aplicá-la aqui
+ *  evita que a próxima chamada leve 401 e jogue quem acabou de fazer a troca na
+ *  tela de login. Sem essa prova o servidor não devolve token algum e o cliente
+ *  vai ao login. */
+export async function mfaAlterar(acao: "confirmar" | "desativar", codigo: string): Promise<ResultadoMfa> {
+  const r = await api<{ ativo: boolean; token?: string; refresh_token?: string; sessoes_encerradas?: boolean }>(
+    `/auth/mfa/${acao}`,
+    { method: "POST", body: JSON.stringify({ codigo }), headers: headersNativos(true) },
+  );
+  if (r.token) await aplicarSessao({ token: r.token, refresh_token: r.refresh_token });
+  else if (r.sessoes_encerradas) {
+    await limparSessao();
+    window.location.href = "/login";
+  }
+  return { ativo: r.ativo, sessoesEncerradas: r.sessoes_encerradas === true };
+}
+
 /** Login: autentica e guarda o access token (e, no nativo, o refresh token). */
 export const login = (dados: { email: string; senha: string; codigo_totp?: string | null; lembrar?: boolean }) =>
   postAuth("login", dados);
@@ -167,7 +194,11 @@ export async function contaConfigurada(): Promise<boolean | null> {
 }
 
 async function irParaLogin(): Promise<never> {
-  await limparSessao();
+  // Sessão vencida não é escolha do dono: tokens e cache saem, mas a fila de
+  // escritas offline fica para ser reenviada depois de entrar de novo (mesmo
+  // servidor). Quem encerra a sessão por vontade própria passa pelo aviso do
+  // "Sair"; troca de servidor continua descartando a fila.
+  await limparSessao({ preservarFila: true });
   window.location.href = "/login";
   throw new Error("Não autenticado");
 }
@@ -208,11 +239,22 @@ function renovar(): Promise<string | null> {
   return renovacaoEmVoo;
 }
 
+/** Rotas de /auth que exigem o access token (conferido em `require_auth`:
+ *  auth.py para /mfa, webauthn_routes.py para credenciais e register/*).
+ *  As demais — login, refresh, status, webauthn/login/* — são públicas: ali o
+ *  401 é credencial errada, não sessão vencida, e não renova. */
+const AUTENTICADAS_EM_AUTH = ["/auth/mfa", "/auth/webauthn/credenciais", "/auth/webauthn/register"];
+
+function exigeSessao(path: string): boolean {
+  if (!path.startsWith("/auth")) return true;
+  const limpo = path.split("?")[0];
+  return AUTENTICADAS_EM_AUTH.some((p) => limpo === p || limpo.startsWith(p + "/"));
+}
+
 /** fetch com Bearer atual; em 401 (fora das rotas públicas de /auth) tenta renovar uma vez e repete. */
 async function comAuth(path: string, montar: (token: string | null) => RequestInit): Promise<Response> {
   let res = await buscar("/api" + path, { credentials: "include", ...montar(getToken()) });
-  // /auth/mfa/* é autenticada como as demais; só login/refresh/etc. ficam fora do retry.
-  if (res.status === 401 && (!path.startsWith("/auth") || path.startsWith("/auth/mfa"))) {
+  if (res.status === 401 && exigeSessao(path)) {
     const novo = await renovar();
     if (!novo) await irParaLogin();
     res = await buscar("/api" + path, { credentials: "include", ...montar(novo) });
@@ -337,15 +379,15 @@ async function executarDaFila(item: ItemFila): Promise<{ status: number; detail?
 
 /** Repete a fila offline. Chamado quando a conexão volta, no foreground e no
  *  boot. Single-flight: dois drains concorrentes leriam os MESMOS itens e os
- *  enviariam em dobro. */
-let sincronizacaoEmVoo: Promise<void> | null = null;
+ *  enviariam em dobro. Devolve o resultado do replay (quem aguarda, como o aviso
+ *  do "Sair", precisa saber POR QUE a fila não zerou). */
+let sincronizacaoEmVoo: Promise<Resultado> | null = null;
 
-export function sincronizar(): Promise<void> {
+export function sincronizar(): Promise<Resultado> {
   if (!sincronizacaoEmVoo) {
     // 401 no meio do replay tenta renovar UMA vez (mesmo single-flight das
     // chamadas normais) antes de desistir e mandar para o login.
     sincronizacaoEmVoo = drenarFila(executarDaFila, async () => Boolean(await renovar()))
-      .then(() => undefined)
       .finally(() => { sincronizacaoEmVoo = null; });
   }
   return sincronizacaoEmVoo;

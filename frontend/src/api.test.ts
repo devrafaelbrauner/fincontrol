@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { abreviarBRL, abrirAnexo, api, cadastrar, competenciaAtual, contaConfigurada, hojeISO, isNativo, mensagemDeErro, paraCents, sincronizar } from "./api";
+import { abreviarBRL, abrirAnexo, api, cadastrar, competenciaAtual, contaConfigurada, hojeISO, isNativo, mensagemDeErro, mfaAlterar, paraCents, sincronizar } from "./api";
 import { _definirBackendParaTeste } from "./backendLocal";
 import { _definirCofreParaTeste } from "./nativo/cofre";
 import { _definirArmazemParaTeste, armazemMemoria } from "./offline/banco";
 import { listarFila } from "./offline/fila";
-import { getToken, guardarToken } from "./sessao";
+import { getRefresh, getToken, guardarRefresh, guardarToken } from "./sessao";
 
 // Só o `invoke` é trocado; o `isTauri` real lê o global, que os testes do
 // desktop ligam com `vi.stubGlobal("isTauri", true)`.
@@ -96,6 +96,54 @@ describe("erros de auth", () => {
       .then(() => null, (e) => e as Error & { status?: number });
 
     expect(erro?.status).toBe(409);
+  });
+});
+
+describe("troca/desativação do 2FA reemite a sessão deste aparelho", () => {
+  afterEach(async () => { vi.unstubAllGlobals(); await guardarToken(null); });
+
+  it("web: aplica o token novo da resposta e não vai ao login nem renova", async () => {
+    await guardarToken("access-velho");
+    const fetchMock = vi.fn().mockResolvedValue(new Response(
+      JSON.stringify({ ativo: false, token: "access-novo", sessoes_encerradas: true }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const r = await mfaAlterar("desativar", "123456");
+
+    expect(r).toEqual({ ativo: false, sessoesEncerradas: true });
+    expect(getToken()).toBe("access-novo");
+    expect(fetchMock).toHaveBeenCalledTimes(1); // sem /refresh: a sessão nova já veio na resposta
+    expect(fetchMock.mock.calls[0][0]).toContain("/api/auth/mfa/desativar");
+  });
+
+  it("primeira ativação (resposta sem token) mantém o token e não avisa de sessões encerradas", async () => {
+    await guardarToken("access-atual");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
+      JSON.stringify({ ativo: true }), { status: 200, headers: { "Content-Type": "application/json" } },
+    )));
+
+    expect(await mfaAlterar("confirmar", "123456")).toEqual({ ativo: true, sessoesEncerradas: false });
+    expect(getToken()).toBe("access-atual");
+  });
+
+  it("resposta sem token (servidor não reconheceu a sessão): limpa a sessão e vai ao login", async () => {
+    await guardarToken("access-roubado");
+    const janela = { location: { href: "/config" } };
+    vi.stubGlobal("window", janela);
+    vi.stubGlobal("localStorage", { removeItem: () => {}, setItem: () => {}, getItem: () => null });
+    _definirArmazemParaTeste(armazemMemoria());
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
+      JSON.stringify({ ativo: false, sessoes_encerradas: true }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    )));
+
+    await mfaAlterar("desativar", "123456");
+
+    expect(getToken()).toBeNull();
+    expect(janela.location.href).toBe("/login");
+    _definirArmazemParaTeste(null);
   });
 });
 
@@ -259,6 +307,23 @@ describe("desktop: backend local", () => {
     ]);
   });
 
+  it("troca de 2FA: manda o refresh atual e troca token e refresh pelos da resposta, sem logout", async () => {
+    await guardarRefresh("refresh-atual");
+    const fetchMock = vi.fn().mockResolvedValue(json({
+      ativo: false, token: "jwt-novo", refresh_token: "refresh-novo", sessoes_encerradas: true,
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await mfaAlterar("desativar", "123456");
+
+    // Sem o refresh da sessão atual o servidor não reemite nada.
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(new Headers(init.headers).get("X-Refresh-Token")).toBe("refresh-atual");
+    expect(getToken()).toBe("jwt-novo");
+    expect(getRefresh()).toBe("refresh-novo");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("sem backend pronto a requisição nem sai, e falha como falta de rede", async () => {
     _definirBackendParaTeste(null);
     const fetchMock = vi.fn();
@@ -320,6 +385,63 @@ describe("desktop: backend local", () => {
       "http://127.0.0.1:6000/api/ia/config",
     ]);
     expect(getToken()).toBe(JWT);
+  });
+
+  describe("401 em rotas autenticadas de /auth/webauthn", () => {
+    let local: { href: string };
+    beforeEach(() => {
+      local = { href: "/config" };
+      vi.stubGlobal("window", { location: local });
+      // O ambiente é Node puro: sem `window` nem `localStorage` utilizável, que o
+      // caminho do login (irParaLogin → limparSessao) usa.
+      vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} });
+    });
+
+    const urls = (fetchMock: Mock) => chamadas(fetchMock).map((c) => c.url.replace("http://127.0.0.1:5123", ""));
+
+    it.each([
+      ["GET", "/auth/webauthn/credenciais", undefined],
+      ["DELETE", "/auth/webauthn/credenciais/3", undefined],
+      ["POST", "/auth/webauthn/register/begin", "{}"],
+      ["POST", "/auth/webauthn/register/finish", "{}"],
+    ])("%s %s: renova o access uma vez e repete com o token novo", async (method, path, body) => {
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(json({ detail: "Não autenticado" }, 401))
+        .mockResolvedValueOnce(json({ token: "jwt-novo" }))
+        .mockResolvedValueOnce(json({ ok: true }));
+      vi.stubGlobal("fetch", fetchMock);
+
+      expect(await api(path, { method, body })).toEqual({ ok: true });
+
+      expect(urls(fetchMock)).toEqual([`/api${path}`, "/api/auth/refresh", `/api${path}`]);
+      expect(chamadas(fetchMock).map((c) => c.auth)).toEqual([`Bearer ${JWT}`, null, "Bearer jwt-novo"]);
+      expect(local.href).toBe("/config");
+    });
+
+    it("segundo 401 depois da renovação vai ao login, sem laço", async () => {
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(json({ detail: "Não autenticado" }, 401))
+        .mockResolvedValueOnce(json({ token: "jwt-novo" }))
+        .mockResolvedValueOnce(json({ detail: "Não autenticado" }, 401));
+      vi.stubGlobal("fetch", fetchMock);
+
+      const erro = await api("/auth/webauthn/register/begin", { method: "POST", body: "{}" }).then(() => null, (e: unknown) => e);
+
+      expect((erro as Error).message).toBe("Não autenticado");
+      expect(urls(fetchMock)).toEqual(["/api/auth/webauthn/register/begin", "/api/auth/refresh", "/api/auth/webauthn/register/begin"]);
+      expect(local.href).toBe("/login");
+    });
+
+    it("rota pública (login/begin) não renova: o 401 é do próprio login", async () => {
+      const fetchMock = vi.fn().mockResolvedValue(json({ detail: "Credencial não reconhecida" }, 401));
+      vi.stubGlobal("fetch", fetchMock);
+
+      const erro = await api("/auth/webauthn/login/finish", { method: "POST", body: "{}" }).then(() => null, (e: unknown) => e);
+
+      expect((erro as Error).message).toBe("Credencial não reconhecida");
+      expect(urls(fetchMock)).toEqual(["/api/auth/webauthn/login/finish"]);
+      expect(local.href).toBe("/config");
+    });
   });
 
   it("abre o anexo pelo POST /abrir e aceita o 204 sem corpo", async () => {

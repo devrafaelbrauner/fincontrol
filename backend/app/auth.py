@@ -107,7 +107,12 @@ def _config_set(db: sqlite3.Connection, chave: str, valor: str) -> None:
 
 
 def _bump_refresh_version(db: sqlite3.Connection) -> None:
-    _config_set(db, "refresh_version", str(_refresh_version(db) + 1))
+    # Incremento atômico no próprio UPDATE: ler a versão e gravar `v+1` depois
+    # deixava duas revogações simultâneas gravarem o MESMO número.
+    db.execute(
+        "INSERT INTO config (chave, valor) VALUES ('refresh_version', '1') "
+        "ON CONFLICT(chave) DO UPDATE SET valor = CAST(valor AS INTEGER) + 1"
+    )
     db.execute("DELETE FROM refresh_tokens")
 
 
@@ -312,6 +317,19 @@ def _cliente_nativo(request: Request) -> bool:
     return origin in ORIGENS_NATIVAS
 
 
+def _resposta_sessao(request: Request, response: Response, db: sqlite3.Connection, refresh_token: str,
+                     extra: dict | None = None, persistente: bool = True) -> dict:
+    """Corpo (e cookie) de uma sessão recém-emitida — o formato único de login,
+    cadastro, refresh e reemissão após troca de 2FA.
+
+    Web: refresh só no cookie httpOnly. Nativo (Capacitor/Tauri): também no JSON."""
+    _set_cookie(response, refresh_token, persistente=persistente)
+    corpo = {"token": _emitir_access(db), **(extra or {})}
+    if _cliente_nativo(request):
+        corpo["refresh_token"] = refresh_token
+    return corpo
+
+
 def _cookie_refresh(request: Request) -> str | None:
     """Refresh token do cookie httpOnly (web). No desktop não há cookie."""
     return None if MODO_DESKTOP else request.cookies.get(COOKIE_NOME)
@@ -358,11 +376,7 @@ def cadastro(request: Request, response: Response, body: CadastroBody, db: sqlit
         _config_set(db, "perfil_telefone", body.telefone.strip())
     # Auto-login: emite a mesma sessão que o /login emitiria.
     refresh_token = _emitir_refresh(db)
-    _set_cookie(response, refresh_token)
-    resposta = {"token": _emitir_access(db), "nome": nome}
-    if _cliente_nativo(request):
-        resposta["refresh_token"] = refresh_token
-    return resposta
+    return _resposta_sessao(request, response, db, refresh_token, {"nome": nome})
 
 
 @router.post("/login")
@@ -390,11 +404,8 @@ def login(request: Request, response: Response, body: LoginBody, db: sqlite3.Con
         if _totp_ja_usado(db, body.codigo_totp):
             raise HTTPException(401, "Código incorreto — confira o app autenticador")
     refresh_token = _emitir_refresh(db)
-    _set_cookie(response, refresh_token, persistente=body.lembrar)
-    resposta = {"token": _emitir_access(db), "nome": config_get(db, "perfil_nome")}
-    if _cliente_nativo(request):
-        resposta["refresh_token"] = refresh_token
-    return resposta
+    return _resposta_sessao(request, response, db, refresh_token, {"nome": config_get(db, "perfil_nome")},
+                            persistente=body.lembrar)
 
 
 @router.post("/refresh")
@@ -414,11 +425,7 @@ def refresh(request: Request, response: Response, db: sqlite3.Connection = Depen
     jti = dados.get("jti")
 
     def _responder(token_refresh: str):
-        _set_cookie(response, token_refresh)
-        corpo = {"token": _emitir_access(db)}
-        if _cliente_nativo(request):
-            corpo["refresh_token"] = token_refresh
-        return corpo
+        return _resposta_sessao(request, response, db, token_refresh)
 
     def _token_em_graca() -> str | None:
         """O token que já foi emitido para esta sessão, se ela ainda vale.
@@ -560,7 +567,9 @@ def _exigir_fator_vigente(db: sqlite3.Connection, senha: str | None, codigo_totp
 
 
 @router.post("/mfa/iniciar", dependencies=[Depends(require_auth)])
-def mfa_iniciar(body: MfaProvaBody | None = None, db: sqlite3.Connection = Depends(get_db, scope="function")):
+@limiter.limit("5/minute")
+def mfa_iniciar(request: Request, body: MfaProvaBody | None = None,
+                db: sqlite3.Connection = Depends(get_db, scope="function")):
     """Gera um secret PENDENTE (só vira exigência de login após confirmar um código
     — garante que o autenticador foi cadastrado antes de trancar a porta)."""
     prova = body or MfaProvaBody()
@@ -572,34 +581,80 @@ def mfa_iniciar(body: MfaProvaBody | None = None, db: sqlite3.Connection = Depen
     return {"secret": secret, "otpauth_uri": uri}
 
 
+def _sessao_atual_vigente(request: Request, db: sqlite3.Connection, x_refresh_token: str | None) -> bool:
+    """O pedido traz o refresh token DA sessão atual, ainda vigente?
+
+    Cookie httpOnly na web, `X-Refresh-Token` no nativo/desktop. Só o access não
+    basta: ele é o que um atacante com a aba/armazenamento roubado já tem, e
+    reemitir sessão a quem só o apresenta entregaria 30 dias de acesso."""
+    token = _cookie_refresh(request) or x_refresh_token
+    if not token:
+        return False
+    try:
+        dados = jwt.decode(token, SECRET_KEY, algorithms=["HS256"])
+    except jwt.PyJWTError:
+        return False
+    jti = dados.get("jti")
+    return (dados.get("type") == "refresh" and dados.get("ver") == _refresh_version(db)
+            and bool(jti) and _estado_jti(db, jti) == "vigente")
+
+
+def _revogar_e_reemitir(request: Request, response: Response, db: sqlite3.Connection,
+                        corpo: dict, mantem_sessao: bool) -> dict:
+    """Revoga todas as sessões (`_bump_refresh_version`). Quando o pedido provou ser
+    de uma sessão viva (`mantem_sessao`, medido ANTES do bump), abre uma nova para
+    esse aparelho — sem isso ele cairia no login sem explicação. Sem a prova, nenhum
+    token sai na resposta e o cliente vai ao login. `sessoes_encerradas` deixa o
+    frontend avisar."""
+    _bump_refresh_version(db)
+    corpo = {**corpo, "sessoes_encerradas": True}
+    if not mantem_sessao:
+        return corpo
+    return _resposta_sessao(request, response, db, _emitir_refresh(db), corpo)
+
+
 @router.post("/mfa/confirmar", dependencies=[Depends(require_auth)])
-def mfa_confirmar(body: CodigoBody, db: sqlite3.Connection = Depends(get_db, scope="function")):
+@limiter.limit("5/minute")
+def mfa_confirmar(request: Request, response: Response, body: CodigoBody,
+                  db: sqlite3.Connection = Depends(get_db, scope="function"),
+                  x_refresh_token: str | None = Header(default=None)):
     _exigir_fator_vigente(db, body.senha, body.codigo_totp)
     secret = config_get(db, "totp_secret_pendente")
     if not secret:
         raise HTTPException(400, "Nenhuma ativação de MFA em andamento")
-    if not pyotp.TOTP(secret).verify(body.codigo.strip(), valid_window=1):
+    codigo = body.codigo.strip()
+    if not pyotp.TOTP(secret).verify(codigo, valid_window=1):
         raise HTTPException(400, "Código incorreto — confira o app autenticador")
-    if config_get(db, "totp_secret") is not None:
-        # Troca de autenticador (o anterior pode estar comprometido): encerra as
-        # sessões abertas, access tokens incluídos. A primeira ativação não derruba ninguém.
-        _bump_refresh_version(db)
+    if _totp_ja_usado(db, codigo):
+        raise HTTPException(400, "Código incorreto — confira o app autenticador")
+    troca = config_get(db, "totp_secret") is not None
+    mantem = troca and _sessao_atual_vigente(request, db, x_refresh_token)
     _config_set(db, "totp_secret", secret)
     db.execute("DELETE FROM config WHERE chave = 'totp_secret_pendente'")
+    if troca:
+        # Troca de autenticador (o anterior pode estar comprometido): encerra as
+        # sessões abertas, access tokens incluídos. A primeira ativação não derruba ninguém.
+        return _revogar_e_reemitir(request, response, db, {"ativo": True}, mantem)
     return {"ativo": True}
 
 
 @router.post("/mfa/desativar", dependencies=[Depends(require_auth)])
-def mfa_desativar(body: CodigoBody, db: sqlite3.Connection = Depends(get_db, scope="function")):
+@limiter.limit("5/minute")
+def mfa_desativar(request: Request, response: Response, body: CodigoBody,
+                  db: sqlite3.Connection = Depends(get_db, scope="function"),
+                  x_refresh_token: str | None = Header(default=None)):
     secret = config_get(db, "totp_secret")
     if not secret:
         return {"ativo": False}
-    if not pyotp.TOTP(secret).verify(body.codigo.strip(), valid_window=1):
+    codigo = body.codigo.strip()
+    if not pyotp.TOTP(secret).verify(codigo, valid_window=1):
         raise HTTPException(400, "Código incorreto")
+    if _totp_ja_usado(db, codigo):  # o mesmo anti-replay do login
+        raise HTTPException(400, "Código incorreto")
+    mantem = _sessao_atual_vigente(request, db, x_refresh_token)
     db.execute("DELETE FROM config WHERE chave = 'totp_secret'")
     # Desativar + reativar é a troca de autenticador pela interface: encerra as
     # sessões abertas (access incluídos), como a troca direta em mfa_confirmar.
-    _bump_refresh_version(db)
-    return {"ativo": False}
+    return _revogar_e_reemitir(request, response, db, {"ativo": False}, mantem)
 
 
