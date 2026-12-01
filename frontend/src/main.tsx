@@ -80,7 +80,8 @@ function Raiz({ bloqueadoInicial, precisaServidor }: { bloqueadoInicial: boolean
     return (
       <Bloqueio
         aoDesbloquear={() => { marcarAtividade(); setBloqueado(false); }}
-        aoFalhar={async () => { await limparSessao(); window.location.href = "/login"; }}
+        // Biometria cancelada: o dono volta pela senha, na mesma conta; a fila offline fica.
+        aoFalhar={async () => { await limparSessao({ preservarFila: true }); window.location.href = "/login"; }}
       />
     );
   }
