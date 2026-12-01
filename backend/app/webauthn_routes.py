@@ -42,7 +42,11 @@ from webauthn import (
     verify_registration_response,
 )
 from webauthn.helpers import base64url_to_bytes, bytes_to_base64url, options_to_json
-from webauthn.helpers.structs import PublicKeyCredentialDescriptor
+from webauthn.helpers.structs import (
+    AuthenticatorSelectionCriteria,
+    PublicKeyCredentialDescriptor,
+    UserVerificationRequirement,
+)
 
 from .auth import (
     _cliente_nativo,
@@ -159,7 +163,7 @@ def register_begin(request: Request, body: BeginRegisterBody, db: sqlite3.Connec
     """Inicia o registro: exige sessão (o dono logado cadastra o aparelho)."""
     from .auth import require_auth
 
-    require_auth(authorization)
+    require_auth(authorization, db)
     _exigir_configurado(db)
     rp_id, origin = _rp_id(request), _origin(request)
     _rejeitar_localhost_em_prod(rp_id, origin)
@@ -168,6 +172,10 @@ def register_begin(request: Request, body: BeginRegisterBody, db: sqlite3.Connec
         rp_id=rp_id, rp_name=RP_NOME, user_name=config_get(db, "perfil_email") or "dono",
         user_id=b"dono", user_display_name=config_get(db, "perfil_nome") or "dono",
         exclude_credentials=existentes or None,
+        # Passkey substitui senha+TOTP: sem verificação do usuário (biometria/PIN)
+        # quem tiver o aparelho destravado entraria só com o toque.
+        authenticator_selection=AuthenticatorSelectionCriteria(
+            user_verification=UserVerificationRequirement.REQUIRED),
     )
     token = _guardar_desafio(db, "register", opcoes.challenge)
     resposta = json.loads(options_to_json(opcoes))
@@ -179,7 +187,7 @@ def register_finish(request: Request, body: FinishRegisterBody, db: sqlite3.Conn
                     authorization: str | None = Header(default=None)):
     from .auth import require_auth
 
-    require_auth(authorization)
+    require_auth(authorization, db)
     _exigir_configurado(db)
     rp_id, origin = _rp_id(request), _origin(request)
     _rejeitar_localhost_em_prod(rp_id, origin)
@@ -187,7 +195,7 @@ def register_finish(request: Request, body: FinishRegisterBody, db: sqlite3.Conn
     try:
         verificado = verify_registration_response(
             credential=body.credencial, expected_challenge=challenge,
-            expected_rp_id=rp_id, expected_origin=origin,
+            expected_rp_id=rp_id, expected_origin=origin, require_user_verification=True,
         )
     except Exception:
         raise HTTPException(400, "Registro de passkey inválido")
@@ -217,7 +225,9 @@ def login_begin(request: Request, db: sqlite3.Connection = Depends(get_db, scope
     rp_id, origin = _rp_id(request), _origin(request)
     _rejeitar_localhost_em_prod(rp_id, origin)
     permitir = [PublicKeyCredentialDescriptor(id=base64url_to_bytes(r["id"])) for r in creds]
-    opcoes = generate_authentication_options(rp_id=rp_id, allow_credentials=permitir)
+    opcoes = generate_authentication_options(
+        rp_id=rp_id, allow_credentials=permitir,
+        user_verification=UserVerificationRequirement.REQUIRED)
     token = _guardar_desafio(db, "login", opcoes.challenge)
     return {"token": token, "opcoes": json.loads(options_to_json(opcoes))}
 
@@ -242,7 +252,7 @@ def login_finish(request: Request, response: Response, body: FinishLoginBody, db
     try:
         verificado = verify_authentication_response(
             credential=body.credencial, expected_challenge=challenge,
-            expected_rp_id=rp_id, expected_origin=origin,
+            expected_rp_id=rp_id, expected_origin=origin, require_user_verification=True,
             credential_public_key=bytes(row["public_key"]),
             credential_current_sign_count=row["sign_count"],
         )
@@ -259,7 +269,7 @@ def login_finish(request: Request, response: Response, body: FinishLoginBody, db
     )
     refresh_token = _emitir_refresh(db)
     _set_cookie(response, refresh_token)
-    corpo = {"token": _emitir_access(), "nome": config_get(db, "perfil_nome")}
+    corpo = {"token": _emitir_access(db), "nome": config_get(db, "perfil_nome")}
     if _cliente_nativo(request):
         corpo["refresh_token"] = refresh_token
     return corpo
@@ -270,7 +280,7 @@ def listar_credenciais(db: sqlite3.Connection = Depends(get_db, scope="function"
     """Aparelhos com passkey (logado). Sem public_key: ela nunca sai do servidor."""
     from .auth import require_auth
 
-    require_auth(authorization)
+    require_auth(authorization, db)
     return [
         {"id": r["id"], "nome": r["nome"], "criado_em": r["criado_em"], "ultimo_uso_em": r["ultimo_uso_em"]}
         for r in _credenciais(db)
@@ -286,7 +296,7 @@ def renomear_credencial(cred_id: str, body: RenomearBody, db: sqlite3.Connection
                         authorization: str | None = Header(default=None)):
     from .auth import require_auth
 
-    require_auth(authorization)
+    require_auth(authorization, db)
     cur = db.execute("UPDATE webauthn_credenciais SET nome = ? WHERE id = ?", (body.nome.strip() or None, cred_id))
     if cur.rowcount == 0:
         raise HTTPException(404, "Passkey não encontrada")
@@ -298,7 +308,7 @@ def remover_credencial(cred_id: str, db: sqlite3.Connection = Depends(get_db, sc
                        authorization: str | None = Header(default=None)):
     from .auth import require_auth
 
-    require_auth(authorization)
+    require_auth(authorization, db)
     cur = db.execute("DELETE FROM webauthn_credenciais WHERE id = ?", (cred_id,))
     if cur.rowcount == 0:
         raise HTTPException(404, "Passkey não encontrada")
