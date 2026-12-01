@@ -1,6 +1,9 @@
 name: Security
 
 # SAST + dependency + secrets em todo push/PR. Não publica nada, só falha o CI.
+# Os jobs backend, frontend e secrets são checks obrigatórios da proteção da main: NÃO
+# renomear. O cargo-audit NÃO é obrigatório (advisory nova do RustSec pode aparecer a
+# qualquer dia e não deve bloquear PR que não mexeu em dependência).
 on:
   push:
     branches: ["main"]
@@ -22,16 +25,25 @@ jobs:
         with:
           python-version: "3.12"
 
-      - run: pip install -r requirements.txt -r requirements-dev.txt pip-audit
+      # pip-audit e semgrep rodam isolados (pipx), sempre na versão atual: scanner velho
+      # quebra com regra nova do registry (o semgrep-action v1 travava em "invalid rule
+      # severity value: MEDIUM" sem falhar o job). As dependências do app não passam por aqui.
+      - name: Instala pip-audit e semgrep (pipx)
+        working-directory: .
+        run: |
+          pipx install --python python pip-audit
+          pipx install --python python semgrep
 
+      # Audita os locks com hash (o que o CI e o pytest realmente instalam). O
+      # requirements-dev.lock já contém tudo do requirements.lock.
       - name: pip-audit (vulns conhecidas)
-        run: pip-audit --strict
+        run: pip-audit --strict -r requirements-dev.lock
 
+      # Repositório inteiro (backend, frontend, deploy e workflows), como no action antigo.
+      # --error: qualquer achado reprova; --metrics=off: sem telemetria.
       - name: semgrep (SAST)
-        uses: returntocorp/semgrep-action@713efdd345f3035192eaa63f56867b88e63e4e5d # v1
-        with:
-          config: p/owasp-top-ten
-          generateSarif: "false"
+        working-directory: .
+        run: semgrep scan --config p/owasp-top-ten --error --metrics=off
 
   frontend:
     runs-on: ubuntu-latest
@@ -63,3 +75,29 @@ jobs:
         uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  cargo-audit:
+    # Vulnerabilidades do Cargo.lock da casca Tauri (RustSec). Avisos de crate sem
+    # manutenção/unsound/yanked só aparecem no log; exceções justificadas de vulnerabilidade
+    # ficam em frontend/src-tauri/.cargo/audit.toml.
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: frontend/src-tauri
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable (commit de 2026-10-16, mesmo SHA do testes.yml e do release.yml)
+
+      # Só guarda o ~/.cargo/bin (o cargo-audit compilado); não há target para cachear.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: frontend/src-tauri -> target
+          cache-targets: "false"
+
+      - name: Instala cargo-audit (versão fixa, dependências do Cargo.lock dele)
+        run: cargo install cargo-audit --locked --version 0.22.2
+
+      - name: cargo audit
+        run: cargo audit

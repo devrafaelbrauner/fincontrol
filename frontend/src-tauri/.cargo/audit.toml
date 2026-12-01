@@ -1,0 +1,31 @@
+# Configuração do `cargo audit` (job `cargo-audit` do .github/workflows/security.yml).
+# Vulnerabilidades falham o job; avisos (unmaintained/unsound/yanked, todos transitivos do
+# Tauri/wry/zbus) só aparecem no log. Cada exceção abaixo é uma vulnerabilidade que já
+# existia no Cargo.lock quando o job foi criado (2026-12-01) e não é alcançável por este
+# app; revise a lista a cada `cargo update` e apague a linha quando a dependência subir.
+
+[advisories]
+ignore = [
+    # cookie 0.18.2: nonces de cookies *private* podem se repetir após fork. É dependência
+    # transitiva do tauri/wry; o app não usa cookies privados nem faz fork. Corrigido em
+    # cookie >= 0.18.3: `cargo update -p cookie` remove esta exceção.
+    "RUSTSEC-2026-0594",
+
+    # url 2.5.8: estouro de pilha em `Url::origin()` com `blob:` aninhado. O código do app
+    # (src/) não usa a crate url; ela chega pelo reqwest do updater e pelo tauri, com URLs
+    # fixas do próprio app. Corrigido em url >= 2.5.9: `cargo update -p url` remove a exceção.
+    "RUSTSEC-2026-0592",
+
+    # zip 4.6.1 (vem só do tauri-plugin-updater 2.11.0, sem versão do plugin que suba a
+    # crate): falhas de `ZipArchive::extract`/`ZipStreamReader` com zips maliciosos (bits
+    # SUID/SGID, symlinks, AES sem autenticação, nomes locais diferentes do diretório
+    # central). O updater só extrai o pacote baixado do repo de releases do próprio dono
+    # depois de conferir a assinatura minisign contra a pubkey do tauri.conf.json; o app
+    # não abre zips de terceiros. Sai quando o plugin do updater passar para zip >= 9.0.5.
+    "RUSTSEC-2026-0367",
+    "RUSTSEC-2026-0368",
+    "RUSTSEC-2026-0369",
+    "RUSTSEC-2026-0429",
+    "RUSTSEC-2026-0545",
+    "RUSTSEC-2026-0548",
+]
