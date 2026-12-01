@@ -411,6 +411,45 @@ def test_tabela_extra_ou_indice_hostil_e_recusado(api, base, tmp_path):
     _recusado(api, _montar(manifest, check_extra, uploads), "schema")
 
 
+@pytest.mark.parametrize("tabela, definicao", [("refresh_tokens", "UNIQUE INDEX idx_h ON refresh_tokens ((1))"), ("entradas", "INDEX idx_h ON entradas (data)")])
+def test_indice_escondido_sob_prefixo_sqlite_e_recusado(api, base, tmp_path, tabela, definicao):
+    """Regressão: com writable_schema um índice renomeado para `sqlite_*` escapava da comparação e
+    depois quebrava login (UNIQUE em refresh_tokens) ou lançamentos (índice em entradas)."""
+    manifest, banco, uploads, _ = base
+    arquivo = tmp_path / "hostil.db"
+    arquivo.write_bytes(banco)
+    conn = sqlite3.connect(arquivo)
+    conn.execute(f"CREATE {definicao}")
+    conn.execute("PRAGMA writable_schema=ON")
+    conn.execute("UPDATE sqlite_master SET name = 'sqlite_h', sql = replace(sql, 'idx_h', 'sqlite_h') WHERE name = 'idx_h'")
+    conn.commit()
+    conn.close()
+    conn = sqlite3.connect(arquivo)  # reabre: o índice segue vivo sob o novo nome
+    assert conn.execute("SELECT name FROM sqlite_master WHERE name = 'sqlite_h'").fetchone()
+    conn.close()
+    _recusado(api, _montar(manifest, arquivo.read_bytes(), uploads), "index sqlite_h")
+    assert api.post("/api/auth/login", json={"senha": SENHA}).status_code == 200
+    _entradas(api, 1, "depois")
+
+
+def test_estatisticas_do_planejador_do_zip_nao_entram_no_banco_vivo(api, base, tmp_path):
+    manifest, banco, uploads, _ = base
+    com_stats = _alterar_banco(banco, tmp_path, "ANALYZE;")
+    arquivo = tmp_path / "stats.db"
+    arquivo.write_bytes(com_stats)
+    conn = sqlite3.connect(arquivo)
+    assert conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_stat1'").fetchone()
+    conn.close()
+    r = _analisar(api, _montar(manifest, com_stats, uploads))
+    assert r.status_code == 200, r.text
+    assert _aplicar(api, r.json()["importacao_id"]).status_code == 200
+    conn = connect()
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'sqlite_stat%'").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
 def test_anexo_com_conteudo_de_outro_tipo_ou_nome_sem_sha_e_recusado(api, base):
     manifest, banco, uploads, _ = base
     html = b"<html><script>alert(1)</script></html>"

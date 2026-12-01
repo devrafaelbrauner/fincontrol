@@ -176,11 +176,19 @@ def _objetos_programaveis(conn: sqlite3.Connection) -> dict[str, str | None]:
 
 
 def _esquema(conn: sqlite3.Connection) -> list[tuple]:
-    """Todo o DDL do banco (tabelas, índices, triggers, views), com espaços normalizados."""
-    linhas = conn.execute(
-        "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\'"
-    )
+    """Todo o DDL do banco, com espaços normalizados. Sem filtrar `sqlite_%`: com `writable_schema`
+    dá para esconder um índice sob esse prefixo. `sqlite_autoindex_*` e `sqlite_sequence` saem
+    iguais nos dois lados; `sqlite_stat*` é removido antes (ver `_sanear`)."""
+    linhas = conn.execute("SELECT type, name, tbl_name, sql FROM sqlite_master")
     return sorted((t, n, tbl, " ".join(sql.split()) if sql else None) for t, n, tbl, sql in linhas)
+
+
+def _diferencas(obtido: list[tuple], esperado: list[tuple]) -> str:
+    """Quais objetos (tipo + nome, sem o SQL) divergem, para o usuário diagnosticar."""
+    a = {(t, n): sql for t, n, _, sql in obtido}
+    b = {(t, n): sql for t, n, _, sql in esperado}
+    diferem = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k) or k not in a or k not in b)
+    return ", ".join(f"{t} {n[:60]}" for t, n in diferem[:5]) + (" e outros" if len(diferem) > 5 else "")
 
 
 def _esquema_de_referencia() -> list[tuple]:
@@ -200,6 +208,8 @@ def _esquema_de_referencia() -> list[tuple]:
 def _sanear(conn: sqlite3.Connection) -> None:
     """Tira o que é do aparelho: sessões, push, passkeys e os segredos da `config`."""
     existentes = set(_nomes_tabelas(conn))
+    for estatistica in ("sqlite_stat1", "sqlite_stat3", "sqlite_stat4"):  # planejador do banco de origem
+        conn.execute(f"DROP TABLE IF EXISTS {estatistica}")  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — constantes
     for tabela in TABELAS_DE_ACESSO:
         if tabela in existentes:
             # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — nome de tabela vem da constante TABELAS_DE_ACESSO
@@ -508,10 +518,9 @@ def _preparar_staging(staging_db: Path) -> None:
     try:
         _sanear(conn)  # a migration 005 recria `refresh_version`
         _verificar_integridade(conn)
-        if _esquema(conn) != _esquema_de_referencia():
-            raise ErroBackup(
-                "O schema do banco do backup (tabelas, colunas, índices, triggers) difere do schema do app"
-            )
+        obtido, esperado = _esquema(conn), _esquema_de_referencia()
+        if obtido != esperado:
+            raise ErroBackup("O schema do banco do backup difere do schema do app: " + _diferencas(obtido, esperado))
         vivo = db.connect()
         try:
             tamanho_pagina = vivo.execute("PRAGMA page_size").fetchone()[0]
