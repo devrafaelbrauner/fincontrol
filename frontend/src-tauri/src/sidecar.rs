@@ -315,7 +315,10 @@ fn tentativa(app: &AppHandle, sidecar: &Sidecar, geracao: u64) -> Falha {
     #[cfg(windows)]
     let job = match &sidecar.job {
         Ok(job) => job,
-        Err(e) => return falha_de_job(EtapaJob::Criacao, e),
+        Err(e) => {
+            registrar(app, &format!("Job Object: criação falhou: {e}"));
+            return falha_de_job();
+        }
     };
 
     // Um processo por vez: espera o anterior ser recolhido (e desiste se obsoleta).
@@ -335,7 +338,8 @@ fn tentativa(app: &AppHandle, sidecar: &Sidecar, geracao: u64) -> Falha {
         let _ = processo.kill();
         let _ = processo.wait();
         sidecar.liberar();
-        return falha_de_job(EtapaJob::Atribuicao, &e.to_string());
+        registrar(app, &format!("Job Object: atribuição do backend falhou: {e}"));
+        return falha_de_job();
     }
 
     // Entrega dos segredos: uma linha JSON; o pipe continua aberto.
@@ -697,27 +701,18 @@ fn prova_valida(token: &str, nonce: &str, prova: &str) -> bool {
     mac.verify_slice(&recebida).is_ok()
 }
 
+/// Decisão quando o Job Object falha (criação ou atribuição): o backend não
+/// inicia e não há reinício automático, porque o erro (acesso negado, job
+/// restritivo) é determinístico. O motivo mostrado ao usuário é em português
+/// simples; o detalhe técnico vai só para o log (`registrar`).
 #[cfg(windows)]
-#[derive(Clone, Copy)]
-enum EtapaJob {
-    Criacao,
-    Atribuicao,
-}
-
-/// Decisão quando o Job Object falha: o backend não inicia. Criar o job não
-/// depende do filho e falha igual a cada vez (`Fatal`, sem reinício); atribuir
-/// pode falhar por corrida com a saída do filho (`Tentativa`, com a cota normal
-/// de reinícios, e `falhou` com o motivo se esgotar).
-#[cfg(windows)]
-fn falha_de_job(etapa: EtapaJob, erro: &str) -> Falha {
-    match etapa {
-        EtapaJob::Criacao => Falha::Fatal(format!(
-            "não foi possível criar o Job Object do Windows que encerra o backend junto com o app: {erro}"
-        )),
-        EtapaJob::Atribuicao => Falha::Tentativa(format!(
-            "não foi possível prender o backend ao Job Object do Windows: {erro}"
-        )),
-    }
+fn falha_de_job() -> Falha {
+    Falha::Fatal(
+        "O FinControl não conseguiu preparar o encerramento seguro do backend neste ambiente \
+         do Windows. Feche outros programas ou o modo isolado (sandbox) e reinicie o app. \
+         Se persistir, abra a pasta de dados e veja o log."
+            .into(),
+    )
 }
 
 #[cfg(windows)]
@@ -798,15 +793,12 @@ mod testes {
 
     #[cfg(windows)]
     #[test]
-    fn sem_job_o_backend_nao_inicia() {
-        let Falha::Fatal(m) = falha_de_job(EtapaJob::Criacao, "acesso negado") else {
-            panic!("criação do job deve ser fatal");
+    fn sem_job_o_backend_nao_inicia_e_nao_repete() {
+        let Falha::Fatal(m) = falha_de_job() else {
+            panic!("falha de job deve ser fatal (sem rajada de reinícios)");
         };
-        assert!(m.contains("Job Object") && m.contains("acesso negado"));
-        let Falha::Tentativa(m) = falha_de_job(EtapaJob::Atribuicao, "acesso negado") else {
-            panic!("atribuição ao job deve contar como tentativa");
-        };
-        assert!(m.contains("Job Object") && m.contains("acesso negado"));
+        assert!(!m.contains("Job Object") && !m.contains("os error"));
+        assert!(m.contains("log"));
     }
 
     /// Fechar o handle do job (o que o Windows faz quando o app morre, inclusive
