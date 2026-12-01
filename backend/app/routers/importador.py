@@ -37,8 +37,8 @@ import sqlite3
 from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Literal
-from xml.etree import ElementTree
 
+from defusedxml import DefusedXmlException, ElementTree
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
 
@@ -214,8 +214,15 @@ def _blocos_ofx(texto: str) -> list[dict]:
 
 
 def _blocos_ofx_xml(texto: str) -> list[dict]:
-    """Caminho OFX 2.x bem-formado: xml.etree no documento inteiro."""
-    raiz = ElementTree.fromstring(texto)
+    """Caminho OFX 2.x bem-formado: defusedxml no documento inteiro.
+
+    O arquivo vem de fora (banco, e-mail, download): DTD e entidades (XXE, bilhão
+    de risadas) são recusados em vez de expandidos — OFX legítimo não usa nenhum.
+    """
+    try:
+        raiz = ElementTree.fromstring(texto, forbid_dtd=True)
+    except DefusedXmlException:
+        raise ValueError("o arquivo OFX contém DTD ou entidades XML, que não são aceitos por segurança")
     saida = []
     for no in raiz.iter():
         if no.tag.split("}")[-1].upper() != "STMTTRN":
