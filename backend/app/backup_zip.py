@@ -93,7 +93,8 @@ class ErroBackup(Exception):
 
 @contextmanager
 def exclusivo():
-    """Uma exportação-importação por vez: o staging e a troca do banco não se atropelam."""
+    """Uma importação por vez (análise ou aplicar): o staging e a troca do banco não se atropelam.
+    A exportação não precisa dela: copia o banco pela API de backup do SQLite, consistente."""
     if not _trava.acquire(blocking=False):
         raise ErroBackup("Já há uma importação em andamento; aguarde terminar", 409)
     try:
@@ -172,6 +173,28 @@ def _objetos_programaveis(conn: sqlite3.Connection) -> dict[str, str | None]:
     return {
         r[0]: r[1] for r in conn.execute("SELECT name, sql FROM sqlite_master WHERE type IN ('trigger', 'view')")
     }
+
+
+def _esquema(conn: sqlite3.Connection) -> list[tuple]:
+    """Todo o DDL do banco (tabelas, índices, triggers, views), com espaços normalizados."""
+    linhas = conn.execute(
+        "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\'"
+    )
+    return sorted((t, n, tbl, " ".join(sql.split()) if sql else None) for t, n, tbl, sql in linhas)
+
+
+def _esquema_de_referencia() -> list[tuple]:
+    """O schema que um banco recém-migrado pelo app tem. Um banco importado, depois de migrado,
+    precisa ser idêntico: coluna trocada de ordem ou a mais, CHECK/DEFAULT diferente ou índice
+    estranho mudariam o que o aplicar copia e o que o app lê."""
+    with tempfile.TemporaryDirectory(prefix="fincontrol-schema-") as pasta:
+        arquivo = Path(pasta) / "referencia.db"
+        db.migrate(arquivo)
+        conn = _abrir(arquivo, somente_leitura=True)
+        try:
+            return _esquema(conn)
+        finally:
+            conn.close()
 
 
 def _sanear(conn: sqlite3.Connection) -> None:
@@ -410,12 +433,19 @@ def _extrair(zf: zipfile.ZipFile, info: zipfile.ZipInfo, raiz: Path, esperado: d
     destino = raiz / info.filename
     if not destino.resolve().is_relative_to(raiz.resolve()):  # defesa em profundidade
         raise ErroBackup("Caminho fora do staging")
+    anexo = info.filename.startswith(f"{PASTA_UPLOADS}/")
+    if anexo and Path(info.filename).stem != esperado["sha256"]:
+        raise ErroBackup(f"O anexo {info.filename[:80]!r} não tem o sha256 do conteúdo como nome")
     destino.parent.mkdir(parents=True, exist_ok=True)
     h = hashlib.sha256()
     n = 0
     try:
         with zf.open(info) as src, open(destino, "xb") as dst:
             while pedaco := src.read(MIB):
+                if anexo and n == 0:  # mesmo critério do upload: os primeiros bytes dizem o tipo real
+                    tipo = anexos.EXTENSAO_PARA_CONTENT_TYPE[Path(info.filename).suffix]
+                    if not anexos.ASSINATURAS[tipo](pedaco[:32]):
+                        raise ErroBackup(f"O conteúdo do anexo {info.filename[:80]!r} não é do tipo da extensão")
                 n += len(pedaco)
                 if n > info.file_size:  # o cabeçalho mentiu sobre o tamanho
                     raise ErroBackup(f"A entrada {info.filename[:80]!r} é maior que o declarado")
@@ -478,14 +508,15 @@ def _preparar_staging(staging_db: Path) -> None:
     try:
         _sanear(conn)  # a migration 005 recria `refresh_version`
         _verificar_integridade(conn)
+        if _esquema(conn) != _esquema_de_referencia():
+            raise ErroBackup(
+                "O schema do banco do backup (tabelas, colunas, índices, triggers) difere do schema do app"
+            )
         vivo = db.connect()
         try:
-            esperados = _objetos_programaveis(vivo)
             tamanho_pagina = vivo.execute("PRAGMA page_size").fetchone()[0]
         finally:
             vivo.close()
-        if any(esperados.get(nome) != sql for nome, sql in _objetos_programaveis(conn).items()):
-            raise ErroBackup("O banco do backup tem triggers ou views diferentes das do app")
         pagina_atual = conn.execute("PRAGMA page_size").fetchone()[0]
     finally:
         conn.close()
@@ -672,6 +703,15 @@ def _reverificar(pasta: Path) -> dict:
     return meta
 
 
+def _colunas(conn: sqlite3.Connection, esquema: str, tabela: str) -> list[str]:
+    """Nomes das colunas de `tabela`; o INSERT casa por NOME, nunca por posição."""
+    # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — esquema e tabela vêm de constantes
+    nomes = [r[1] for r in conn.execute(f'PRAGMA {esquema}.table_info("{tabela}")')]
+    if not nomes or not all(_IDENTIFICADOR.fullmatch(n) for n in nomes):
+        raise ErroBackup("Tabela de acesso com colunas inesperadas", 500)
+    return nomes
+
+
 def _transferir_acesso(staging_db: Path) -> None:
     """Passa do banco vivo para o staging o que é do aparelho (sessões, passkeys, push) e as
     credenciais da `config`: quem importa continua logado, com a mesma senha e 2FA."""
@@ -681,13 +721,15 @@ def _transferir_acesso(staging_db: Path) -> None:
         vivas = {r[0] for r in conn.execute("SELECT name FROM vivo.sqlite_master WHERE type = 'table'")}
         for tabela in TABELAS_DE_ACESSO:
             if tabela in vivas:
+                colunas = ", ".join(f'"{c}"' for c in _colunas(conn, "vivo", tabela))
                 # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — nome de tabela vem da constante TABELAS_DE_ACESSO
                 conn.execute(f'DELETE FROM main."{tabela}"')
                 # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — nome de tabela vem da constante TABELAS_DE_ACESSO
-                conn.execute(f'INSERT INTO main."{tabela}" SELECT * FROM vivo."{tabela}"')
+                # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — tabela de TABELAS_DE_ACESSO; colunas validadas por _IDENTIFICADOR
+                conn.execute(f'INSERT INTO main."{tabela}" ({colunas}) SELECT {colunas} FROM vivo."{tabela}"')
         marcas = ",".join("?" * len(CHAVES_SEGREDO))
         conn.execute(
-            f"INSERT OR REPLACE INTO main.config SELECT * FROM vivo.config "
+            f"INSERT OR REPLACE INTO main.config (chave, valor) SELECT chave, valor FROM vivo.config "
             f"WHERE chave IN ({marcas}) OR chave LIKE ? ESCAPE '\\'",
             (*CHAVES_SEGREDO, PREFIXO_PERFIL.replace("_", "\\_") + "%"),
         )

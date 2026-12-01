@@ -374,6 +374,51 @@ def test_banco_com_fk_quebrada_ou_trigger_e_recusado(api, base, tmp_path):
     _recusado(api, _montar(manifest, trigger, uploads), "triggers")
 
 
+def test_config_com_colunas_trocadas_e_recusada_e_o_login_do_destino_segue_intacto(api, base, tmp_path):
+    """Regressão: o aplicar copiava a `config` por posição; um zip com (valor, chave) trocava as colunas."""
+    manifest, banco, uploads, _ = base
+    hostil = _alterar_banco(
+        banco, tmp_path,
+        "ALTER TABLE config RENAME TO config_velha;"
+        "CREATE TABLE config (valor TEXT NOT NULL, chave TEXT PRIMARY KEY);"
+        "INSERT INTO config (valor, chave) SELECT valor, chave FROM config_velha;"
+        "DROP TABLE config_velha;",
+    )
+    _recusado(api, _montar(manifest, hostil, uploads), "schema")
+    conn = connect()
+    try:
+        assert conn.execute("SELECT valor FROM config WHERE chave = 'senha_hash'").fetchone() is not None
+    finally:
+        conn.close()
+    assert api.post("/api/auth/login", json={"senha": SENHA}).status_code == 200
+    assert api.get("/api/auth/status").status_code == 200
+
+
+def test_tabela_extra_ou_indice_hostil_e_recusado(api, base, tmp_path):
+    manifest, banco, uploads, _ = base
+    indice = _alterar_banco(banco, tmp_path, "CREATE INDEX idx_hostil ON entradas (descricao);")
+    _recusado(api, _montar(manifest, indice, uploads), "schema")
+    extra = _alterar_banco(banco, tmp_path, "CREATE TABLE exfiltrada (x TEXT);")
+    com_extra = {**manifest, "tabelas": {**manifest["tabelas"], "exfiltrada": {"linhas": 0, "somas_cents": {}}}}
+    _recusado(api, _montar(com_extra, extra, uploads), "schema")
+    check_extra = _alterar_banco(
+        banco, tmp_path,
+        "ALTER TABLE config RENAME TO config_velha;"
+        "CREATE TABLE config (chave TEXT PRIMARY KEY, valor TEXT NOT NULL CHECK (length(valor) < 5));"
+        "INSERT INTO config SELECT * FROM config_velha WHERE 0;"
+        "DROP TABLE config_velha;",
+    )
+    _recusado(api, _montar(manifest, check_extra, uploads), "schema")
+
+
+def test_anexo_com_conteudo_de_outro_tipo_ou_nome_sem_sha_e_recusado(api, base):
+    manifest, banco, uploads, _ = base
+    html = b"<html><script>alert(1)</script></html>"
+    _recusado(api, _montar(manifest, banco, {**uploads, hashlib.sha256(html).hexdigest() + ".pdf": html}), "tipo")
+    png = PNG + b"nome-livre"
+    _recusado(api, _montar(manifest, banco, {**uploads, "foto.png": png}), "sha256 do conteúdo")
+
+
 def test_contagem_do_manifest_diferente_do_banco_e_recusada(api, base):
     manifest, banco, uploads, _ = base
     manifest = {**manifest, "tabelas": {**manifest["tabelas"], "entradas": {"linhas": 99, "somas_cents": {}}}}
