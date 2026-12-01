@@ -30,11 +30,31 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: |
-            backend/requirements.txt
-            backend/requirements-dev.txt
+          cache-dependency-path: backend/requirements-dev.lock
 
-      - run: pip install -r requirements-dev.txt
+      # Falha se o lock estiver defasado em relação ao requirements*.txt: recompila em pasta
+      # temporária (uv fixo, mesmos flags do cabeçalho dos locks; o uv parte das versões do lock
+      # existente, então o resultado é determinístico e só muda se o .txt mudou) e compara
+      # ignorando os comentários do topo (cabeçalho).
+      - name: Locks em dia com os requirements*.txt
+        run: |
+          pipx install --python python 'uv==0.13.10'
+          tmp="$(mktemp -d)"
+          cp requirements.txt requirements-dev.txt requirements.lock requirements-dev.lock "$tmp"/
+          cd "$tmp"
+          status=0
+          for n in requirements requirements-dev; do
+            uv pip compile --universal --python-version 3.12 --generate-hashes -q "$n.txt" -o "$n.lock"
+            if ! diff <(grep -v '^#' "$n.lock") <(grep -v '^#' "$GITHUB_WORKSPACE/backend/$n.lock"); then
+              echo "::error file=backend/$n.lock::$n.lock está defasado em relação ao $n.txt. Regenere, a partir de backend/: uv pip compile --universal --python-version 3.12 --generate-hashes $n.txt -o $n.lock (e o outro lock, se mudou o requirements.txt), restaure o cabeçalho de comentários e commite."
+              status=1
+            fi
+          done
+          exit $status
+
+      # Instala só o que o lock fixou, com hash (cadeia de suprimentos). Mudou o
+      # requirements*.txt? Regenere o lock (cabeçalho de backend/requirements.lock).
+      - run: pip install --require-hashes -r requirements-dev.lock
 
       - name: pytest
         run: python -m pytest tests -q

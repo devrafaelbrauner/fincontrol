@@ -495,3 +495,27 @@ def test_arquivo_grande_demais_e_413(autenticado):
     recheio = lixo * (LIMITE_ARQUIVO_BYTES // len(lixo) + 1)
     r = analisar(autenticado, recheio, nome="grande.csv")
     assert r.status_code == 413
+
+
+@pytest.fixture
+def limiter_ligado():
+    from app import auth
+    auth.limiter.reset()
+    auth.limiter.enabled = True
+    yield
+    auth.limiter.reset()
+    auth.limiter.enabled = False  # o banco_limpo religa no teardown dele
+
+
+def test_analisar_tem_teto_de_10_por_minuto(autenticado, limiter_ligado):
+    for i in range(10):
+        r = analisar(autenticado, OFX_HEADER.encode())
+        assert r.status_code != 429, f"chamada {i + 1} já limitada"
+    assert analisar(autenticado, OFX_HEADER.encode()).status_code == 429
+
+
+def test_confirmar_tem_teto_de_10_por_minuto(autenticado, limiter_ligado):
+    for i in range(10):
+        r = confirmar(autenticado, [])
+        assert r.status_code != 429, f"chamada {i + 1} já limitada"
+    assert confirmar(autenticado, []).status_code == 429
