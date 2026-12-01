@@ -3,7 +3,10 @@ name: Release
 # Binários assinados do app desktop. O código fica neste repo; os artefatos e o
 # `latest.json` (consumido pelo updater) vão para o repo de releases.
 # Dispara numa tag `v*` ou manualmente. NÃO republica uma tag existente por
-# acidente: use workflow_dispatch apenas para uma versão nova.
+# acidente: use workflow_dispatch apenas para uma versão nova, escolhendo a TAG
+# (e não uma branch) em "Use workflow from". O job `guarda` recusa qualquer run
+# que não seja de tag `vX.Y.Z[-sufixo]` ou cuja versão divirja de VERSION e dos
+# espelhos (package.json, Xcode, Tauri Cargo.toml).
 on:
   push:
     tags: ["v*"]
@@ -21,7 +24,39 @@ env:
   RELEASES_REPO: devrafaelbrauner/fincontrol-releases
 
 jobs:
+  # Primeiro portão: nada é compilado nem publicado se a ref ou a versão não batem.
+  guarda:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Conferir tag == VERSION == espelhos
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$REF_TYPE" != "tag" ]; then
+            echo "::error::release só roda a partir de uma tag v*; ref atual: $REF_TYPE '$REF_NAME'"
+            exit 1
+          fi
+          if ! [[ "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::a tag '$REF_NAME' não tem o formato vMAJOR.MINOR.PATCH[-sufixo]"
+            exit 1
+          fi
+          # Pré-release (v1.2.2-rc.1): o número base é que tem de bater com o VERSION.
+          base="${REF_NAME#v}"
+          base="${base%%-*}"
+          versao="$(tr -d '[:space:]' < VERSION)"
+          if [ "$base" != "$versao" ]; then
+            echo "::error::a tag '$REF_NAME' (base $base) diverge do VERSION ($versao)"
+            exit 1
+          fi
+          # Sem argumento o script só confere package.json, Xcode e Cargo.toml contra o VERSION.
+          bash scripts/versao.sh
+
   build:
+    needs: guarda
     strategy:
       fail-fast: false
       matrix:
