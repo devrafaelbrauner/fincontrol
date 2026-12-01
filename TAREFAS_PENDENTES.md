@@ -275,3 +275,17 @@ Run NEXUS (perfil `patch`/`feature` por PR; revisores novos; nenhum PR mesclado)
 - [ ] **#92** (draft) CSP estrita do Tauri — **NOT_TESTED** com o app aberto.
 - [ ] **H7** (humano) marcar `Testes` como check obrigatório na `main`; secrets `RELEASES_PAT` e `VITE_API_BASE`;
   certificados (Authenticode, Developer ID) e keystore Android de release; decisões de `DECISIONS.md`.
+
+# TAREFAS — onda 3 (respostas do dono ao arquivo de pendências, 2026-12-01)
+
+Cada PR abaixo foi aberto por um implementador, revisado por revisor novo (appsec nos de auth/CORS/backup) e tem os 4 checks obrigatórios verdes. **Nenhum foi mesclado**: o dono autorizou só a lista da onda 1; estes aguardam "pode mesclar o #N". Ordem sugerida: #100 → #102 → #101 → #99 → #104 → #103 (só depois dos builds novos do iOS e do APK `nuvem`).
+
+- [ ] **#99** `feat(front)` aviso antes de "Sair" com fila pendente (+ sessão vencida preserva a fila).
+- [ ] **#100** `ci` semgrep pinado (a SAST antiga não rodava), `cargo-audit`, locks com hash.
+- [ ] **#101** `fix` `comAuth` renova em rotas webauthn; 429 em português com `Retry-After`.
+- [ ] **#102** `fix(db)` `foreign_key_check` por tabela e mensagem legível no boot.
+- [ ] **#103** `fix(seguranca)` claims do refresh, CORS sem credenciais para apps, tetos do importador, `nosemgrep`. Ordem de publicação: apps primeiro, VPS depois.
+- [ ] **#104** `fix(auth)` reemissão de sessão no aparelho atual ao trocar/desativar o 2FA (só com o refresh da sessão).
+- [ ] **#97** (draft) backup em zip, 4 rodadas appsec: sem ALTO aberto; resta importar uma cópia real e os pré-requisitos da UI (ver MELHORIAS).
+- [ ] **#96** (draft) Android S3a parcial e **#92** (draft) CSP estrita: seguem sem validação em aparelho.
+- [ ] Fora desta onda por exigir ambiente: biometria no cofre (Android Keystore com autenticação; Mac/Windows precisam de código nativo), `file_paths.xml` e `minifyEnabled` do Android (precisam de SDK), S3a restante, S3b, UI do backup (Open Design), sync (canal C), release (RELEASES_PAT, VITE_API_BASE).

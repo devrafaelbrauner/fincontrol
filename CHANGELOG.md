@@ -11,6 +11,9 @@ Correções do code review (auth, If-Match da IA, offline, nativo).
 
 ### Adicionado
 
+- Ao clicar em "Sair" (e em "Sair de todos os aparelhos") com alterações offline na fila, o app avisa antes: diálogo com a quantidade e as ações "Sincronizar agora", "Sair e descartar" e "Cancelar". Conta também edições em conflito e alterações recusadas pelo servidor (4xx); depois de sincronizar, o logout automático só ocorre com a fila zerada (PR #99).
+- CI: `cargo-audit` sobre o `Cargo.lock` do Tauri (exceções justificadas em `frontend/src-tauri/.cargo/audit.toml`; fora das checks obrigatórias) e locks com hash `backend/requirements.lock` e `requirements-dev.lock` (`uv pip compile --universal`), instalados com `--require-hashes` no job `backend` do `Testes`, com passo que falha se o lock divergir do `.txt` (PR #100).
+
 - CI: novo workflow `Testes` (push em `main` e PRs): pytest do backend, `tsc` + vitest + `vite build` do frontend e `cargo test` da casca Tauri (windows-latest). Antes, nenhum teste rodava no GitHub. Execuções antigas do mesmo ref são canceladas, menos as da `main` (PR #91).
 - Backup em zip no backend (S4a / etapa 5 do desktop local, sem UI ainda): `POST /api/dados/exportar` gera um zip único com `manifest.json` (versão, migrations, contagens e somas por tabela, sha256 dos arquivos), `fincontrol.db` (cópia pela API de backup do SQLite) e `uploads/`; `POST /api/dados/importar/analisar` valida o zip num staging e devolve o relatório origem × destino sem tocar nos dados; `POST /api/dados/importar/aplicar` faz cópia prévia em `backups/pre-importacao-<carimbo>.db` e troca o banco de forma atômica. Ficam fora do zip senha, TOTP, sessões, passkeys, push, token do `.ics` e chave de IA; quem importa continua logado (PR #97).
 - Android `local` (S3a parcial, PR #96, **não compilado**): `dataExtractionRules`/`fullBackupContent` tiram o cofre e a pasta de dados da cópia na nuvem e da transferência entre aparelhos; `TelaBackend` explica em português as falhas de banco do boot; `conferirWheelsLocal` também barra sdist em `wheels/`.
@@ -38,6 +41,10 @@ Correções do code review (auth, If-Match da IA, offline, nativo).
 - Service worker: o registro sai do plugin do Vite (`injectRegister: false`) e passa ao `main.tsx`, que registra só fora do backend local (web, iOS e `nuvem` como antes) e desregistra sobras no `local`.
 
 ### Segurança
+
+- Troca ou desativação do 2FA: as sessões são revogadas e a sessão do aparelho atual é reemitida **só se o pedido trouxer o refresh da sessão atual**; um access roubado + código TOTP não obtém token. `/auth/mfa/iniciar|confirmar|desativar` têm 5/min por IP e `confirmar`/`desativar` passam a usar o anti-replay de TOTP; `_bump_refresh_version` é atômico (PR #104).
+- Refresh token exige as claims `exp`, `type`, `ver` e `jti`. As origens dos apps (Capacitor, Tauri) deixam de receber `Access-Control-Allow-Credentials` (o app nativo manda `credentials: "omit"`): **publicar primeiro os builds novos do iOS e do APK `nuvem`, depois a VPS**. `/importar/analisar` e `/importar/confirmar` limitados a 10/min por IP. Os 3 falsos positivos de SQL do semgrep deixam de aparecer (PR #103).
+- CI: o semgrep do `security.yml` (`returntocorp/semgrep-action`, que quebrava com `invalid rule severity value: MEDIUM` sem reprovar o job, ou seja, a SAST não rodava) foi trocado por `semgrep==1.187.0` via pipx (`p/owasp-top-ten --error`), com `pip-audit==2.10.1` e `timeout-minutes` (PR #100).
 
 - Access token revogável: o JWT de acesso leva a versão de sessão (`ver` = `refresh_version`) e `require_auth` a confere, exigindo também `exp`, `type` e `ver`. `logout?todos=1`, reuso de refresh, `setup_user`, troca do autenticador 2FA e desativação do 2FA derrubam os access já emitidos (antes valiam até 30 min). Access sem `ver` é recusado e o cliente renova sozinho. Passkeys passam a exigir verificação do usuário (`userVerification: required`) no cadastro e no login (PR #93).
 - Desktop: `cofre_ler`/`cofre_gravar`/`cofre_apagar` só aceitam `token` e `refresh_token`; antes, JS no WebView lia `backend_secret_key` e `backend_fernet_key` do backend embutido (PR #89).
@@ -72,6 +79,11 @@ Correções do code review (auth, If-Match da IA, offline, nativo).
 - 26 supressões `nosemgrep` com motivo, cada uma só da regra citada: SQL com valores via `?` e fragmento fixo ou em allowlist (24), regra de Flask num helper FastAPI (`webauthn_routes.py`) e a activity launcher do Android, que tem de ser exportada. `scan.py security` sem achados (run `fincontrol-r12-scanner`).
 
 ### Corrigido
+
+- Migração que desliga as FKs (rebuild de tabela, como a 016) confere só as tabelas que mexe e as filhas que apontam para elas, em vez do banco inteiro; órfão antigo e alheio deixa de derrubar o boot, e órfão criado pela migração continua desfazendo-a. Mensagem de falha em português e sem dados do usuário (PR #102).
+- Passkeys: com o access vencido ou revogado, listar, remover e cadastrar passkey renovam a sessão e repetem a chamada uma vez, em vez de falhar com 401. O 429 devolve `{"detail": "Muitas tentativas. Aguarde um minuto e tente de novo."}` com `Retry-After` (PR #101).
+- Sessão vencida (refresh recusado) não descarta mais a fila de escritas offline: tokens e cache saem e a fila é reenviada depois do novo login. Troca de servidor continua descartando (PR #99).
+- Backup em zip (PR #97, draft): a comparação de schema deixa de normalizar o DDL e confere também as pragmas de tabela/índice/FK; `perfil_*` do zip não sobrevive; checagem de espaço (507), poda para as 3 últimas cópias prévias, 503 de escrita durante a troca, timeout de upload (408), limpeza de staging vencido, `sqlite_sequence` e `*_cents` validados.
 
 - Fila de escrita offline: em IndexedDB real (navegador/WebView) todo `put` na loja `fila` falhava com `DataError` (loja com `keyPath: "id"`, registro `{chave, valor}`), então escrever offline nunca funcionou fora dos testes em memória. As duas lojas usam `keyPath: "chave"`, o banco sobe para a versão 2 e recria a `fila` na migração, sem tocar no cache. `onblocked` rejeita com mensagem clara (PR #95).
 - Ao encerrar a sessão (sair, sair de todos, sessão expirada, troca de servidor) o app apaga o cache offline de leituras e a fila de escritas pendentes; antes eles sobreviviam e podiam aparecer para outra conta ou ser reenviados a outro servidor. Biometria cancelada / "Entrar com senha" apaga tokens e cache mas mantém a fila. A limpeza tem teto de 2 s para o redirecionamento ao `/login` sempre acontecer (PR #88).
