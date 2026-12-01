@@ -120,8 +120,9 @@ function comLimite<T>(p: Promise<T>): Promise<T> {
  *  propósito — todo caminho que encerra a sessão passa por aqui. Um refresh bem
  *  sucedido NÃO passa (a sessão continua), então a fila sobrevive a ele.
  *
- *  `preservarFila` é só para a biometria cancelada/falha ("Entrar com senha"):
- *  o dono vai entrar de novo na MESMA conta e servidor, então as edições offline
+ *  `preservarFila` é para quando o fim da sessão NÃO foi escolha do dono e ele
+ *  vai entrar de novo na MESMA conta e servidor: biometria cancelada/falha
+ *  ("Entrar com senha") e sessão vencida (refresh recusado). As edições offline
  *  dele não podem ser descartadas; o cache (leitura em claro) sai do mesmo jeito. */
 export async function limparSessao(opcoes: { preservarFila?: boolean } = {}): Promise<void> {
   await guardarToken(null);

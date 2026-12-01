@@ -2,7 +2,7 @@ import { guardarGet, lerGet } from "./offline/cache";
 import { atualizarContadores, definirOffline, registrarCacheEm } from "./offline/estadoOffline";
 import { type ItemFila, enfileirar } from "./offline/fila";
 import { aplicarOtimista } from "./offline/otimista";
-import { drenarFila } from "./offline/sincronizador";
+import { drenarFila, type Resultado } from "./offline/sincronizador";
 import { baseLocal, relerInfo, tokenLocal } from "./backendLocal";
 import { abrirAnexoNaCasca } from "./nativo/cascaAndroid";
 import { isAndroidLocal, isBackendLocal, isNativo } from "./plataforma";
@@ -163,7 +163,11 @@ export async function contaConfigurada(): Promise<boolean | null> {
 }
 
 async function irParaLogin(): Promise<never> {
-  await limparSessao();
+  // Sessão vencida não é escolha do dono: tokens e cache saem, mas a fila de
+  // escritas offline fica para ser reenviada depois de entrar de novo (mesmo
+  // servidor). Quem encerra a sessão por vontade própria passa pelo aviso do
+  // "Sair"; troca de servidor continua descartando a fila.
+  await limparSessao({ preservarFila: true });
   window.location.href = "/login";
   throw new Error("Não autenticado");
 }
@@ -333,15 +337,15 @@ async function executarDaFila(item: ItemFila): Promise<{ status: number; detail?
 
 /** Repete a fila offline. Chamado quando a conexão volta, no foreground e no
  *  boot. Single-flight: dois drains concorrentes leriam os MESMOS itens e os
- *  enviariam em dobro. */
-let sincronizacaoEmVoo: Promise<void> | null = null;
+ *  enviariam em dobro. Devolve o resultado do replay (quem aguarda, como o aviso
+ *  do "Sair", precisa saber POR QUE a fila não zerou). */
+let sincronizacaoEmVoo: Promise<Resultado> | null = null;
 
-export function sincronizar(): Promise<void> {
+export function sincronizar(): Promise<Resultado> {
   if (!sincronizacaoEmVoo) {
     // 401 no meio do replay tenta renovar UMA vez (mesmo single-flight das
     // chamadas normais) antes de desistir e mandar para o login.
     sincronizacaoEmVoo = drenarFila(executarDaFila, async () => Boolean(await renovar()))
-      .then(() => undefined)
       .finally(() => { sincronizacaoEmVoo = null; });
   }
   return sincronizacaoEmVoo;
