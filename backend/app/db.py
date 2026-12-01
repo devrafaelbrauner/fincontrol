@@ -77,6 +77,17 @@ def migrate() -> None:
                 # O BEGIN vai no próprio script: `executescript` faz COMMIT do que
                 # estiver pendente antes de começar, então um BEGIN separado não valeria.
                 conn.executescript("BEGIN IMMEDIATE;\n" + script)
+                if fk_off:
+                    # Com as FKs desligadas o rebuild não é conferido pelo SQLite:
+                    # checa antes do COMMIT, e um órfão derruba a migration inteira
+                    # (rollback abaixo) em vez de ficar no banco para sempre.
+                    orfaos = conn.execute("PRAGMA foreign_key_check").fetchall()
+                    if orfaos:
+                        exemplos = ", ".join(f"{o[0]}(rowid {o[1]}) -> {o[2]}" for o in orfaos[:5])
+                        raise sqlite3.IntegrityError(
+                            f"migration {sql_file.name} deixou {len(orfaos)} linha(s) com chave "
+                            f"estrangeira órfã: {exemplos}"
+                        )
                 conn.execute("INSERT INTO schema_migrations (nome) VALUES (?)", (sql_file.name,))
                 conn.commit()
             except BaseException:

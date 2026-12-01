@@ -9,10 +9,12 @@
 #   FINCONTROL_DATA           diretório de dados (default: backend/data)
 #   FINCONTROL_BACKUP_DIR     destino local (default: /var/backups/fincontrol)
 #   FINCONTROL_BACKUP_REMOTE  remoto rclone opcional, ex. "b2:meu-bucket/fincontrol"
+#                             (exige FINCONTROL_BACKUP_PUBKEY: nunca envia em claro)
 #   FINCONTROL_BACKUP_DIAS    retenção local em dias (default: 14)
-#   FINCONTROL_BACKUP_PUBKEY  chave pública age (age1...) — se definida e `age`
-#                             instalado, o snapshot é criptografado antes do
-#                             offsite (recomendado: SQLite em claro vaza tudo).
+#   FINCONTROL_BACKUP_PUBKEY  chave pública age (age1...) — o snapshot é criptografado
+#                             e só o .age vai ao offsite. OBRIGATÓRIA quando há
+#                             FINCONTROL_BACKUP_REMOTE (SQLite em claro vaza tudo);
+#                             sem remoto, é opcional e o backup local segue em claro.
 #                             Gere com: age-keygen -o ~/.fincontrol-keys/backup.age
 
 set -euo pipefail
@@ -72,19 +74,19 @@ echo "==> Retenção local: removendo backups com mais de $RETENCAO_DIAS dias"
 find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -mtime +"$RETENCAO_DIAS" -exec rm -rf {} +
 
 if [ -n "$REMOTE" ]; then
+	if [ -z "$PUBKEY" ]; then
+		# O backup local acima já foi feito e fica; só a cópia offsite é recusada.
+		echo "ERRO: FINCONTROL_BACKUP_REMOTE definido sem FINCONTROL_BACKUP_PUBKEY — recusando enviar" \
+		     "o SQLite em claro ao offsite. Defina a chave pública age (age-keygen) no backend/.env" \
+		     "ou remova FINCONTROL_BACKUP_REMOTE para backup só local." >&2
+		exit 1
+	fi
 	command -v rclone >/dev/null || { echo "ERRO: FINCONTROL_BACKUP_REMOTE definido mas rclone não instalado" >&2; exit 1; }
-	if [ -n "$PUBKEY" ]; then
-		echo "==> Enviando para o offsite ($REMOTE) — SOMENTE cifrado (.age)"
-		echo "    (use remote com crypt: para segunda camada — ver deploy/README)"
-		rclone copy "$DESTINO/fincontrol.db.age" "$REMOTE/$CARIMBO" --transfers 4
-		if [ -f "$DESTINO/uploads.tar.gz.age" ]; then
-			rclone copy "$DESTINO/uploads.tar.gz.age" "$REMOTE/$CARIMBO" --transfers 4
-		fi
-	else
-		echo "AVISO: enviando backup EM CLARO ao offsite. Defina FINCONTROL_BACKUP_PUBKEY" \
-		     "para criptografar com age antes do envio." >&2
-		echo "==> Enviando para o offsite ($REMOTE)"
-		rclone copy "$DESTINO" "$REMOTE/$CARIMBO" --transfers 4 --exclude "*.age"
+	echo "==> Enviando para o offsite ($REMOTE) — SOMENTE cifrado (.age)"
+	echo "    (use remote com crypt: para segunda camada — ver deploy/README)"
+	rclone copy "$DESTINO/fincontrol.db.age" "$REMOTE/$CARIMBO" --transfers 4
+	if [ -f "$DESTINO/uploads.tar.gz.age" ]; then
+		rclone copy "$DESTINO/uploads.tar.gz.age" "$REMOTE/$CARIMBO" --transfers 4
 	fi
 else
 	echo "AVISO: sem FINCONTROL_BACKUP_REMOTE — backup só local. Configure o rclone" \

@@ -118,6 +118,30 @@ def test_rebuild_com_foreign_keys_off_preserva_filhos_e_religa_fks(banco, pragma
     assert _registradas() == ["001_pai_filho.sql", "002_rebuild.sql", "003_apaga_pai.sql"]
 
 
+def test_rebuild_que_deixa_orfao_falha_e_faz_rollback_inteiro(banco):
+    _pai_e_filhos(banco)
+    # Rebuild que "esquece" o pai 2: o filho 20 fica órfão e, com as FKs desligadas,
+    # o SQLite não reclama sozinho. O foreign_key_check antes do COMMIT tem de pegar.
+    (banco / "002_rebuild_ruim.sql").write_text(
+        REBUILD_PAI.replace("SELECT id, nome FROM pai;", "SELECT id, nome FROM pai WHERE id = 1;"),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(sqlite3.IntegrityError, match="002_rebuild_ruim.sql"):
+        db.migrate()
+
+    # Rollback total: pai original intacto, tabela nova não existe, sem registro.
+    conn = db.connect()
+    try:
+        assert [r["id"] for r in conn.execute("SELECT id FROM pai ORDER BY id")] == [1, 2]
+        assert [r["id"] for r in conn.execute("SELECT id FROM filho ORDER BY id")] == [10, 11, 20]
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        conn.close()
+    assert "pai_novo" not in _tabelas()
+    assert _registradas() == ["001_pai_filho.sql"]
+
+
 def test_pragma_so_em_comentario_roda_com_fks_ligadas(banco):
     _pai_e_filhos(banco)
     (banco / "002_apaga_pai.sql").write_text(
