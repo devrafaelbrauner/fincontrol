@@ -208,11 +208,22 @@ function renovar(): Promise<string | null> {
   return renovacaoEmVoo;
 }
 
+/** Rotas de /auth que exigem o access token (conferido em `require_auth`:
+ *  auth.py para /mfa, webauthn_routes.py para credenciais e register/*).
+ *  As demais — login, refresh, status, webauthn/login/* — são públicas: ali o
+ *  401 é credencial errada, não sessão vencida, e não renova. */
+const AUTENTICADAS_EM_AUTH = ["/auth/mfa", "/auth/webauthn/credenciais", "/auth/webauthn/register"];
+
+function exigeSessao(path: string): boolean {
+  if (!path.startsWith("/auth")) return true;
+  const limpo = path.split("?")[0];
+  return AUTENTICADAS_EM_AUTH.some((p) => limpo === p || limpo.startsWith(p + "/"));
+}
+
 /** fetch com Bearer atual; em 401 (fora das rotas públicas de /auth) tenta renovar uma vez e repete. */
 async function comAuth(path: string, montar: (token: string | null) => RequestInit): Promise<Response> {
   let res = await buscar("/api" + path, { credentials: "include", ...montar(getToken()) });
-  // /auth/mfa/* é autenticada como as demais; só login/refresh/etc. ficam fora do retry.
-  if (res.status === 401 && (!path.startsWith("/auth") || path.startsWith("/auth/mfa"))) {
+  if (res.status === 401 && exigeSessao(path)) {
     const novo = await renovar();
     if (!novo) await irParaLogin();
     res = await buscar("/api" + path, { credentials: "include", ...montar(novo) });
