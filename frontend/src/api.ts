@@ -146,15 +146,22 @@ export interface ResultadoMfa {
 
 /** Confirma (troca de autenticador) ou desativa o 2FA.
  *
- *  Trocar o autenticador revoga TODAS as sessões no servidor, mas a resposta
- *  traz uma sessão nova para este aparelho: aplicá-la aqui evita que a próxima
- *  chamada leve 401 e jogue quem acabou de fazer a troca na tela de login. */
+ *  Trocar o autenticador revoga TODAS as sessões no servidor. Se o pedido provou
+ *  ser da sessão atual (refresh no cookie da web, ou no header `X-Refresh-Token`
+ *  do nativo), a resposta traz uma sessão nova para este aparelho: aplicá-la aqui
+ *  evita que a próxima chamada leve 401 e jogue quem acabou de fazer a troca na
+ *  tela de login. Sem essa prova o servidor não devolve token algum e o cliente
+ *  vai ao login. */
 export async function mfaAlterar(acao: "confirmar" | "desativar", codigo: string): Promise<ResultadoMfa> {
   const r = await api<{ ativo: boolean; token?: string; refresh_token?: string; sessoes_encerradas?: boolean }>(
     `/auth/mfa/${acao}`,
-    { method: "POST", body: JSON.stringify({ codigo }) },
+    { method: "POST", body: JSON.stringify({ codigo }), headers: headersNativos(true) },
   );
   if (r.token) await aplicarSessao({ token: r.token, refresh_token: r.refresh_token });
+  else if (r.sessoes_encerradas) {
+    await limparSessao();
+    window.location.href = "/login";
+  }
   return { ativo: r.ativo, sessoesEncerradas: r.sessoes_encerradas === true };
 }
 
