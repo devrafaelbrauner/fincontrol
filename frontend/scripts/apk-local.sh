@@ -56,6 +56,11 @@ if ! command -v python3.13 >/dev/null; then
   exit 1
 fi
 
+# As wheels Android do pydantic-core (saída do .github/workflows/wheels-android.yml) são
+# conferidas antes de irem para dentro do APK.
+(cd android/app/wheels && shasum -a 256 -c SHA256SUMS >/dev/null) || {
+  echo "ERRO: as wheels de android/app/wheels não conferem com o SHA256SUMS." >&2; exit 1; }
+
 # --- Build ------------------------------------------------------------------
 # Sem FINCONTROL_ANDROID_TESTE_LOCAL, de propósito: o allowMixedContent fica false. O
 # WebView alcança o 127.0.0.1 pela network_security_config do sabor, não por liberar

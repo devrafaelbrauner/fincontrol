@@ -27,9 +27,8 @@ export type EstadoBackend =
   | { estado: "falhou"; motivo: string; codigo?: string };
 
 /** Códigos de falha do boot que a casca do Android sabe distinguir (`RuntimeBackend.kt`), com
- *  a explicação que a `TelaBackend` mostra no lugar do texto técnico. Todas dizem o que
- *  aconteceu com os dados: nenhuma delas os altera (o banco só migra depois da cópia, e a
- *  migration roda numa transação). */
+ *  a explicação que a `TelaBackend` mostra no lugar do texto técnico. Nenhuma apaga dados:
+ *  o app só deixa de abrir o banco (a `TelaBackend` já diz que os dados não foram alterados). */
 const TEXTO_POR_CODIGO = new Map<string, string>(Object.entries({
   banco_corrompido:
     "O arquivo do banco de dados está danificado, então o app não o abriu. "
@@ -38,8 +37,8 @@ const TEXTO_POR_CODIGO = new Map<string, string>(Object.entries({
     "Não foi possível guardar uma cópia de segurança do banco antes de atualizá-lo "
     + "(pode faltar espaço no aparelho). A atualização foi cancelada. Libere espaço e tente de novo.",
   migracao_falhou:
-    "Não foi possível abrir ou atualizar o banco de dados para esta versão. "
-    + "A atualização é desfeita por inteiro quando falha; tente de novo.",
+    "Não foi possível abrir ou atualizar o banco de dados. Os dados anteriores não foram apagados, "
+    + "e as cópias de segurança continuam na pasta de dados do app. Tente de novo.",
 }));
 
 /** O texto da falha para o usuário: a explicação do `codigo`, se for um que conhecemos; senão

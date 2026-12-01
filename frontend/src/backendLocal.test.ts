@@ -460,7 +460,7 @@ describe("textoDaFalha", () => {
     }
     expect(textoDaFalha({ motivo: "m", codigo: "banco_corrompido" })).toContain("danificado");
     expect(textoDaFalha({ motivo: "m", codigo: "copia_antes_de_migrar_falhou" })).toContain("cópia de segurança");
-    expect(textoDaFalha({ motivo: "m", codigo: "migracao_falhou" })).toContain("atualizar o banco");
+    expect(textoDaFalha({ motivo: "m", codigo: "migracao_falhou" })).toContain("não foram apagados");
   });
 
   it("sem código, ou com um que não conhece, mostra o motivo da casca", () => {
