@@ -12,6 +12,7 @@ import re
 import shutil
 import sqlite3
 import stat
+import tempfile
 import time
 import zipfile
 from pathlib import Path
@@ -767,7 +768,7 @@ def test_sem_espaco_em_disco_recusa_a_analise_e_o_aplicar_sem_tocar_em_nada(api,
     _, _, _, conteudo = base
     antes = _estado()
     with monkeypatch.context() as m:
-        m.setattr(backup_zip, "_livre", lambda: 1000)
+        m.setattr(backup_zip, "_livre", lambda _pasta: 1000)
         r = _analisar(api, conteudo)
     assert r.status_code == 507, r.text
     assert "Espaço em disco insuficiente" in r.json()["detail"]
@@ -777,7 +778,7 @@ def test_sem_espaco_em_disco_recusa_a_analise_e_o_aplicar_sem_tocar_em_nada(api,
     rel = _analisar(api, conteudo)
     assert rel.status_code == 200, rel.text
     with monkeypatch.context() as m:
-        m.setattr(backup_zip, "_livre", lambda: 1000)
+        m.setattr(backup_zip, "_livre", lambda _pasta: 1000)
         r = _aplicar(api, rel.json()["importacao_id"])
     assert r.status_code == 507 and "Espaço em disco insuficiente" in r.json()["detail"]
     assert _estado() == antes
@@ -785,11 +786,11 @@ def test_sem_espaco_em_disco_recusa_a_analise_e_o_aplicar_sem_tocar_em_nada(api,
 
 
 def test_exige_uma_vez_e_meia_o_necessario(monkeypatch):
-    monkeypatch.setattr(backup_zip, "_livre", lambda: 149)
+    monkeypatch.setattr(backup_zip, "_livre", lambda _pasta: 149)
     with pytest.raises(backup_zip.ErroBackup) as e:
         backup_zip._exigir_espaco(100, "teste")
     assert e.value.status == 507
-    monkeypatch.setattr(backup_zip, "_livre", lambda: 150)
+    monkeypatch.setattr(backup_zip, "_livre", lambda _pasta: 150)
     backup_zip._exigir_espaco(100, "teste")
 
 
@@ -888,3 +889,100 @@ def test_corpo_parado_ou_pingando_estoura_o_tempo_e_solta_a_trava(tmp_path, monk
     assert e.value.status == 408
     with backup_zip.exclusivo():  # a trava voltou
         pass
+
+
+def test_default_cache_size_do_zip_nao_passa_ao_banco_vivo(api, base, tmp_path):
+    """O `default_cache_size` fica no cabeçalho do arquivo, persiste e vale em toda conexão."""
+    manifest, banco, uploads, _ = base
+    conn = connect()
+    antes = conn.execute("PRAGMA default_cache_size").fetchone()[0]
+    conn.close()
+    hostil = _alterar_banco(banco, tmp_path, "PRAGMA default_cache_size=1;")
+    arquivo = tmp_path / "cache.db"
+    arquivo.write_bytes(hostil)
+    c = sqlite3.connect(arquivo)
+    assert c.execute("PRAGMA default_cache_size").fetchone()[0] == 1
+    c.close()
+    r = _analisar(api, _montar(manifest, hostil, uploads))
+    assert r.status_code == 200, r.text
+    assert _aplicar(api, r.json()["importacao_id"]).status_code == 200
+    conn = connect()
+    try:
+        assert conn.execute("PRAGMA default_cache_size").fetchone()[0] == antes
+    finally:
+        conn.close()
+
+
+def test_poda_ordena_pelo_carimbo_do_nome_e_nunca_apaga_a_copia_nem_a_pasta_desta_importacao(api, base):
+    """Arquivos `pre-importacao-*` com data no futuro (carimbo e mtime) não empurram a cópia nova para a poda."""
+    _, _, _, conteudo = base
+    pasta = backup_zip._pasta_backups()
+    pasta.mkdir(parents=True, exist_ok=True)
+    for velho in [*pasta.glob("pre-importacao-*"), *pasta.glob("uploads-pre-importacao-*")]:
+        shutil.rmtree(velho) if velho.is_dir() else velho.unlink()
+    futuro = time.time() + 5 * 365 * 86400
+    for carimbo in ("20200101-000000", "20200102-000000"):  # velhas de verdade: devem ir embora
+        (pasta / f"pre-importacao-{carimbo}.db").write_bytes(b"x")
+        (pasta / f"uploads-pre-importacao-{carimbo}").mkdir()
+    for dia in (1, 2, 3):
+        copia = pasta / f"pre-importacao-2099010{dia}-000000.db"
+        copia.write_bytes(b"x")
+        os.utime(copia, (futuro, futuro))
+        sobra = pasta / f"uploads-pre-importacao-2099010{dia}-000000"
+        sobra.mkdir()
+        os.utime(sobra, (futuro, futuro))
+    rel = _analisar(api, conteudo).json()
+    extra = _anexo(api, b"so-no-vivo")  # o zip não o tem: vira órfão e vai para a pasta DESTA importação
+    resposta = _aplicar(api, rel["importacao_id"])
+    assert resposta.status_code == 200, resposta.text
+    assert resposta.json()["anexos_guardados_na_copia"] == 1
+    assert (pasta / resposta.json()["copia_de_seguranca"]).is_file()
+    copias = _copias_pre_importacao()
+    assert copias[-3:] == [f"pre-importacao-2099010{d}-000000.db" for d in (1, 2, 3)]
+    assert not any("2020" in n for n in copias)
+    pastas = sorted(p.name for p in pasta.glob("uploads-pre-importacao-*"))
+    assert len(pastas) == 4 and not any("2020" in n for n in pastas)  # as 3 futuras + a desta importação
+    assert any((p / extra).is_file() for p in pasta.glob("uploads-pre-importacao-*") if "2099" not in p.name)
+
+
+def test_schema_malformado_no_zip_da_422_sem_deixar_staging_nem_trava(api, base, tmp_path):
+    """O comentário engole `data_limite`; o índice sobre ela quebra o schema e até `PRAGMA encoding` falha."""
+    manifest, banco, uploads, _ = base
+    arquivo = tmp_path / "malformado.db"
+    arquivo.write_bytes(banco)
+    conn = sqlite3.connect(arquivo)
+    sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'compromissos'").fetchone()[0]
+    atacado = re.sub(r"(ainda não sei quanto)\r?\n", r"\1 ", sql)
+    assert atacado != sql
+    conn.execute("PRAGMA writable_schema=ON")
+    conn.execute("UPDATE sqlite_master SET sql = ? WHERE name = 'compromissos'", (atacado,))
+    conn.commit()
+    conn.close()
+    with pytest.raises(sqlite3.DatabaseError):  # confirma que o ataque realmente quebra o schema
+        c = sqlite3.connect(arquivo)
+        try:
+            c.execute("PRAGMA encoding")
+        finally:
+            c.close()
+    _recusado(api, _montar(manifest, arquivo.read_bytes(), uploads), "corrompido")
+    assert not backup_zip._trava.locked()
+    assert api.post("/api/compromissos", json={"nome": "IPVA", "forma_pagamento": "pix"}).status_code == 201
+
+
+def test_vacuum_grava_no_temporario_e_o_disco_dele_tambem_e_conferido(monkeypatch, tmp_path):
+    temp = Path(tempfile.gettempdir())
+    livres = {backup_zip.db.DATA_DIR: 10_000, temp: 10}
+    monkeypatch.setattr(backup_zip, "_livre", lambda pasta: livres[pasta])
+    monkeypatch.setattr(backup_zip, "_mesmo_disco", lambda a, b: False)
+    backup_zip._exigir_espaco(100, "teste")  # sem temporário, só o disco dos dados conta
+    with pytest.raises(backup_zip.ErroBackup) as e:
+        backup_zip._exigir_espaco(100, "teste", temporario=100)
+    assert e.value.status == 507
+    monkeypatch.setattr(backup_zip, "_mesmo_disco", lambda a, b: True)  # mesmo disco: soma
+    livres[backup_zip.db.DATA_DIR] = 299
+    livres[temp] = 299
+    with pytest.raises(backup_zip.ErroBackup):
+        backup_zip._exigir_espaco(100, "teste", temporario=100)
+    livres[backup_zip.db.DATA_DIR] = 300
+    livres[temp] = 300
+    backup_zip._exigir_espaco(100, "teste", temporario=100)

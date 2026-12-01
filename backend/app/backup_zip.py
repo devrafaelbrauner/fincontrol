@@ -385,11 +385,13 @@ def _limitar_sequencias(conn: sqlite3.Connection) -> None:
             conn.execute("UPDATE sqlite_sequence SET seq = ? WHERE name = ?", (ajustado, nome))
 
 
-def _compactar(caminho: Path, tamanho_pagina: int | None = None, auto_vacuum: int | None = None) -> None:
+def _compactar(caminho: Path, tamanho_pagina: int | None = None, auto_vacuum: int | None = None,
+               cache_padrao: int | None = None) -> None:
     """Fecha o WAL, volta ao modo DELETE (um arquivo só) e reescreve as páginas: o VACUUM
     com `secure_delete` apaga de verdade o que o saneamento removeu. `user_version` e
-    `application_id` voltam a 0 e o `auto_vacuum` passa a ser o do banco vivo: o cabeçalho do
-    arquivo é copiado inteiro para o banco vivo na troca, então o do zip não pode ir junto."""
+    `application_id` voltam a 0 e `auto_vacuum` e `default_cache_size` passam a ser os do banco
+    vivo: o cabeçalho do arquivo é copiado inteiro para o banco vivo na troca, então o do zip não
+    pode ir junto (o `default_cache_size` do cabeçalho é persistente e vale em toda conexão)."""
     conn = sqlite3.connect(caminho)
     try:
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -400,6 +402,9 @@ def _compactar(caminho: Path, tamanho_pagina: int | None = None, auto_vacuum: in
         if auto_vacuum is not None:
             # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — int() do auto_vacuum do banco vivo
             conn.execute(f"PRAGMA auto_vacuum={int(auto_vacuum)}")
+        if cache_padrao is not None:
+            # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — int() do default_cache_size do banco vivo
+            conn.execute(f"PRAGMA default_cache_size={int(cache_padrao)}")
         if tamanho_pagina:
             # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — tamanho de página é int() do page_size do banco vivo
             conn.execute(f"PRAGMA page_size={int(tamanho_pagina)}")
@@ -648,10 +653,12 @@ def _conferir_banco_extraido(staging_db: Path, manifest: dict) -> list[str]:
             raise ErroBackup("fincontrol.db não é um banco SQLite")
     conn = _abrir(staging_db, somente_leitura=True)
     try:
-        if conn.execute("PRAGMA encoding").fetchone()[0] != "UTF-8":
-            raise ErroBackup("O banco do backup não está em UTF-8")
-        _verificar_integridade(conn)
         try:
+            # Schema malformado (ex.: comentário que engole uma coluna e quebra um índice) faz até
+            # `PRAGMA encoding` falhar: tem de virar 422, não 500.
+            if conn.execute("PRAGMA encoding").fetchone()[0] != "UTF-8":
+                raise ErroBackup("O banco do backup não está em UTF-8")
+            _verificar_integridade(conn)
             aplicadas = _migrations_aplicadas(conn)
             desconhecidas = sorted(set(aplicadas) - set(_migrations_do_app()))
             if desconhecidas:
@@ -701,13 +708,14 @@ def _preparar_staging(staging_db: Path) -> None:
         try:
             tamanho_pagina = vivo.execute("PRAGMA page_size").fetchone()[0]
             auto_vacuum = vivo.execute("PRAGMA auto_vacuum").fetchone()[0]
+            cache_padrao = vivo.execute("PRAGMA default_cache_size").fetchone()[0]
         finally:
             vivo.close()
         pagina_atual = conn.execute("PRAGMA page_size").fetchone()[0]
     finally:
         conn.close()
     # A API de backup exige o mesmo tamanho de página quando o destino está em WAL.
-    _compactar(staging_db, tamanho_pagina if pagina_atual != tamanho_pagina else None, auto_vacuum)
+    _compactar(staging_db, tamanho_pagina if pagina_atual != tamanho_pagina else None, auto_vacuum, cache_padrao)
 
 
 # ---------- importar: análise (dry-run) ----------
@@ -759,19 +767,32 @@ def limpar_staging_vencido() -> int:
         _trava.release()
 
 
-def _livre() -> int:
-    return shutil.disk_usage(db.DATA_DIR).free
+def _livre(pasta: Path) -> int:
+    return shutil.disk_usage(pasta).free
 
 
-def _exigir_espaco(necessario: int, para: str) -> None:
-    """Recusa antes de gravar (507) se o disco não tem `MARGEM_ESPACO` × o que a etapa vai gastar."""
-    livre = _livre()
-    if livre < necessario * MARGEM_ESPACO:
-        raise ErroBackup(
-            f"Espaço em disco insuficiente para {para}: são necessários cerca de "
-            f"{int(necessario * MARGEM_ESPACO / MIB) + 1} MB livres e há {livre // MIB} MB",
-            507,
-        )
+def _mesmo_disco(a: Path, b: Path) -> bool:
+    try:
+        return a.stat().st_dev == b.stat().st_dev
+    except OSError:
+        return True  # na dúvida, soma (exige mais)
+
+
+def _exigir_espaco(necessario: int, para: str, temporario: int = 0) -> None:
+    """Recusa antes de gravar (507) se o disco não tem `MARGEM_ESPACO` × o que a etapa vai gastar.
+    `temporario` é o que o VACUUM grava no diretório temporário do SQLite (uma cópia do banco):
+    soma ao necessário se for o mesmo disco dos dados, senão é conferido no disco do temporário."""
+    pasta_temp = Path(tempfile.gettempdir())
+    if temporario and _mesmo_disco(pasta_temp, db.DATA_DIR):
+        necessario, temporario = necessario + temporario, 0
+    for pasta, preciso in ((db.DATA_DIR, necessario), (pasta_temp, temporario)):
+        livre = _livre(pasta)
+        if preciso and livre < preciso * MARGEM_ESPACO:
+            raise ErroBackup(
+                f"Espaço em disco insuficiente para {para}: são necessários cerca de "
+                f"{int(preciso * MARGEM_ESPACO / MIB) + 1} MB livres e há {livre // MIB} MB",
+                507,
+            )
 
 
 def _tamanho_banco_vivo() -> int:
@@ -866,10 +887,11 @@ def analisar(importacao_id: str) -> dict:
         with zf:
             entradas = _validar_entradas(zf)
             manifest = _ler_manifest(zf, entradas)
-            # zip (já gravado) + extraído + banco para compactar + `aplicar.db` + cópia prévia do banco vivo
+            # extraído (o zip já está no disco) + `aplicar.db` + cópia prévia do banco vivo; o VACUUM
+            # do banco do staging grava uma cópia dele no diretório temporário
             extraido = sum(i.file_size for i in entradas.values())
             banco_zip = entradas[NOME_DB].file_size if NOME_DB in entradas else 0
-            _exigir_espaco(arquivo_zip.stat().st_size + extraido + 2 * banco_zip + _tamanho_banco_vivo(), "analisar o backup")
+            _exigir_espaco(extraido + banco_zip + _tamanho_banco_vivo(), "analisar o backup", temporario=banco_zip)
             for nome, info in entradas.items():
                 if nome != NOME_MANIFEST:
                     _extrair(zf, info, staging, manifest["arquivos"][nome])
@@ -1031,20 +1053,31 @@ def _guardar_orfaos(carimbo: str, mantidos: set[str]) -> int:
     return movidos
 
 
-def _podar_copias() -> int:
+_COPIA_DB = re.compile(r"pre-importacao-(\d{8}-\d{6})(?:-(\d+))?\.db")
+_COPIA_PASTA = re.compile(r"uploads-pre-importacao-(\d{8}-\d{6})")
+
+
+def _podar_copias(protegidos: frozenset[str] = frozenset()) -> int:
     """Depois de uma importação que deu certo, só as `COPIAS_MANTIDAS` mais recentes de
-    `pre-importacao-*.db` e de `uploads-pre-importacao-*` ficam. Devolve quantas apagou."""
+    `pre-importacao-*.db` e de `uploads-pre-importacao-*` ficam. A ordem é a do CARIMBO no nome
+    (o mtime é falsificável: arquivo com data no futuro empurraria a cópia nova para a poda) e o
+    que está em `protegidos` (a cópia devolvida e a pasta de anexos desta importação) nunca é
+    apagado. Só toca em nomes no formato exato. Devolve quantas apagou."""
     raiz = _pasta_backups()
     apagadas = 0
-    for padrao, eh_pasta in (("pre-importacao-*.db", False), ("uploads-pre-importacao-*", True)):
+    for padrao, eh_pasta in ((_COPIA_DB, False), (_COPIA_PASTA, True)):
         try:
-            itens = sorted(
-                (p for p in raiz.glob(padrao) if p.is_dir() == eh_pasta),
-                key=lambda p: (p.stat().st_mtime_ns, p.name),
-            )
+            itens = []
+            for p in raiz.iterdir():
+                m = padrao.fullmatch(p.name)
+                if m and p.is_dir() == eh_pasta:
+                    itens.append(((m.group(1), int(m.group(2) or 0) if padrao is _COPIA_DB else 0), p))
+            itens.sort(key=lambda item: item[0])
         except OSError:
             continue
-        for velho in itens[:-COPIAS_MANTIDAS]:
+        for _, velho in itens[:-COPIAS_MANTIDAS]:
+            if velho.name in protegidos:
+                continue
             try:
                 shutil.rmtree(velho) if eh_pasta else velho.unlink()
                 apagadas += 1
@@ -1107,5 +1140,5 @@ def aplicar(importacao_id: str) -> dict:
         "tabelas": {nome: dado["linhas"] for nome, dado in resumo.items()},
         "anexos": n_vivos,
         "anexos_guardados_na_copia": guardados,
-        "copias_antigas_apagadas": _podar_copias(),
+        "copias_antigas_apagadas": _podar_copias(frozenset((copia.name, f"uploads-pre-importacao-{carimbo}"))),
     }
