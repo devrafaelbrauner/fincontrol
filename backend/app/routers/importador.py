@@ -478,7 +478,7 @@ class ConfirmarIn(BaseModel):
 
 
 @router.post("/analisar")
-@limiter.limit("20/minute")
+@limiter.limit("10/minute")
 def analisar(request: Request, arquivo: UploadFile,
              conta_id: int | None = Form(default=None),
              separador: str = Form(default=","),
@@ -528,7 +528,8 @@ def analisar(request: Request, arquivo: UploadFile,
 
 
 @router.post("/confirmar")
-def confirmar(body: ConfirmarIn, db: sqlite3.Connection = Depends(get_db, scope="function")):
+@limiter.limit("10/minute")
+def confirmar(request: Request, body: ConfirmarIn, db: sqlite3.Connection = Depends(get_db, scope="function")):
     """Grava as linhas escolhidas, re-checando dedupe e re-aplicando as regras.
 
     Fail-safe entre analisar e confirmar: se a linha virou duplicada no meio do

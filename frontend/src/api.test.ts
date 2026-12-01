@@ -189,6 +189,18 @@ describe("isNativo", () => {
     expect(isNativo()).toBe(false);
     vi.restoreAllMocks();
   });
+
+  it("app nativo nunca pede credenciais: o backend não as concede às origens dos apps", async () => {
+    const { Capacitor } = await import("@capacitor/core");
+    vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ configurado: true }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await contaConfigurada();
+
+    expect((fetchMock.mock.calls[0] as [string, RequestInit])[1].credentials).toBe("omit");
+    vi.restoreAllMocks();
+  });
 });
 
 describe("desktop: backend local", () => {

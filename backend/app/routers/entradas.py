@@ -44,10 +44,10 @@ def listar(
         params.append(ate)
     itens = [
         dict(r)
-        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — where são cláusulas fixas com "?"; as datas vão em params
         # `e.` nos aliases: com o JOIN do nome da conta, `data`/`id` são
         # ambíguos entre as duas tabelas — sem prefixo o SQLite nem monta a
         # consulta.
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — where são cláusulas fixas com "?"; as datas vão em params
         for r in db.execute(
             f"""SELECT e.*, c.nome AS conta_nome
                 FROM entradas e

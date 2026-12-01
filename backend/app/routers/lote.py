@@ -120,9 +120,9 @@ def aplicar_lote(body: LoteIn, db: sqlite3.Connection = Depends(get_db, scope="f
             continue
         sql_tabela = TABELAS[tabela]
         marcadores = ", ".join("?" * len(do_grupo))
-        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — sql_tabela vem do dicionário fechado TABELAS; os ids vão em parâmetros
         encontrados = {
             r["id"]: r["versao"]
+            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — sql_tabela vem do dicionário fechado TABELAS; os ids vão em parâmetros
             for r in db.execute(f"SELECT id, versao FROM {sql_tabela} WHERE id IN ({marcadores})",
                                 [i.id for i in do_grupo])
         }
