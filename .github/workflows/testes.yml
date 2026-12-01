@@ -83,13 +83,16 @@ jobs:
         with:
           workspaces: frontend/src-tauri -> target
 
-      # O build.rs do Tauri exige que bundle.resources exista; o sidecar real só
-      # é gerado no release (PyInstaller), aqui basta a pasta com um arquivo.
-      - name: Sidecar vazio (exigido pelo build.rs)
+      # O build do Tauri (build.rs/generate_context!) exige que existam
+      # bundle.resources e o frontendDist (../dist). Os reais só são gerados no
+      # release (PyInstaller e vite build); aqui bastam placeholders, pois a
+      # lógica Rust testada não os lê.
+      - name: Placeholders de sidecar e frontendDist
         shell: bash
         run: |
-          mkdir -p sidecar-dist/fincontrol-backend
+          mkdir -p sidecar-dist/fincontrol-backend ../dist
           : > sidecar-dist/fincontrol-backend/.gitkeep
+          echo '<!doctype html><title>ci</title>' > ../dist/index.html
 
       - name: cargo test
         run: cargo test --locked
