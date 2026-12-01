@@ -11,7 +11,6 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
 from .auth import COOKIE_SECURE, IS_PROD, MODO_DESKTOP, SECRET_KEY, SECRET_KEY_DEFAULT, limiter, require_auth
@@ -120,7 +119,26 @@ app = FastAPI(
 
 # Rate limiting (slowapi) — protege o login de brute force.
 app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+
+@app.exception_handler(RateLimitExceeded)
+async def _limite_excedido(_req, exc: RateLimitExceeded):
+    """429 em português e no formato `detail` que o front já exibe.
+
+    O handler padrão do slowapi devolve `{"error": "Rate limit exceeded: 10 per 1
+    minute"}`; o front só lê `detail` e mostrava o `statusText` ("Too Many Requests").
+    `Retry-After` é a janela do limite que estourou (60 s nos de "/minute")."""
+    from fastapi.responses import JSONResponse
+
+    try:
+        espera = max(1, int(exc.limit.limit.get_expiry()))
+    except (AttributeError, TypeError, ValueError):
+        espera = 60
+    return JSONResponse(
+        status_code=429,
+        content={"detail": "Muitas tentativas. Aguarde um minuto e tente de novo."},
+        headers={"Retry-After": str(espera)},
+    )
 
 
 @app.exception_handler(ConflitoDeVersao)

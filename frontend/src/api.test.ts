@@ -310,6 +310,63 @@ describe("desktop: backend local", () => {
     expect(getToken()).toBe(JWT);
   });
 
+  describe("401 em rotas autenticadas de /auth/webauthn", () => {
+    let local: { href: string };
+    beforeEach(() => {
+      local = { href: "/config" };
+      vi.stubGlobal("window", { location: local });
+      // O ambiente é Node puro: sem `window` nem `localStorage` utilizável, que o
+      // caminho do login (irParaLogin → limparSessao) usa.
+      vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} });
+    });
+
+    const urls = (fetchMock: Mock) => chamadas(fetchMock).map((c) => c.url.replace("http://127.0.0.1:5123", ""));
+
+    it.each([
+      ["GET", "/auth/webauthn/credenciais", undefined],
+      ["DELETE", "/auth/webauthn/credenciais/3", undefined],
+      ["POST", "/auth/webauthn/register/begin", "{}"],
+      ["POST", "/auth/webauthn/register/finish", "{}"],
+    ])("%s %s: renova o access uma vez e repete com o token novo", async (method, path, body) => {
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(json({ detail: "Não autenticado" }, 401))
+        .mockResolvedValueOnce(json({ token: "jwt-novo" }))
+        .mockResolvedValueOnce(json({ ok: true }));
+      vi.stubGlobal("fetch", fetchMock);
+
+      expect(await api(path, { method, body })).toEqual({ ok: true });
+
+      expect(urls(fetchMock)).toEqual([`/api${path}`, "/api/auth/refresh", `/api${path}`]);
+      expect(chamadas(fetchMock).map((c) => c.auth)).toEqual([`Bearer ${JWT}`, null, "Bearer jwt-novo"]);
+      expect(local.href).toBe("/config");
+    });
+
+    it("segundo 401 depois da renovação vai ao login, sem laço", async () => {
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(json({ detail: "Não autenticado" }, 401))
+        .mockResolvedValueOnce(json({ token: "jwt-novo" }))
+        .mockResolvedValueOnce(json({ detail: "Não autenticado" }, 401));
+      vi.stubGlobal("fetch", fetchMock);
+
+      const erro = await api("/auth/webauthn/register/begin", { method: "POST", body: "{}" }).then(() => null, (e: unknown) => e);
+
+      expect((erro as Error).message).toBe("Não autenticado");
+      expect(urls(fetchMock)).toEqual(["/api/auth/webauthn/register/begin", "/api/auth/refresh", "/api/auth/webauthn/register/begin"]);
+      expect(local.href).toBe("/login");
+    });
+
+    it("rota pública (login/begin) não renova: o 401 é do próprio login", async () => {
+      const fetchMock = vi.fn().mockResolvedValue(json({ detail: "Credencial não reconhecida" }, 401));
+      vi.stubGlobal("fetch", fetchMock);
+
+      const erro = await api("/auth/webauthn/login/finish", { method: "POST", body: "{}" }).then(() => null, (e: unknown) => e);
+
+      expect((erro as Error).message).toBe("Credencial não reconhecida");
+      expect(urls(fetchMock)).toEqual(["/api/auth/webauthn/login/finish"]);
+      expect(local.href).toBe("/config");
+    });
+  });
+
   it("abre o anexo pelo POST /abrir e aceita o 204 sem corpo", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", fetchMock);
