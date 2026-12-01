@@ -11,12 +11,13 @@ DB_PATH = DATA_DIR / "fincontrol.db"
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 
 
-def connect() -> sqlite3.Connection:
+def connect(caminho: Path | None = None) -> sqlite3.Connection:
+    """Conexão com o banco vivo; `caminho` abre outro arquivo (o staging de uma importação)."""
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     # check_same_thread=False: cada requisição tem sua própria conexão, mas o FastAPI
     # pode criar/encerrar o generator de dependência em threads diferentes do handler.
     # A conexão nunca é usada concorrentemente (uma requisição por vez), então é seguro.
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    conn = sqlite3.connect(caminho or DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
@@ -44,15 +45,17 @@ def get_db():
 _FK_OFF = re.compile(r"^\s*PRAGMA\s+foreign_keys\s*=\s*['\"]?(off|0|false|no)\b", re.IGNORECASE | re.MULTILINE)
 
 
-def migrate() -> None:
+def migrate(caminho: Path | None = None) -> None:
     """Aplica as migrations pendentes, cada uma numa transação só.
+
+    Sem `caminho`, no banco vivo; com ele, num banco de staging (importação de backup).
 
     A migration e a sua linha em `schema_migrations` entram juntas ou não entram:
     erro ou app fechado no meio não deixa o banco pela metade, e a próxima abertura
     roda a migration de novo do zero. Por isso nenhuma migration pode abrir ou fechar
     a própria transação (BEGIN/COMMIT/SAVEPOINT/VACUUM).
     """
-    conn = connect()
+    conn = connect(caminho) if caminho else connect()
     try:
         conn.execute(
             "CREATE TABLE IF NOT EXISTS schema_migrations ("

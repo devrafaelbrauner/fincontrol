@@ -16,11 +16,12 @@ from slowapi.errors import RateLimitExceeded
 
 from .auth import COOKIE_SECURE, IS_PROD, MODO_DESKTOP, SECRET_KEY, SECRET_KEY_DEFAULT, limiter, require_auth
 from .auth import router as auth_router
+from .backup_zip import TAMANHO_MAXIMO_ZIP
 from .db import connect, migrate
 from .desktop_guard import DesktopGuard, origens_desktop
 from .util import ConflitoDeVersao
 from .versao import VERSAO
-from .routers import analises, anexos, busca, calendario, categorias, compromissos, contas_bancarias, contas_fixas, dashboard, entradas, ia, importador, lote, metas, orcamentos, push, regras, transferencias, variaveis
+from .routers import analises, anexos, busca, calendario, categorias, compromissos, contas_bancarias, contas_fixas, dados, dashboard, entradas, ia, importador, lote, metas, orcamentos, push, regras, transferencias, variaveis
 
 _log = logging.getLogger("uvicorn.error")
 _HEX64 = re.compile(r"[0-9a-fA-F]{64}")
@@ -151,16 +152,18 @@ class LimiteCorpo:
     contrário o parser seguiria derramando o corpo inteiro para o disco.
     """
 
-    def __init__(self, app, limite: int) -> None:
+    def __init__(self, app, limite: int, limites_por_caminho: dict[str, int] | None = None) -> None:
         self.app = app
         self.limite = limite
+        self.limites_por_caminho = limites_por_caminho or {}
 
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
 
+        limite = self.limites_por_caminho.get(scope["path"], self.limite)
         declarado = next((v for k, v in scope["headers"] if k == b"content-length"), b"")
-        if declarado.isdigit() and int(declarado) > self.limite:
+        if declarado.isdigit() and int(declarado) > limite:
             return await self._responder_413(send)
 
         estado = {"lidos": 0, "estourou": False, "respondido": False}
@@ -169,7 +172,7 @@ class LimiteCorpo:
             mensagem = await receive()
             if mensagem["type"] == "http.request":
                 estado["lidos"] += len(mensagem.get("body", b""))
-                if estado["lidos"] > self.limite:
+                if estado["lidos"] > limite:
                     estado["estourou"] = True
                     return {"type": "http.disconnect"}
             return mensagem
@@ -206,7 +209,13 @@ class LimiteCorpo:
         await send({"type": "http.response.body", "body": _CORPO_413})
 
 
-app.add_middleware(LimiteCorpo, limite=LIMITE_CORPO_BYTES)
+# O zip de backup entra como corpo cru em rota autenticada (o auth barra antes de ler um byte),
+# então só ela ganha o teto maior; as demais seguem em 25 MB.
+app.add_middleware(
+    LimiteCorpo,
+    limite=LIMITE_CORPO_BYTES,
+    limites_por_caminho={"/api/dados/importar/analisar": TAMANHO_MAXIMO_ZIP + 1024 * 1024},
+)
 
 # CORS. No web o frontend é servido pelo mesmo host (Caddy) e CORS é dispensável;
 # quem precisa dele são os apps Capacitor, cujo WebView tem origem própria.
@@ -289,7 +298,7 @@ if not MODO_DESKTOP:
     from .webauthn_routes import router as webauthn_router
 
     app.include_router(webauthn_router, prefix="/api")
-for r in (categorias.router, contas_fixas.router, contas_bancarias.router, transferencias.router, variaveis.router, entradas.router, metas.router, compromissos.router, dashboard.router, analises.router, busca.router, orcamentos.router, regras.router, lote.router, anexos.router, calendario.router, ia.router, push.router, importador.router):
+for r in (categorias.router, contas_fixas.router, contas_bancarias.router, transferencias.router, variaveis.router, entradas.router, metas.router, compromissos.router, dashboard.router, analises.router, busca.router, orcamentos.router, regras.router, lote.router, anexos.router, calendario.router, ia.router, push.router, importador.router, dados.router):
     if MODO_DESKTOP and r in ROTAS_SO_SERVIDOR:
         continue
     app.include_router(r, prefix="/api", dependencies=[Depends(require_auth)])
