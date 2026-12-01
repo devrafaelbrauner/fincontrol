@@ -1,9 +1,10 @@
 import { Capacitor } from "@capacitor/core";
 import QRCode from "qrcode";
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import { api, logout, mfaAlterar } from "../api";
+import { api, mfaAlterar } from "../api";
 import { instalarAtualizacao, type ResultadoAtualizacao, verificarAtualizacao } from "../atualizacao";
 import { abrirPastaDeDados, pastaDeDados } from "../backendLocal";
+import { useSairComAviso } from "../components/AvisoSair";
 import { isBackendLocal, isDesktopLocal, isNativo, isTauri } from "../plataforma";
 import { cadastrarPasskey } from "../passkeys";
 import { definirServidor, getApiBase } from "../servidor";
@@ -51,6 +52,7 @@ export default function Config() {
   // Servidor (só nativo): a URL efetiva é cofre > VITE_API_BASE > "".
   const [servidor, setServidor] = useState(getApiBase());
   const [servidorMsg, setServidorMsg] = useState<string | null>(null);
+  const { sair, dialogo: dialogoSair } = useSairComAviso();
 
   // Modo local (desktop e Android): sem servidor, passkey, push nem "sair de todos"
   // (o backend embutido não tem essas rotas); no lugar, a pasta onde os dados moram.
@@ -257,6 +259,7 @@ export default function Config() {
 
   return (
     <>
+      {dialogoSair}
       <p className="sub">{local ? `Integração de IA, segurança e dados deste ${aparelho}.` : "Integração de IA e notificações."}</p>
 
       <section className="ficha surgir" style={{ maxWidth: 560 }}>
@@ -363,7 +366,7 @@ export default function Config() {
           <p className="sub">Encerra o login neste e em todos os outros aparelhos — use se perdeu o celular.</p>
           <button className="btn btn-perigo" type="button" onClick={() => {
             if (!confirm("Sair de todos os aparelhos? Você vai precisar entrar de novo em cada um.")) return;
-            void logout(true);
+            void sair(true);
           }}>
             Sair de todos os aparelhos
           </button>
