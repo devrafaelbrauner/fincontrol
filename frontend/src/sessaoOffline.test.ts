@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, logout } from "./api";
-import { _definirArmazemParaTeste, armazemMemoria } from "./offline/banco";
+import { _definirArmazemParaTeste, armazemMemoria, type Armazem } from "./offline/banco";
 import { chavesCache, guardarGet } from "./offline/cache";
 import { enfileirar, listarFila, marcarConflito } from "./offline/fila";
-import { getToken, guardarToken } from "./sessao";
+import { getToken, guardarToken, limparSessao } from "./sessao";
 
 /** O cache de GETs e a fila de escritas moram no IndexedDB, que sobrevive ao
  *  fim da sessão. Quem entra depois (outra conta, outro servidor) não pode ver
@@ -37,6 +37,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   await guardarToken(null);
   vi.unstubAllGlobals();
   _definirArmazemParaTeste(null);
@@ -96,5 +97,40 @@ describe("fim de sessão apaga os dados offline", () => {
     expect(local.href).toBe("/painel");
     expect(await listarFila()).toHaveLength(2);
     expect(await chavesCache()).toEqual(["/dashboard"]);
+  });
+});
+
+describe("limparSessao com a biometria cancelada (preservarFila)", () => {
+  it("apaga tokens e cache, mas mantém as escritas offline do dono", async () => {
+    await semearOffline();
+
+    await limparSessao({ preservarFila: true });
+
+    expect(getToken()).toBeNull();
+    expect(await chavesCache()).toEqual([]);
+    expect(await listarFila()).toHaveLength(2);
+  });
+});
+
+describe("IndexedDB travado não prende o logout", () => {
+  /** Abertura bloqueada: `limpar` nunca resolve nem rejeita. */
+  const armazemTravado = (): Armazem => ({ ...armazemMemoria(), limpar: () => new Promise<void>(() => {}) });
+
+  it("o redirecionamento ao login acontece e o aviso sai no console", async () => {
+    _definirArmazemParaTeste(armazemTravado());
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ ok: true })));
+    const aviso = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.useFakeTimers();
+
+    const saida = logout();
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(local.href).toBe("/painel");
+    await vi.advanceTimersByTimeAsync(1);
+    await saida;
+
+    expect(local.href).toBe("/login");
+    expect(getToken()).toBeNull();
+    expect(aviso).toHaveBeenCalled();
+    aviso.mockRestore();
   });
 });
