@@ -46,8 +46,8 @@ _FK_OFF = re.compile(r"^\s*PRAGMA\s+foreign_keys\s*=\s*['\"]?(off|0|false|no)\b"
 
 # Tabelas que um script cria, apaga, renomeia ou altera: o nome logo depois de
 # CREATE/DROP/ALTER TABLE, INSERT INTO, REPLACE INTO, DELETE FROM e UPDATE (e o
-# destino de um RENAME TO). Aspas (", `, [ ]) e prefixo `main.` são aceitos.
-_NOME = r"""(?:main\s*\.\s*)?["`\[]?(\w+)["`\]]?"""
+# destino de um RENAME TO). Aspas (", `, [ ], ') e prefixo `main.` (também citado) são aceitos.
+_NOME = r"""(?:["`\[']?main["`\]']?\s*\.\s*)?["`\[']?(\w+)["`\]']?"""
 _TABELAS_DO_SCRIPT = re.compile(
     rf"""\b(?:
         CREATE\s+(?:TEMP(?:ORARY)?\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?
@@ -64,10 +64,10 @@ _TABELAS_DO_SCRIPT = re.compile(
 _COMENTARIOS_SQL = re.compile(r"--[^\n]*|/\*.*?\*/", re.DOTALL)
 
 
-def _tabelas_a_conferir(conn: sqlite3.Connection, script: str) -> list[str]:
-    """Tabelas existentes (depois do script) que ele mexe, mais as que têm FK para elas.
+def _tabelas_a_conferir(conn: sqlite3.Connection, script: str) -> tuple[set[str], set[str]]:
+    """(tabelas existentes que o script mexe, tabelas só-filhas: têm FK para uma mexida).
 
-    `PRAGMA foreign_key_check(t)` confere as linhas de `t` contra os pais dela. Num rebuild
+    `pragma_foreign_key_check(t)` confere as linhas de `t` contra os pais dela. Num rebuild
     do pai o órfão aparece nos filhos (que a migration nem toca), então eles entram também.
     """
     citadas = {m.group(1).lower() for m in _TABELAS_DO_SCRIPT.finditer(_COMENTARIOS_SQL.sub(" ", script))}
@@ -78,16 +78,26 @@ def _tabelas_a_conferir(conn: sqlite3.Connection, script: str) -> list[str]:
     filhas = {
         t
         for t in existentes
-        if any(fk[0].lower() in mexidas for fk in conn.execute('SELECT "table" FROM pragma_foreign_key_list(?)', (t,)))
+        if t not in mexidas
+        and any(fk[0].lower() in {m.lower() for m in mexidas}
+                for fk in conn.execute('SELECT "table" FROM pragma_foreign_key_list(?)', (t,)))
     }
-    return sorted(mexidas | filhas)
+    return mexidas, filhas
 
 
 def _conferir_orfaos(conn: sqlite3.Connection, migration: str, script: str) -> None:
-    """Levanta IntegrityError (em português, sem dados do usuário) se a migration deixou órfãos."""
+    """Levanta IntegrityError (em português, sem dados do usuário) se a migration deixou órfãos.
+
+    Tabela que a migration mexe: todas as FKs dela. Tabela só-filha: só as linhas cujo pai é
+    uma tabela mexida; um órfão antigo para outro pai não é culpa (nem assunto) da migration.
+    """
+    mexidas, filhas = _tabelas_a_conferir(conn, script)
+    pais_mexidos = {t.lower() for t in mexidas}
     por_par: dict[tuple[str, str], int] = {}
-    for tabela in _tabelas_a_conferir(conn, script):
+    for tabela in sorted(mexidas | filhas):
         for linha in conn.execute("SELECT * FROM pragma_foreign_key_check(?)", (tabela,)):
+            if tabela in filhas and linha[2].lower() not in pais_mexidos:
+                continue
             par = (linha[0], linha[2])
             por_par[par] = por_par.get(par, 0) + 1
     if not por_par:

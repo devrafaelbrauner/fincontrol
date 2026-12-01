@@ -177,12 +177,27 @@ def test_orfao_antigo_em_outra_tabela_nao_bloqueia_o_rebuild(banco):
         conn.close()
 
 
-@pytest.mark.parametrize("citar", [lambda n: n, lambda n: f'"{n}"', lambda n: f"`{n}`", lambda n: f"[{n}]"])
-def test_orfao_criado_pela_migration_bloqueia_mesmo_com_orfao_antigo_alheio(banco, citar):
+# (como citar uma tabela, como citar o destino de um RENAME TO — que não aceita `main.`)
+_GRAFIAS = [
+    (lambda n: n, lambda n: n),
+    (lambda n: f'"{n}"', lambda n: f'"{n}"'),
+    (lambda n: f"`{n}`", lambda n: f"`{n}`"),
+    (lambda n: f"[{n}]", lambda n: f"[{n}]"),
+    (lambda n: f"'{n}'", lambda n: f"'{n}'"),
+    (lambda n: f"main.{n}", lambda n: n),
+    (lambda n: f'"main"."{n}"', lambda n: f'"{n}"'),
+]
+
+
+@pytest.mark.parametrize(("citar", "citar_destino"), _GRAFIAS)
+def test_orfao_criado_pela_migration_bloqueia_mesmo_com_orfao_antigo_alheio(banco, citar, citar_destino):
     _orfao_antigo_em_tabela_alheia(banco)
     ruim = REBUILD_PAI.replace("SELECT id, nome FROM pai;", "SELECT id, nome FROM pai WHERE id = 1;")
-    for nome in ("pai_novo", "pai"):
-        ruim = ruim.replace(f" {nome} ", f" {citar(nome)} ").replace(f" {nome};", f" {citar(nome)};")
+    ruim = ruim.replace("RENAME TO pai;", f"RENAME TO {citar_destino('pai')};")
+    ruim = ruim.replace("TABLE pai;", f"TABLE {citar('pai')};")
+    for nome in ("pai_novo",):
+        ruim = ruim.replace(f" {nome} ", f" {citar(nome)} ")
+    ruim = ruim.replace("FROM pai WHERE", f"FROM {citar('pai')} WHERE")
     (banco / "002_rebuild_ruim.sql").write_text(ruim, encoding="utf-8")
 
     with pytest.raises(sqlite3.IntegrityError) as erro:
@@ -194,6 +209,46 @@ def test_orfao_criado_pela_migration_bloqueia_mesmo_com_orfao_antigo_alheio(banc
     assert "solto" not in mensagem
     assert _registradas() == ["001_pai_filho.sql", "001b_alheia.sql"]
     assert "pai_novo" not in _tabelas()
+
+
+def _neto_com_orfao(migrations, coluna):
+    """`neto` é filha de `pai` (mexido pelo rebuild) e de `outro` (que o rebuild não toca)."""
+    _pai_e_filhos(migrations)
+    (migrations / "001b_neto.sql").write_text(
+        "CREATE TABLE outro (id INTEGER PRIMARY KEY);\n"
+        "CREATE TABLE neto (id INTEGER PRIMARY KEY,"
+        " pai_id INTEGER REFERENCES pai(id), outro_id INTEGER REFERENCES outro(id));\n",
+        encoding="utf-8",
+    )
+    db.migrate()
+    conn = db.connect()
+    try:
+        conn.execute("PRAGMA foreign_keys=OFF")
+        conn.execute(f"INSERT INTO neto (id, {coluna}) VALUES (1, 999)")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_orfao_antigo_de_filha_para_tabela_nao_mexida_nao_bloqueia(banco):
+    _neto_com_orfao(banco, "outro_id")
+    (banco / "002_rebuild.sql").write_text(REBUILD_PAI, encoding="utf-8")
+
+    db.migrate()
+
+    assert _registradas()[-1] == "002_rebuild.sql"
+
+
+def test_orfao_antigo_de_filha_para_tabela_mexida_continua_bloqueando(banco):
+    # Decisão: com o pai reconstruído, a migration confere quem aponta para ele, inclusive o
+    # que já estava órfão (não há como saber se foi ela quem quebrou; o banco fica como estava).
+    _neto_com_orfao(banco, "pai_id")
+    (banco / "002_rebuild.sql").write_text(REBUILD_PAI, encoding="utf-8")
+
+    with pytest.raises(sqlite3.IntegrityError, match=r"neto -> pai: 1 linha\(s\)"):
+        db.migrate()
+
+    assert "002_rebuild.sql" not in _registradas()
 
 
 def test_pragma_so_em_comentario_roda_com_fks_ligadas(banco):
