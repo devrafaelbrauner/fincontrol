@@ -15,6 +15,7 @@ permissions:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: backend
@@ -25,14 +26,20 @@ jobs:
         with:
           python-version: "3.12"
 
-      # pip-audit e semgrep rodam isolados (pipx), sempre na versão atual: scanner velho
-      # quebra com regra nova do registry (o semgrep-action v1 travava em "invalid rule
-      # severity value: MEDIUM" sem falhar o job). As dependências do app não passam por aqui.
-      - name: Instala pip-audit e semgrep (pipx)
+      # pip-audit e semgrep rodam isolados (pipx) e com versão FIXA (as que rodaram verdes
+      # aqui): scanner sem pin muda de comportamento sozinho e reprova PR que não mexeu em
+      # nada. Atualizar uma vez por mês (ou por Dependabot/PR manual): suba as duas versões,
+      # confira que o job continua verde e leia os achados novos. O registry `p/owasp-top-ten`
+      # NÃO é pinado (decisão consciente: regras novas entram sozinhas; semgrep velho quebra
+      # com regra nova, como o semgrep-action v1 fez com "invalid rule severity value: MEDIUM").
+      # As dependências do app não passam por aqui.
+      # Semgrep local (Linux/WSL/Mac; no Windows nativo não é suportado), na raiz do repo:
+      #   pipx install 'semgrep==1.187.0' && semgrep scan --config p/owasp-top-ten --error --metrics=off
+      - name: Instala pip-audit e semgrep (pipx, versões fixas)
         working-directory: .
         run: |
-          pipx install --python python pip-audit
-          pipx install --python python semgrep
+          pipx install --python python 'pip-audit==2.10.1'
+          pipx install --python python 'semgrep==1.187.0'
 
       # Audita os locks com hash (o que o CI e o pytest realmente instalam). O
       # requirements-dev.lock já contém tudo do requirements.lock.
