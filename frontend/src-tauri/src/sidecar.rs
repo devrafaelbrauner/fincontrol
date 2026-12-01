@@ -6,7 +6,10 @@
 // stdin, nunca em argv, env, arquivo ou log: o env de um processo é legível por
 // outros do mesmo usuário. O stdin fica aberto; EOF = o sidecar sai sozinho, que
 // é o encerramento no macOS/Linux mesmo se o app for morto. No Windows o filho
-// ainda fica num Job Object com KILL_ON_JOB_CLOSE.
+// também fica num Job Object com KILL_ON_JOB_CLOSE, e isso é obrigatório: sem o
+// job (criação ou atribuição falhou) o backend não sobe e o app mostra `falhou`
+// com o motivo, em vez de seguir com um filho que o `taskkill /F` deixaria órfão
+// caso o vigia de EOF do sidecar não funcionasse.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -82,8 +85,9 @@ pub struct Sidecar {
     interno: Mutex<Interno>,
     /// Avisa quem espera a vaga de `processo_ativo` (par de `interno`).
     livre: Condvar,
+    /// Job Object do Windows; erro de criação = backend não inicia (ver `falha_de_job`).
     #[cfg(windows)]
-    job: Option<job::Job>,
+    job: Result<job::Job, String>,
 }
 
 /// Fim de uma tentativa: `Fatal` não adianta reiniciar (cofre, sidecar ausente).
@@ -109,7 +113,7 @@ impl Sidecar {
             }),
             livre: Condvar::new(),
             #[cfg(windows)]
-            job: job::Job::novo().ok(),
+            job: job::Job::novo().map_err(|e| e.to_string()),
         }
     }
 
@@ -308,6 +312,12 @@ fn tentativa(app: &AppHandle, sidecar: &Sidecar, geracao: u64) -> Falha {
         Err(e) => return Falha::Fatal(e),
     };
 
+    #[cfg(windows)]
+    let job = match &sidecar.job {
+        Ok(job) => job,
+        Err(e) => return falha_de_job(EtapaJob::Criacao, e),
+    };
+
     // Um processo por vez: espera o anterior ser recolhido (e desiste se obsoleta).
     if let Err(falha) = sidecar.reservar(geracao, TROCA_LIMITE) {
         return falha;
@@ -319,13 +329,13 @@ fn tentativa(app: &AppHandle, sidecar: &Sidecar, geracao: u64) -> Falha {
             return Falha::Tentativa(format!("falha ao iniciar o backend: {e}"));
         }
     };
+    // Sem job não há segredo entregue: o filho ainda espera a linha no stdin.
     #[cfg(windows)]
-    if let Some(job) = &sidecar.job {
-        if let Err(e) = job.atribuir(&processo) {
-            registrar(app, &format!("aviso: Job Object indisponível ({e})"));
-        }
-    } else {
-        registrar(app, "aviso: Job Object indisponível na criação");
+    if let Err(e) = job.atribuir(&processo) {
+        let _ = processo.kill();
+        let _ = processo.wait();
+        sidecar.liberar();
+        return falha_de_job(EtapaJob::Atribuicao, &e.to_string());
     }
 
     // Entrega dos segredos: uma linha JSON; o pipe continua aberto.
@@ -688,6 +698,29 @@ fn prova_valida(token: &str, nonce: &str, prova: &str) -> bool {
 }
 
 #[cfg(windows)]
+#[derive(Clone, Copy)]
+enum EtapaJob {
+    Criacao,
+    Atribuicao,
+}
+
+/// Decisão quando o Job Object falha: o backend não inicia. Criar o job não
+/// depende do filho e falha igual a cada vez (`Fatal`, sem reinício); atribuir
+/// pode falhar por corrida com a saída do filho (`Tentativa`, com a cota normal
+/// de reinícios, e `falhou` com o motivo se esgotar).
+#[cfg(windows)]
+fn falha_de_job(etapa: EtapaJob, erro: &str) -> Falha {
+    match etapa {
+        EtapaJob::Criacao => Falha::Fatal(format!(
+            "não foi possível criar o Job Object do Windows que encerra o backend junto com o app: {erro}"
+        )),
+        EtapaJob::Atribuicao => Falha::Tentativa(format!(
+            "não foi possível prender o backend ao Job Object do Windows: {erro}"
+        )),
+    }
+}
+
+#[cfg(windows)]
 mod job {
     use std::os::windows::io::AsRawHandle;
     use std::process::Child;
@@ -762,6 +795,48 @@ mod testes {
     const NONCE: &str = "00112233445566778899aabbccddeeff";
     // hmac.new(TOKEN.encode(), NONCE.encode(), "sha256").hexdigest() no Python.
     const PROVA: &str = "030ffc11ec49be148af4e692ad06ac01633f5fcae141bab99873e78ab06db975";
+
+    #[cfg(windows)]
+    #[test]
+    fn sem_job_o_backend_nao_inicia() {
+        let Falha::Fatal(m) = falha_de_job(EtapaJob::Criacao, "acesso negado") else {
+            panic!("criação do job deve ser fatal");
+        };
+        assert!(m.contains("Job Object") && m.contains("acesso negado"));
+        let Falha::Tentativa(m) = falha_de_job(EtapaJob::Atribuicao, "acesso negado") else {
+            panic!("atribuição ao job deve contar como tentativa");
+        };
+        assert!(m.contains("Job Object") && m.contains("acesso negado"));
+    }
+
+    /// Fechar o handle do job (o que o Windows faz quando o app morre, inclusive
+    /// `taskkill /F`) tem de matar o filho atribuído.
+    #[cfg(windows)]
+    #[test]
+    fn fechar_o_job_mata_o_filho() {
+        let job = job::Job::novo().unwrap();
+        let mut filho = Command::new("ping")
+            .args(["-n", "60", "127.0.0.1"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        job.atribuir(&filho).unwrap();
+        assert!(filho.try_wait().unwrap().is_none());
+        drop(job);
+        let limite = Instant::now() + Duration::from_secs(10);
+        loop {
+            if filho.try_wait().unwrap().is_some() {
+                break;
+            }
+            if Instant::now() >= limite {
+                let _ = filho.kill();
+                panic!("o filho sobreviveu ao fechamento do job");
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
 
     #[test]
     fn prova_confere_com_hmac_do_python() {
