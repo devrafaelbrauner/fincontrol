@@ -138,6 +138,26 @@ async function postAuth(path: string, body: unknown): Promise<void> {
   await salvarSessao(corpo);
 }
 
+export interface ResultadoMfa {
+  ativo: boolean;
+  /** A troca/desativação derrubou as outras sessões (esta já foi reemitida). */
+  sessoesEncerradas: boolean;
+}
+
+/** Confirma (troca de autenticador) ou desativa o 2FA.
+ *
+ *  Trocar o autenticador revoga TODAS as sessões no servidor, mas a resposta
+ *  traz uma sessão nova para este aparelho: aplicá-la aqui evita que a próxima
+ *  chamada leve 401 e jogue quem acabou de fazer a troca na tela de login. */
+export async function mfaAlterar(acao: "confirmar" | "desativar", codigo: string): Promise<ResultadoMfa> {
+  const r = await api<{ ativo: boolean; token?: string; refresh_token?: string; sessoes_encerradas?: boolean }>(
+    `/auth/mfa/${acao}`,
+    { method: "POST", body: JSON.stringify({ codigo }) },
+  );
+  if (r.token) await aplicarSessao({ token: r.token, refresh_token: r.refresh_token });
+  return { ativo: r.ativo, sessoesEncerradas: r.sessoes_encerradas === true };
+}
+
 /** Login: autentica e guarda o access token (e, no nativo, o refresh token). */
 export const login = (dados: { email: string; senha: string; codigo_totp?: string | null; lembrar?: boolean }) =>
   postAuth("login", dados);

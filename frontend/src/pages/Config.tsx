@@ -1,13 +1,15 @@
 import { Capacitor } from "@capacitor/core";
 import QRCode from "qrcode";
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import { api, logout } from "../api";
+import { api, logout, mfaAlterar } from "../api";
 import { instalarAtualizacao, type ResultadoAtualizacao, verificarAtualizacao } from "../atualizacao";
 import { abrirPastaDeDados, pastaDeDados } from "../backendLocal";
 import { isBackendLocal, isDesktopLocal, isNativo, isTauri } from "../plataforma";
 import { cadastrarPasskey } from "../passkeys";
 import { definirServidor, getApiBase } from "../servidor";
 import { limparSessao } from "../sessao";
+
+const AVISO_SESSOES = " As outras sessões foram encerradas; este aparelho continua conectado.";
 
 type IaConfig = { configurada: boolean; modelo: string };
 type PushConfig = { habilitado: boolean; vapid_public: string | null; inscritos: number; hora_lembrete: number };
@@ -124,8 +126,9 @@ export default function Config() {
     e.preventDefault();
     setMfaMsg(null);
     try {
-      await api("/auth/mfa/confirmar", { method: "POST", body: JSON.stringify({ codigo: mfaCodigo }) });
-      setMfaAtivo(true); setMfaQr(null); setMfaCodigo(""); setMfaMsg("MFA ativado. O código será exigido no próximo login.");
+      const r = await mfaAlterar("confirmar", mfaCodigo);
+      setMfaAtivo(true); setMfaQr(null); setMfaCodigo("");
+      setMfaMsg("MFA ativado. O código será exigido no próximo login." + (r.sessoesEncerradas ? AVISO_SESSOES : ""));
     } catch (e) { setMfaMsg((e as Error).message); }
   }
 
@@ -133,8 +136,9 @@ export default function Config() {
     e.preventDefault();
     setMfaMsg(null);
     try {
-      await api("/auth/mfa/desativar", { method: "POST", body: JSON.stringify({ codigo: mfaCodigo }) });
-      setMfaAtivo(false); setMfaCodigo(""); setMfaMsg("MFA desativado.");
+      const r = await mfaAlterar("desativar", mfaCodigo);
+      setMfaAtivo(false); setMfaCodigo("");
+      setMfaMsg("MFA desativado." + (r.sessoesEncerradas ? AVISO_SESSOES : ""));
     } catch (e) { setMfaMsg((e as Error).message); }
   }
 
