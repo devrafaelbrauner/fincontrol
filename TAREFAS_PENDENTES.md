@@ -259,8 +259,8 @@ S9, Q2 antes de S11a.
 
 Run NEXUS (perfil `patch`/`feature` por PR; revisores novos; nenhum PR mesclado). Detalhes e decisões em
 `docs/runs/onda-1-2026-12/DECISIONS.md`. Ordem de merge sugerida: **#87** (react-router; zera o
-`npm audit`) → #91 (CI) → #88 → #95 (regerar o `package-lock.json` depois do #87, em vez de resolver à mão) → #89 → #93/#90 → #94/#97 →
-#96 e #92 só depois de validar (draft).
+`npm audit`) → #91 (CI) → #88 → #95 (regerar o `package-lock.json` depois do #87, em vez de resolver à mão) → #89 → #93/#90 → #94 →
+#97, #96 e #92 só depois de fechar os MÉDIOs / validar (draft).
 
 - [ ] **#87** `fix(deps)` react-router-dom 7.18.5.
 - [ ] **#91** `ci` workflow `Testes` + guarda do `release.yml`.
@@ -270,7 +270,7 @@ Run NEXUS (perfil `patch`/`feature` por PR; revisores novos; nenhum PR mesclado)
 - [ ] **#93** `fix(auth)` access token revogável + passkey com UV.
 - [ ] **#90** `fix(seguranca)` limites de IA, OFX com defusedxml, `foreign_key_check`, backup offsite.
 - [ ] **#94** `fix(tauri)` Job Object obrigatório (decisão em aberto).
-- [ ] **#97** `feat(backend)` backup em zip: exportar, analisar, aplicar (S4a; sem UI).
+- [ ] **#97** (draft) `feat(backend)` backup em zip: exportar, analisar, aplicar (S4a; sem UI). 3 revisões appsec; 2 MÉDIOs abertos (ver MELHORIAS).
 - [ ] **#96** (draft) Android S3a parcial — **NOT_TESTED**, não compila neste host.
 - [ ] **#92** (draft) CSP estrita do Tauri — **NOT_TESTED** com o app aberto.
 - [ ] **H7** (humano) marcar `Testes` como check obrigatório na `main`; secrets `RELEASES_PAT` e `VITE_API_BASE`;

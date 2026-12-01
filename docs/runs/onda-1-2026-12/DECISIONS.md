@@ -21,3 +21,4 @@ uma diz como reverter. Revisar antes de mesclar o PR citado.
 | 14 | #96 | `apk-local.sh` e a conferência de SHA256SUMS | Mantida | Não dá para provar que a tarefa Gradle casa o regex | — |
 | 15 | geral | PRs só abertos, nenhum mesclado | Sem merge | Regra do dono: só com "pode mesclar o #N" | — |
 | 16 | geral | CHANGELOG/TAREFAS/MELHORIAS consolidados num PR de docs | Um PR só ao final | Evita conflito entre PRs paralelos | — |
+| 17 | #97 | Ciclos de correção esgotados com 2 MÉDIOs abertos | #97 mantido como draft, `PASS COM RESSALVAS` na 3ª revisão; MÉDIOs em MELHORIAS | Contrato: máximo 2 ciclos por fatia; o resto vira item da próxima run | Marcar o PR como pronto depois de fechar os MÉDIOs |
