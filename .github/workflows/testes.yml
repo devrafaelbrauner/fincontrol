@@ -1,0 +1,98 @@
+name: Testes
+
+# Suítes de teste em todo push na main e em todo PR: backend (pytest), frontend
+# (tsc + vitest + build) e a casca Tauri (cargo test). Não publica nada.
+# Auditoria de dependências, SAST e segredos ficam no security.yml.
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+# Um push novo no mesmo ref cancela a execução antiga (só vale a última), exceto na main.
+concurrency:
+  group: testes-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+
+      - run: pip install -r requirements-dev.txt
+
+      - name: pytest
+        run: python -m pytest tests -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci --ignore-scripts
+
+      - name: tsc
+        run: npx tsc --noEmit
+
+      - name: vitest
+        run: npx vitest run
+
+      - name: vite build
+        run: npx vite build
+
+  tauri:
+    # Windows: o WebView2 já vem no runner e não pede libs de sistema (no Linux
+    # seriam libwebkit2gtk-4.1-dev e companhia). O app desktop é distribuído
+    # para Windows e macOS; este job só compila e testa a casca Rust.
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: frontend/src-tauri
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable (commit de 2026-10-16, mesmo SHA do release.yml)
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: frontend/src-tauri -> target
+
+      # O build do Tauri (build.rs/generate_context!) exige que existam
+      # bundle.resources e o frontendDist (../dist). Os reais só são gerados no
+      # release (PyInstaller e vite build); aqui bastam placeholders, pois a
+      # lógica Rust testada não os lê.
+      - name: Placeholders de sidecar e frontendDist
+        shell: bash
+        run: |
+          mkdir -p sidecar-dist/fincontrol-backend ../dist
+          : > sidecar-dist/fincontrol-backend/.gitkeep
+          echo '<!doctype html><title>ci</title>' > ../dist/index.html
+
+      - name: cargo test
+        run: cargo test --locked

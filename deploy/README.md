@@ -113,6 +113,7 @@ cp /opt/fincontrol/deploy/fincontrol-backup.{service,timer} /etc/systemd/system/
 systemctl daemon-reload && systemctl enable --now fincontrol-backup.timer
 # Offsite: configure o rclone (rclone config) e defina no backend/.env:
 #   FINCONTROL_BACKUP_REMOTE=b2:seu-bucket/fincontrol
+#   FINCONTROL_BACKUP_PUBKEY=age1...   # obrigatória com remoto: gere com age-keygen
 /opt/fincontrol/deploy/backup.sh          # primeiro backup manual, valida o fluxo
 ```
 
@@ -133,7 +134,9 @@ valida e recarrega o Caddy e testa o `/api/health`.
 - **Diário automático**: `fincontrol-backup.timer` (03h30) → `deploy/backup.sh`:
   `sqlite3 .backup` com timestamp + `integrity_check` + `uploads.tar.gz`, retenção
   local de 14 dias em `/var/backups/fincontrol`, e `rclone copy` para o offsite se
-  `FINCONTROL_BACKUP_REMOTE` estiver no `.env`.
+  `FINCONTROL_BACKUP_REMOTE` estiver no `.env`. Com remoto, `FINCONTROL_BACKUP_PUBKEY`
+  (chave pública `age`) é **obrigatória**: só o snapshot cifrado (`.age`) sobe; sem a
+  chave o script faz o backup local, recusa o envio e sai com erro (nunca envia em claro).
 - **Restauração** (testar 1x/trimestre): `systemctl stop fincontrol`, copiar o
   `fincontrol.db` do backup para `$FINCONTROL_DATA`, extrair `uploads.tar.gz` no
   mesmo lugar, `systemctl start fincontrol`.

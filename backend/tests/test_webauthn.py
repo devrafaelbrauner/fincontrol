@@ -88,7 +88,7 @@ def _credential_pubkey_cose(chave) -> bytes:
 
 
 def _fazer_credencial(challenge: bytes, rp_id: str = RP_ID, origin: str = ORIGIN,
-                      sign_count: int = 0, chave=None, aaguid: bytes = b"\x00" * 16):
+                      sign_count: int = 0, chave=None, aaguid: bytes = b"\x00" * 16, uv: bool = True):
     """Constrói attestation `none` + assertion válidos para o backend verificar."""
     chave = chave or ec.generate_private_key(ec.SECP256R1())
     cred_id = os.urandom(32)
@@ -98,7 +98,8 @@ def _fazer_credencial(challenge: bytes, rp_id: str = RP_ID, origin: str = ORIGIN
     # SEM prefixo 0x0100: esse era um resquício de outro formato e a lib lia como
     # "leftover bytes" no parse.
     coin = aaguid + struct.pack(">H", len(cred_id)) + cred_id + _credential_pubkey_cose(chave)
-    auth_data_reg = rp_hash + b"\x41" + struct.pack(">I", 0) + coin
+    flags_reg = b"\x45" if uv else b"\x41"  # UP+AT (+UV)
+    auth_data_reg = rp_hash + flags_reg + struct.pack(">I", 0) + coin
     client_json = json.dumps({"type": "webauthn.create", "challenge": _b64url(challenge), "origin": origin}).encode()
     att_obj = {"fmt": "none", "authData": auth_data_reg, "attStmt": {}}
     import cbor2
@@ -117,9 +118,9 @@ def _fazer_credencial(challenge: bytes, rp_id: str = RP_ID, origin: str = ORIGIN
 
 
 def _fazer_assertion(chave, cred_id: bytes, challenge: bytes, rp_id: str = RP_ID,
-                     origin: str = ORIGIN, sign_count: int = 1) -> dict:
+                     origin: str = ORIGIN, sign_count: int = 1, uv: bool = True) -> dict:
     rp_hash = hashlib.sha256(rp_id.encode()).digest()
-    auth_data = rp_hash + b"\x01" + struct.pack(">I", sign_count)
+    auth_data = rp_hash + (b"\x05" if uv else b"\x01") + struct.pack(">I", sign_count)  # UP (+UV)
     client_json = json.dumps({"type": "webauthn.get", "challenge": _b64url(challenge), "origin": origin}).encode()
     assinado = auth_data + hashlib.sha256(client_json).digest()
     # O navegador manda a assinatura ECDSA em DER; a lib verifica DER direto
@@ -193,7 +194,7 @@ def test_register_duplicado_e_409(cliente):
 
     rp_hash = hashlib.sha256(RP_ID.encode()).digest()
     coin = b"\x00" * 16 + struct.pack(">H", len(cred_id)) + cred_id + _credential_pubkey_cose(chave)
-    auth_data = rp_hash + b"\x41" + struct.pack(">I", 0) + coin
+    auth_data = rp_hash + b"\x45" + struct.pack(">I", 0) + coin
     client_json = json.dumps({"type": "webauthn.create", "challenge": _b64url(challenge2), "origin": ORIGIN}).encode()
     att_obj = {"fmt": "none", "authData": auth_data, "attStmt": {}}
     registro2 = {
@@ -299,3 +300,40 @@ def test_producao_exige_rpid_e_origin(cliente, monkeypatch):
 def test_patch_delete_passkey_inexistente_e_404(autenticado):
     assert autenticado.patch("/api/auth/webauthn/credenciais/nao-existe", json={"nome": "x"}).status_code == 404
     assert autenticado.delete("/api/auth/webauthn/credenciais/nao-existe").status_code == 404
+
+
+def test_opcoes_pedem_verificacao_do_usuario(cliente):
+    """O navegador só pede biometria/PIN se as opções disserem `required`."""
+    token = _login_token(cliente)
+    r = cliente.post("/api/auth/webauthn/register/begin", json={}, headers=_auth(token))
+    assert r.json()["opcoes"]["authenticatorSelection"]["userVerification"] == "required"
+    _registrar(cliente, token)
+    r = cliente.post("/api/auth/webauthn/login/begin", json={})
+    assert r.json()["opcoes"]["userVerification"] == "required"
+
+
+def test_registro_sem_verificacao_do_usuario_e_recusado(cliente):
+    """Passkey cadastrada sem UV entraria só com o toque no aparelho destravado."""
+    token = _login_token(cliente)
+    r = cliente.post("/api/auth/webauthn/register/begin", json={}, headers=_auth(token))
+    corpo = r.json()
+    _, _, registro = _fazer_credencial(_b64url_dec(corpo["opcoes"]["challenge"]), uv=False)
+    r2 = cliente.post("/api/auth/webauthn/register/finish",
+                      json={"token": corpo["token"], "credencial": registro}, headers=_auth(token))
+    assert r2.status_code == 400, r2.text
+    db = connect()
+    total = db.execute("SELECT COUNT(*) c FROM webauthn_credenciais").fetchone()["c"]
+    db.close()
+    assert total == 0
+
+
+def test_login_sem_verificacao_do_usuario_e_recusado(cliente):
+    """Assinatura válida, mas sem UV: a passkey substitui senha+TOTP, então não entra."""
+    token = _login_token(cliente)
+    chave, cred_id = _registrar(cliente, token)
+    corpo = cliente.post("/api/auth/webauthn/login/begin", json={}).json()
+    assertion = _fazer_assertion(chave, cred_id, _b64url_dec(corpo["opcoes"]["challenge"]), uv=False)
+    r = cliente.post("/api/auth/webauthn/login/finish", json={"token": corpo["token"], "credencial": assertion})
+    assert r.status_code == 401, r.text
+    # e o fluxo legítimo (com UV) segue valendo
+    assert _logar(cliente, chave, cred_id).status_code == 200

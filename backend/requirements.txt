@@ -10,3 +10,4 @@ slowapi>=0.1.9
 pywebpush>=2.0
 webauthn>=3.0  # passkeys (WebAuthn): registro + login sem senha
 tzdata>=2024.1  # ZoneInfo("America/Sao_Paulo") no Windows, que não tem base tz própria
+defusedxml>=0.7.1  # OFX 2.x (XML) vem de fora: sem XXE nem bilhão de risadas (routers/importador.py)
