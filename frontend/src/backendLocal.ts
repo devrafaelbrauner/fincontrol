@@ -22,7 +22,30 @@ import { isAndroidLocal } from "./plataforma";
 export type EstadoBackend =
   | { estado: "iniciando" }
   | { estado: "pronto" }
-  | { estado: "falhou"; motivo: string };
+  // `codigo` (só a casca do Android o manda) é um código estável de falha conhecida;
+  // `motivo` é sempre o texto técnico de reserva. A tela mostra `textoDaFalha`.
+  | { estado: "falhou"; motivo: string; codigo?: string };
+
+/** Códigos de falha do boot que a casca do Android sabe distinguir (`RuntimeBackend.kt`), com
+ *  a explicação que a `TelaBackend` mostra no lugar do texto técnico. Nenhuma apaga dados:
+ *  o app só deixa de abrir o banco (a `TelaBackend` já diz que os dados não foram alterados). */
+const TEXTO_POR_CODIGO = new Map<string, string>(Object.entries({
+  banco_corrompido:
+    "O arquivo do banco de dados está danificado, então o app não o abriu. "
+    + "As cópias de segurança feitas antes das atualizações continuam guardadas no aparelho.",
+  copia_antes_de_migrar_falhou:
+    "Não foi possível guardar uma cópia de segurança do banco antes de atualizá-lo "
+    + "(pode faltar espaço no aparelho). A atualização foi cancelada. Libere espaço e tente de novo.",
+  migracao_falhou:
+    "Não foi possível abrir ou atualizar o banco de dados. Os dados anteriores não foram apagados, "
+    + "e as cópias de segurança continuam na pasta de dados do app. Tente de novo.",
+}));
+
+/** O texto da falha para o usuário: a explicação do `codigo`, se for um que conhecemos; senão
+ *  o `motivo` que a casca mandou (desktop e as falhas sem código). */
+export function textoDaFalha(falha: { motivo: string; codigo?: string }): string {
+  return (falha.codigo !== undefined && TEXTO_POR_CODIGO.get(falha.codigo)) || falha.motivo;
+}
 
 interface InfoBackend {
   base: string;
