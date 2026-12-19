@@ -30,11 +30,11 @@ Decimal phases appear between their surrounding integers in numeric order.
   2. `pipeline/` não existe mais na raiz (ou está arquivado) e `PLANO.md` não aponta para caminhos inexistentes
   3. O workflow `testes.yml` roda `ruff` no backend e um linter/formatter no frontend, e ambos passam na `main`
   4. `main.py` não tem imports de `JSONResponse` (ou outros) dentro de handlers
-**Plans**: 3 plans
+**Plans**: 2/3 plans executed
 
 Plans:
-- [ ] 01-01-PLAN.md — Reconciliar TAREFAS_PENDENTES/MELHORIAS/CHANGELOG com o git log, remover pipeline/ e corrigir PLANO.md (PLAN-01, PLAN-02)
-- [ ] 01-02-PLAN.md — Backend: ruff.toml, ruff no lock com hash, correções F, imports de main.py no topo e passo ruff na CI (DEBT-05, DEBT-06)
+- [x] 01-01-PLAN.md — Reconciliar TAREFAS_PENDENTES/MELHORIAS/CHANGELOG com o git log, remover pipeline/ e corrigir PLANO.md (PLAN-01, PLAN-02)
+- [x] 01-02-PLAN.md — Backend: ruff.toml, ruff no lock com hash, correções F, imports de main.py no topo e passo ruff na CI (DEBT-05, DEBT-06)
 - [ ] 01-03-PLAN.md — Frontend: ESLint flat config lint-only, correção do bug de hooks em Sparkline, passo eslint na CI e docs de Node (DEBT-05)
 
 ### Phase 2: Rede de Testes
@@ -105,7 +105,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 (3 e 4 são ind
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Higiene de Planejamento e Gates de Qualidade | 0/3 | Not started | - |
+| 1. Higiene de Planejamento e Gates de Qualidade | 2/3 | In Progress | - |
 | 2. Rede de Testes | 0/0 | Not started | - |
 | 3. Bugs Conhecidos do Cliente | 0/0 | Not started | - |
 | 4. Refatoração do Backend | 0/0 | Not started | - |
