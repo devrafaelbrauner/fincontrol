@@ -1,7 +1,8 @@
 ---
 phase: "03"
 slug: bugs-conhecidos-do-cliente
-status: draft
+status: approved
+reviewed_at: "2026-12-19"
 shadcn_initialized: false
 preset: none
 created: "2026-12-19"
@@ -270,12 +271,12 @@ Applicable state considerations resolved: 17 covered, 0 backstop, 0 unresolved (
 
 ## Checker Sign-Off
 
-- [ ] Dimension 1 Copywriting: PASS
-- [ ] Dimension 2 Visuals: PASS
-- [ ] Dimension 3 Color: PASS
-- [ ] Dimension 4 Typography: PASS
-- [ ] Dimension 5 Spacing: PASS
-- [ ] Dimension 6 Registry Safety: PASS
-- [ ] Dimension 7 Inventory Provenance: PASS
+- [x] Dimension 1 Copywriting: FLAG (non-blocking)
+- [x] Dimension 2 Visuals: PASS
+- [x] Dimension 3 Color: PASS
+- [x] Dimension 4 Typography: FLAG (non-blocking)
+- [x] Dimension 5 Spacing: FLAG (non-blocking)
+- [x] Dimension 6 Registry Safety: PASS
+- [x] Dimension 7 Inventory Provenance: FLAG (non-blocking)
 
-**Approval:** pending
+**Approval:** approved 2026-12-19 (gsd-ui-checker) — FLAGs são recomendações, não bloqueiam o planejamento.
