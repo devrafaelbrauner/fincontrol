@@ -10,10 +10,11 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.datastructures import Headers
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from slowapi.errors import RateLimitExceeded
 
+from . import lembretes
 from .auth import COOKIE_SECURE, IS_PROD, MODO_DESKTOP, SECRET_KEY, SECRET_KEY_DEFAULT, limiter, require_auth
 from .auth import router as auth_router
 from .db import connect, migrate
@@ -100,8 +101,6 @@ _avisar_se_sem_conta()
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     """Sobe o agendador de lembretes junto com o app (e o encerra junto)."""
-    from . import lembretes
-
     tarefa = asyncio.create_task(lembretes.agendador()) if lembretes.agendador_habilitado() else None
     try:
         yield
@@ -129,8 +128,6 @@ async def _limite_excedido(_req, exc: RateLimitExceeded):
     O handler padrão do slowapi devolve `{"error": "Rate limit exceeded: 10 per 1
     minute"}`; o front só lê `detail` e mostrava o `statusText` ("Too Many Requests").
     `Retry-After` é a janela do limite que estourou (60 s nos de "/minute")."""
-    from fastapi.responses import JSONResponse
-
     try:
         espera = max(1, int(exc.limit.limit.get_expiry()))
     except (AttributeError, TypeError, ValueError):
@@ -146,8 +143,6 @@ async def _limite_excedido(_req, exc: RateLimitExceeded):
 async def _conflito(_req, exc: ConflitoDeVersao):
     """409 com a versão atual junto: sem ela a tela só saberia dizer "deu erro",
     e o dono teria que descobrir sozinho o que mudou."""
-    from fastapi.responses import JSONResponse
-
     return JSONResponse(
         status_code=409,
         content={"detail": "Este item foi alterado em outro aparelho. Recarregue para ver a versão atual.",
