@@ -42,6 +42,9 @@ const chamadas = (metodo: string, caminho?: string) =>
   m.api.mock.calls.filter(([c, init]) =>
     ((init as Init | undefined)?.method ?? "GET") === metodo && (caminho === undefined || c === caminho));
 
+/** Erro idêntico ao que `api()` lança num 409: Error com `status`. */
+const conflito = () => Object.assign(new Error("Registro alterado em outro aparelho."), { status: 409 });
+
 function rotear(path: string, init: Init = {}) {
   const metodo = init.method ?? "GET";
   if (metodo === "GET" && path === LISTA) return Promise.resolve(lista.map((l) => ({ ...l })));
@@ -156,5 +159,118 @@ describe("ContasFixas", () => {
       "/contas-fixas/lancamentos/1/desfazer-pagamento",
       { method: "POST", body: "{}", headers: { "If-Match": "2" } },
     );
+  });
+
+  it("editar abre o modal com os dados da conta e salvar manda PATCH com If-Match de conta_versao", async () => {
+    abrir();
+    await screen.findByText("Internet");
+
+    await userEvent.click(linha("Internet").getByRole("button", { name: "Editar conta" }));
+
+    const modal = within(await screen.findByRole("dialog", { name: "Editar conta fixa" }));
+    expect((modal.getByLabelText("Nome") as HTMLInputElement).value).toBe("Internet");
+    expect((modal.getByLabelText("Dia de vencimento") as HTMLInputElement).value).toBe("10");
+    expect((modal.getByLabelText("Valor estimado (R$)") as HTMLInputElement).value).toBe("100,00");
+
+    await userEvent.clear(modal.getByLabelText("Nome"));
+    await userEvent.type(modal.getByLabelText("Nome"), "Internet fibra");
+    await userEvent.clear(modal.getByLabelText("Dia de vencimento"));
+    await userEvent.type(modal.getByLabelText("Dia de vencimento"), "12");
+    await userEvent.clear(modal.getByLabelText("Valor estimado (R$)"));
+    await userEvent.type(modal.getByLabelText("Valor estimado (R$)"), "129,90");
+    await userEvent.click(modal.getByRole("button", { name: "Salvar" }));
+
+    expect(await screen.findByText("Conta fixa atualizada.")).toBeTruthy();
+    // Rota da CONTA (conta_fixa_id 11, não o id 1 do lançamento) e If-Match da
+    // conta_versao (8), não da versao do lançamento (2).
+    expect(m.api).toHaveBeenCalledWith("/contas-fixas/11", {
+      method: "PATCH",
+      body: JSON.stringify({ nome: "Internet fibra", dia_vencimento: 12, valor_estimado_cents: 12990 }),
+      headers: { "If-Match": "8" },
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByText("Internet fibra")).toBeTruthy();
+  });
+
+  it("cancelar a edição não chama a rede de escrita", async () => {
+    abrir();
+    await screen.findByText("Internet");
+
+    await userEvent.click(linha("Internet").getByRole("button", { name: "Editar conta" }));
+    const modal = within(await screen.findByRole("dialog", { name: "Editar conta fixa" }));
+    await userEvent.clear(modal.getByLabelText("Nome"));
+    await userEvent.type(modal.getByLabelText("Nome"), "Outro nome");
+    await userEvent.click(modal.getByRole("button", { name: "Cancelar" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(chamadas("PATCH")).toHaveLength(0);
+    expect(screen.getByText("Internet")).toBeTruthy();
+  });
+
+  it("excluir confirmado manda DELETE com If-Match de conta_versao", async () => {
+    const confirmar = vi.fn((_texto: string) => true);
+    vi.stubGlobal("confirm", confirmar);
+    abrir();
+    await screen.findByText("Aluguel");
+
+    await userEvent.click(linha("Aluguel").getByRole("button", { name: "Excluir conta" }));
+
+    expect(await screen.findByText("Conta fixa excluída.")).toBeTruthy();
+    expect(confirmar).toHaveBeenCalledOnce();
+    expect(String(confirmar.mock.calls[0]?.[0])).toContain("Aluguel");
+    expect(String(confirmar.mock.calls[0]?.[0])).toContain("histórico");
+    // conta_fixa_id 22 e conta_versao 9 — a versao do lançamento é 3.
+    expect(m.api).toHaveBeenCalledWith("/contas-fixas/22", { method: "DELETE", headers: { "If-Match": "9" } });
+    await waitFor(() => expect(screen.queryByText("Aluguel")).toBeNull());
+    expect(screen.getByText("Internet")).toBeTruthy();
+  });
+
+  it("excluir com a confirmação recusada não chama a rede", async () => {
+    vi.stubGlobal("confirm", vi.fn(() => false));
+    abrir();
+    await screen.findByText("Aluguel");
+
+    await userEvent.click(linha("Aluguel").getByRole("button", { name: "Excluir conta" }));
+
+    expect(chamadas("DELETE")).toHaveLength(0);
+    expect(screen.getByText("Aluguel")).toBeTruthy();
+    expect(screen.queryByText("Conta fixa excluída.")).toBeNull();
+  });
+
+  const operacoes: [string, () => Promise<void>][] = [
+    ["pagar", async () => { await userEvent.click(linha("Aluguel").getByRole("button", { name: "Pagar" })); }],
+    ["editar", async () => {
+      await userEvent.click(linha("Aluguel").getByRole("button", { name: "Editar conta" }));
+      await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Salvar" }));
+    }],
+    ["excluir", async () => {
+      vi.stubGlobal("confirm", vi.fn(() => true));
+      await userEvent.click(linha("Aluguel").getByRole("button", { name: "Excluir conta" }));
+    }],
+  ];
+
+  it.each(operacoes)("conflito (409) ao %s avisa e recarrega a lista", async (_nome, operar) => {
+    abrir();
+    await screen.findByText("Aluguel");
+    expect(chamadas("GET", LISTA)).toHaveLength(1);
+    falhaEscrita = conflito();
+
+    await operar();
+
+    const aviso = await screen.findByText("Registro alterado em outro aparelho.");
+    expect(aviso.closest(".toast")?.classList.contains("erro")).toBe(false);
+    await waitFor(() => expect(chamadas("GET", LISTA)).toHaveLength(2));
+  });
+
+  it.each(operacoes)("erro comum ao %s só avisa, sem recarregar", async (_nome, operar) => {
+    abrir();
+    await screen.findByText("Aluguel");
+    falhaEscrita = new Error("Falha no servidor.");
+
+    await operar();
+
+    const aviso = await screen.findByText("Falha no servidor.");
+    expect(aviso.closest(".toast")?.classList.contains("erro")).toBe(true);
+    expect(chamadas("GET", LISTA)).toHaveLength(1);
   });
 });
