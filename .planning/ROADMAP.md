@@ -47,7 +47,17 @@ Plans:
   3. `/auth/login` é testado com o limiter ligado (429 com `Retry-After`) e o `conftest.py` documenta quais testes desligam o limiter
   4. `cripto.py`, `setup_user.py`, `gerar_vapid.py`, `dashboard.py` e `ics.py` têm teste direto no backend
   5. O importador passa com OFX/CSV realistas, respeita `MAX_LINHAS` e `LIMITE_ARQUIVO_BYTES` e rejeita binário renomeado
-**Plans**: TBD
+**Plans**: 0/8 plans complete
+
+Plans:
+- [ ] 02-01-PLAN.md — Mover boot e resume do `main.tsx` para `main.test.tsx` e deixar `Login.test.tsx` só com o Login (TEST-01)
+- [ ] 02-02-PLAN.md — Harness de página + testes de Entradas e do `AddTransacaoModal` (criar x4, validação, erro) (TEST-02)
+- [ ] 02-03-PLAN.md — Testes de Variaveis: três exclusões, PATCH de categoria/conta, 409 e desdobramento (TEST-02)
+- [ ] 02-04-PLAN.md — Testes de ContasFixas (pagar/editar/excluir com `conta_versao`) e da Visão geral/Dashboard (TEST-02)
+- [ ] 02-05-PLAN.md — Fixture única `limiter_ligado`, tabela do limiter no `conftest.py` e `/auth/login` com 429 + `Retry-After` (TEST-03)
+- [ ] 02-06-PLAN.md — Testes diretos de `cripto.py`, `setup_user.py` e `gerar_vapid.py` (TEST-04)
+- [ ] 02-07-PLAN.md — Testes diretos de `routers/dashboard.py` e `ics.py` com a rota pública do feed (TEST-04)
+- [ ] 02-08-PLAN.md — Importador com OFX/CSV reais em `fixtures/`, fronteiras de `LIMITE_ARQUIVO_BYTES` e `MAX_LINHAS`, binário renomeado (TEST-06)
 
 ### Phase 3: Bugs Conhecidos do Cliente
 **Goal**: A fila offline não perde nem esconde escritas e a Visão geral não diz coisas sem sentido com dados zerados
