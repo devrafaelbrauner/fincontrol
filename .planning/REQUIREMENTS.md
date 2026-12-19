@@ -9,8 +9,8 @@ Marco "Endurecimento": sem features novas. Cada item vem do `CONCERNS.md` ou do 
 
 ### Planning Hygiene
 
-- [ ] **PLAN-01**: Os checkboxes de `TAREFAS_PENDENTES.md` e `MELHORIAS.md` refletem o que está mesclado na `main` (PRs #99–#104 marcados como feitos; #92, #96 e #97 registrados como drafts fora do código)
-- [ ] **PLAN-02**: `pipeline/` é arquivado ou removido se não for mais usado, sem deixar referências quebradas em `PLANO.md`
+- [x] **PLAN-01**: Os checkboxes de `TAREFAS_PENDENTES.md` e `MELHORIAS.md` refletem o que está mesclado na `main` (PRs #99–#104 marcados como feitos; #92, #96 e #97 registrados como drafts fora do código)
+- [x] **PLAN-02**: `pipeline/` é arquivado ou removido se não for mais usado, sem deixar referências quebradas em `PLANO.md`
 
 ### Security
 
@@ -39,8 +39,8 @@ Marco "Endurecimento": sem features novas. Cada item vem do `CONCERNS.md` ou do 
 - [ ] **DEBT-02**: `test_desktop_modo.py` testa comportamento em vez de `inspect.getsource`
 - [ ] **DEBT-03**: Todos os PATCH que montam `UPDATE ... SET` usam lista de colunas permitidas ou um helper único, com teste de chave injetada
 - [ ] **DEBT-04**: Toda rota mutável de tabela versionada exige `If-Match`, garantido por um teste que varre `app.routes`
-- [ ] **DEBT-05**: `ruff` (backend) e um linter/formatter do frontend rodam na CI `testes.yml` e passam
-- [ ] **DEBT-06**: `main.py` não tem imports duplicados dentro de handlers
+- [x] **DEBT-05**: `ruff` (backend) e um linter/formatter do frontend rodam na CI `testes.yml` e passam
+- [x] **DEBT-06**: `main.py` não tem imports duplicados dentro de handlers
 
 ### Testing
 
@@ -80,10 +80,10 @@ Fora deste marco; fica registrado no backlog.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| PLAN-01 | Phase 1 | Pending |
-| PLAN-02 | Phase 1 | Pending |
-| DEBT-05 | Phase 1 | Pending |
-| DEBT-06 | Phase 1 | Pending |
+| PLAN-01 | Phase 1 | Complete |
+| PLAN-02 | Phase 1 | Complete |
+| DEBT-05 | Phase 1 | Complete |
+| DEBT-06 | Phase 1 | Complete |
 | TEST-01 | Phase 2 | Pending |
 | TEST-02 | Phase 2 | Pending |
 | TEST-03 | Phase 2 | Pending |

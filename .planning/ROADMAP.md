@@ -12,7 +12,7 @@ Marco de endurecimento (sem features novas) sobre o FinControl 1.2.1. A ordem se
 
 Decimal phases appear between their surrounding integers in numeric order.
 
-- [ ] **Phase 1: Higiene de Planejamento e Gates de Qualidade** - Docs de planejamento batem com o `git log` e a CI passa a rodar lint/formatter
+- [x] **Phase 1: Higiene de Planejamento e Gates de Qualidade** - Docs de planejamento batem com o `git log` e a CI passa a rodar lint/formatter (completed 2026-12-19)
 - [ ] **Phase 2: Rede de Testes** - Testes de boot, fluxos críticos de UI, rate limit, módulos sem teste direto e importador real antes de qualquer refactor
 - [ ] **Phase 3: Bugs Conhecidos do Cliente** - Fila offline sem colisão de IDs e sem itens presos, texto da Visão geral coerente com valores zerados
 - [ ] **Phase 4: Refatoração do Backend** - Import de `app.main` sem efeitos colaterais, `UPDATE` com colunas permitidas e `If-Match` garantido por teste
@@ -30,7 +30,7 @@ Decimal phases appear between their surrounding integers in numeric order.
   2. `pipeline/` não existe mais na raiz (ou está arquivado) e `PLANO.md` não aponta para caminhos inexistentes
   3. O workflow `testes.yml` roda `ruff` no backend e um linter/formatter no frontend, e ambos passam na `main`
   4. `main.py` não tem imports de `JSONResponse` (ou outros) dentro de handlers
-**Plans**: 3/3 plans executed
+**Plans**: 3/3 plans complete
 
 Plans:
 - [x] 01-01-PLAN.md — Reconciliar TAREFAS_PENDENTES/MELHORIAS/CHANGELOG com o git log, remover pipeline/ e corrigir PLANO.md (PLAN-01, PLAN-02)
@@ -105,7 +105,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 (3 e 4 são ind
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Higiene de Planejamento e Gates de Qualidade | 3/3 | In Progress | - |
+| 1. Higiene de Planejamento e Gates de Qualidade | 3/3 | Complete    | 2026-12-19 |
 | 2. Rede de Testes | 0/0 | Not started | - |
 | 3. Bugs Conhecidos do Cliente | 0/0 | Not started | - |
 | 4. Refatoração do Backend | 0/0 | Not started | - |
