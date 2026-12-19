@@ -279,7 +279,7 @@ FinControl is a single-user personal-finance app. One FastAPI process owns one S
 **Authentication:** `require_auth` dependency applied at router-registration time in `backend/app/main.py` (not per route). Public: `/api/auth/*` (status, cadastro, login, refresh, logout), WebAuthn login, `/api/health`, `/calendar/{token}.ics`. Sessions: access JWT 30 min, refresh JWT 30 days rotated with 30 s grace window, max 10 sessions, TOTP anti-replay, passkeys optional.
 **Rate limiting:** slowapi `limiter` (`backend/app/auth.py`), decorators on login/refresh/logout and AI endpoints (`@limiter.limit("10/minute")` in `backend/app/routers/ia.py`).
 **Deploy topology:** Caddy terminates TLS, proxies `/api/*` and `/calendar/*` to uvicorn on `127.0.0.1:8000`, serves `frontend/dist` for everything else (`deploy/Caddyfile`, `deploy/fincontrol.service`, `deploy/deploy.sh`).
-**Release pipeline:** GitHub Actions in `.github/workflows/` (`testes.yml`, `security.yml`, `release.yml`, `wheels-android.yml`); the `pipeline/` directory holds agent-pipeline specs (`pipeline/ARCHITECTURE.md`, `SPEC.md`, `TASKS.md`), not application code.
+**Release pipeline:** GitHub Actions in `.github/workflows/` (`testes.yml`, `security.yml`, `release.yml`, `wheels-android.yml`).
 
 ---
 

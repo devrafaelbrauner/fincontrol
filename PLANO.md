@@ -4,6 +4,8 @@ App pessoal de finanças (single-user) — contas fixas, variáveis, entradas, m
 
 *Refinado em 24/07/2026 a partir do plano v1. Mudanças principais: decisões fechadas (sem opções em aberto), correções técnicas no modelo de dados e nos jobs, segurança detalhada, roadmap com critérios de verificação por fase.*
 
+*Status: as Fases 0–4 foram entregues até a 1.2.1; este é o plano original, mantido como referência histórica. O estado atual está em `CHANGELOG.md`, `TAREFAS_PENDENTES.md` e `MELHORIAS.md`.*
+
 ---
 
 ## 1. Decisões fechadas (antes eram "opções")
@@ -15,7 +17,7 @@ App pessoal de finanças (single-user) — contas fixas, variáveis, entradas, m
 | Hospedagem | **VPS Hetzner** (a mesma que já roda o relay do Notion, ou uma CX22 dedicada ~€4/mês) com Caddy ou Nginx + HTTPS | Evita depender do túnel via rede do hospital, que é instável — este app será acessado de qualquer lugar, o tempo todo |
 | Calendário | **Feed `.ics` assinável (`webcal://`)** servido pelo backend | Uma implementação cobre Apple Calendar e Google Calendar; a API OAuth do Google fica descartada (complexidade sem ganho real para 1 usuário) |
 | IA | **OpenRouter como caminho único no MVP** | Uma chave, múltiplos modelos (inclusive multimodais para ler PDF/foto). Suporte a chaves diretas (Anthropic/OpenAI/xAI) só se um dia fizer falta — não construir agora |
-| Local do projeto | `~/projects/fincontrol/` (monorepo: `backend/` + `frontend/`) | Ao lado dos seus outros projetos |
+| Local do projeto | raiz do repositório (monorepo `backend/` + `frontend/`) | Ao lado dos seus outros projetos |
 | Entrada de dados financeiros | **100% manual — sem integração com instituições financeiras** (digitação, exportação OFX/CSV, comprovante via IA; nada de Pluggy/Open Finance/agregadores/sync bancário) | Decisão do dono (21/nov/2026): dado financeiro não passa por terceiro. O importador OFX/CSV (migration 023) + regras de automação (019) existem para tirar o esforço da rotina manual sem buscar dado lá fora. Não propor integração bancária de novo |
 
 **Nota sobre OAuth com assinatura Claude/ChatGPT:** confirmado — não existe fluxo público de "login com sua conta de assinatura" para uso de API por apps de terceiros (jul/2026). Removido do plano; acesso programático é só via chave de API paga por uso, e o OpenRouter resolve isso melhor.
@@ -163,5 +165,5 @@ Push notifications (PWA instalada), insights mensais de IA, e **somente se a PWA
 ## 7. Próximos passos imediatos
 
 1. ~~Confirmar stack~~ → **fechada: React+TS+Vite PWA / FastAPI+SQLite / VPS Hetzner.**
-2. Gerar o esqueleto do projeto em `~/projects/fincontrol/` (Fase 0) — próximo passo executável.
+2. Gerar o esqueleto do projeto na raiz do repositório (monorepo `backend/` + `frontend/`) (Fase 0) — próximo passo executável.
 3. Provisionar/reaproveitar a VPS e apontar um subdomínio.

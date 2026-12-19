@@ -65,7 +65,6 @@ fincontrol/
 ├── macos/                      # Legacy AppKit WKWebView wrapper (fallback only)
 ├── scripts/versao.sh           # Bump/sync version mirrors
 ├── docs/runs/                  # Archived run briefs/decisions (android-local, onda-1-2026-12)
-├── pipeline/                   # Agent-pipeline specs/state (SPEC, TASKS, ARCHITECTURE, gates.json)
 └── .planning/                  # GSD planning output (this map)
 ```
 
@@ -120,8 +119,8 @@ fincontrol/
 **`macos/`:**
 - Purpose: experimental/obsolete Swift AppKit wrapper (`Sources/main.swift`, `project.yml` for XcodeGen). No new features.
 
-**`pipeline/` and `docs/runs/`:**
-- Purpose: process documents for the agent pipeline (specs, task lists, readiness gates, run briefs). Not part of the runtime.
+**`docs/runs/`:**
+- Purpose: process documents (run briefs and decisions). Not part of the runtime.
 
 ## Key File Locations
 

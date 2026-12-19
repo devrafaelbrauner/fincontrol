@@ -51,12 +51,6 @@ Itens "Pendentes conhecidos" repetem o que já está registrado em `MELHORIAS.md
 - Files: `backend/app/main.py`
 - Fix approach: um import no topo.
 
-**Docs de planejamento defasadas em relação ao git:**
-- Issue: `TAREFAS_PENDENTES.md` (seção "onda 3") ainda lista os PRs #99–#104 como abertos e "Nenhum foi mesclado", mas `git log` mostra os commits de #99, #100, #101, #102, #103 e #104 na `main` (ex.: `e800ac2`, `bc8a3ca`, `63534b1`, `46967c6`, `9991d4e`, `f91d2db`). `pipeline/STATE.json` fala em "WIP … uncommitted em revisao-pos-1.2.1" e `pipeline/gates.json` está `configured=false`. `PLANO.md` descreve a arquitetura v2 de julho de 2026 (PWA only).
-- Files: `TAREFAS_PENDENTES.md`, `MELHORIAS.md`, `pipeline/STATE.json`, `pipeline/gates.json`, `PLANO.md`
-- Impact: fase de planejamento pode re-trabalhar o que já está mesclado ou ignorar o que ainda está aberto (#96, #97, #92 seguem drafts não presentes no código).
-- Fix approach: reconciliar checkboxes com `git log` antes de planejar; arquivar `pipeline/` se não for mais usado.
-
 **App AppKit legado mantido sem uso:**
 - Files: `macos/` (`macos/Sources/main.swift`, `macos/project.yml`, `macos/README.md`)
 - Impact: código obsoleto ("rollback only", README próprio); manutenção zero, mas ruído e risco de confusão com a casca Tauri.
