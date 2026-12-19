@@ -257,8 +257,8 @@ S9, Q2 antes de S11a.
 
 # TAREFAS — onda de correções 2026-12 (verificação completa de prontidão nativa)
 
-Run NEXUS (perfil `patch`/`feature` por PR; revisores novos; nenhum PR mesclado). Detalhes e decisões em
-`docs/runs/onda-1-2026-12/DECISIONS.md`. Ordem de merge (feita até o #94; ficam o #98 e os drafts): **#87** (react-router; zera o
+Run NEXUS (perfil `patch`/`feature` por PR; revisores novos). Detalhes e decisões em
+`docs/runs/onda-1-2026-12/DECISIONS.md`. Ordem de merge (feita até o #94; o #98 também foi mesclado e ficam só os drafts #97, #96 e #92): **#87** (react-router; zera o
 `npm audit`) → #91 (CI) → #88 → #95 (regerar o `package-lock.json` depois do #87, em vez de resolver à mão) → #89 → #93/#90 → #94 →
 #97, #96 e #92 só depois de fechar os MÉDIOs / validar (draft).
 
@@ -270,22 +270,21 @@ Run NEXUS (perfil `patch`/`feature` por PR; revisores novos; nenhum PR mesclado)
 - [x] **#93** (mesclado, 2792b5c) `fix(auth)` access token revogável + passkey com UV.
 - [x] **#90** (mesclado, f63e06d) `fix(seguranca)` limites de IA, OFX com defusedxml, `foreign_key_check`, backup offsite.
 - [x] **#94** (mesclado, ce67448) `fix(tauri)` Job Object obrigatório (decisão em aberto).
-- [ ] **#97** (draft) `feat(backend)` backup em zip: exportar, analisar, aplicar (S4a; sem UI). 3 revisões appsec; 2 MÉDIOs abertos (ver MELHORIAS).
-- [ ] **#96** (draft) Android S3a parcial — **NOT_TESTED**, não compila neste host.
-- [ ] **#92** (draft) CSP estrita do Tauri — **NOT_TESTED** com o app aberto.
+- [x] **#98** (mesclado, 19fa490) `docs` registra a onda de correções 2026-12 (PRs #87–#97).
+- [ ] **#97** (draft, fora da `main`; branch `origin/nx/backend-backup-zip`) `feat(backend)` backup em zip: exportar, analisar, aplicar (S4a; sem UI). 4 rodadas appsec: sem ALTO aberto; resta importar uma cópia real e os pré-requisitos da UI (ver MELHORIAS).
+- [ ] **#96** (draft, fora da `main`; branch `origin/nx/android-s3a-estatico`) Android S3a parcial — **NOT_TESTED**, não compila neste host; segue sem validação em aparelho.
+- [ ] **#92** (draft, fora da `main`; branch `origin/nx/tauri-csp-estrita`) CSP estrita do Tauri — **NOT_TESTED** com o app aberto; segue sem validação em aparelho.
 - [ ] **H7** (humano) marcar `Testes` como check obrigatório na `main`; secrets `RELEASES_PAT` e `VITE_API_BASE`;
   certificados (Authenticode, Developer ID) e keystore Android de release; decisões de `DECISIONS.md`.
 
 # TAREFAS — onda 3 (respostas do dono ao arquivo de pendências, 2026-12-01)
 
-Cada PR abaixo foi aberto por um implementador, revisado por revisor novo (appsec nos de auth/CORS/backup) e tem os 4 checks obrigatórios verdes. **Nenhum foi mesclado**: o dono autorizou só a lista da onda 1; estes aguardam "pode mesclar o #N". Ordem sugerida: #100 → #102 → #101 → #99 → #104 → #103 (só depois dos builds novos do iOS e do APK `nuvem`).
+Cada PR abaixo foi aberto por um implementador, revisado por revisor novo (appsec nos de auth/CORS/backup) e tem os 4 checks obrigatórios verdes. Mesclados na `main` (2026-12-01). Ordem de publicação: #100 → #102 → #101 → #99 → #104 → #103 (só depois dos builds novos do iOS e do APK `nuvem`).
 
-- [ ] **#99** `feat(front)` aviso antes de "Sair" com fila pendente (+ sessão vencida preserva a fila).
-- [ ] **#100** `ci` semgrep pinado (a SAST antiga não rodava), `cargo-audit`, locks com hash.
-- [ ] **#101** `fix` `comAuth` renova em rotas webauthn; 429 em português com `Retry-After`.
-- [ ] **#102** `fix(db)` `foreign_key_check` por tabela e mensagem legível no boot.
-- [ ] **#103** `fix(seguranca)` claims do refresh, CORS sem credenciais para apps, tetos do importador, `nosemgrep`. Ordem de publicação: apps primeiro, VPS depois.
-- [ ] **#104** `fix(auth)` reemissão de sessão no aparelho atual ao trocar/desativar o 2FA (só com o refresh da sessão).
-- [ ] **#97** (draft) backup em zip, 4 rodadas appsec: sem ALTO aberto; resta importar uma cópia real e os pré-requisitos da UI (ver MELHORIAS).
-- [ ] **#96** (draft) Android S3a parcial e **#92** (draft) CSP estrita: seguem sem validação em aparelho.
+- [x] **#99** (mesclado, e800ac2) `feat(front)` aviso antes de "Sair" com fila pendente (+ sessão vencida preserva a fila).
+- [x] **#100** (mesclado, bc8a3ca) `ci` semgrep pinado (a SAST antiga não rodava), `cargo-audit`, locks com hash.
+- [x] **#101** (mesclado, 63534b1) `fix` `comAuth` renova em rotas webauthn; 429 em português com `Retry-After`.
+- [x] **#102** (mesclado, 46967c6) `fix(db)` `foreign_key_check` por tabela e mensagem legível no boot.
+- [x] **#103** (mesclado, 9991d4e) `fix(seguranca)` claims do refresh, CORS sem credenciais para apps, tetos do importador, `nosemgrep`. Ordem de publicação: apps primeiro, VPS depois.
+- [x] **#104** (mesclado, f91d2db) `fix(auth)` reemissão de sessão no aparelho atual ao trocar/desativar o 2FA (só com o refresh da sessão).
 - [ ] Fora desta onda por exigir ambiente: biometria no cofre (Android Keystore com autenticação; Mac/Windows precisam de código nativo), `file_paths.xml` e `minifyEnabled` do Android (precisam de SDK), S3a restante, S3b, UI do backup (Open Design), sync (canal C), release (RELEASES_PAT, VITE_API_BASE).
