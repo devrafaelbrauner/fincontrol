@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?OFX OFXHEADER="200" VERSION="220" SECURITY="NONE" OLDFILEUID="NONE" NEWFILEUID="NONE"?>
+<OFX>
+  <SIGNONMSGSRSV1>
+    <SONRS>
+      <STATUS><CODE>0</CODE><SEVERITY>INFO</SEVERITY></STATUS>
+      <DTSERVER>20261110120000</DTSERVER>
+      <LANGUAGE>POR</LANGUAGE>
+    </SONRS>
+  </SIGNONMSGSRSV1>
+  <BANKMSGSRSV1>
+    <STMTTRNRS>
+      <TRNUID>2001</TRNUID>
+      <STMTRS>
+        <CURDEF>BRL</CURDEF>
+        <BANKACCTFROM>
+          <BANKID>0888</BANKID>
+          <ACCTID>98765-4</ACCTID>
+          <ACCTTYPE>CHECKING</ACCTTYPE>
+        </BANKACCTFROM>
+        <BANKTRANLIST>
+          <DTSTART>20261101</DTSTART>
+          <DTEND>20261110</DTEND>
+          <STMTTRN>
+            <TRNTYPE>DEBIT</TRNTYPE>
+            <DTPOSTED>20261103T120000[-3:BRT]</DTPOSTED>
+            <TRNAMT>-23.40</TRNAMT>
+            <FITID>X1</FITID>
+            <NAME>PADARIA AÇAÍ</NAME>
+          </STMTTRN>
+          <STMTTRN>
+            <TRNTYPE>CREDIT</TRNTYPE>
+            <DTPOSTED>20261104</DTPOSTED>
+            <TRNAMT>1800.00</TRNAMT>
+            <FITID>X2</FITID>
+            <NAME>TRANSFERÊNCIA RECEBIDA</NAME>
+          </STMTTRN>
+          <STMTTRN>
+            <TRNTYPE>DEBIT</TRNTYPE>
+            <DTPOSTED>20261106</DTPOSTED>
+            <TRNAMT>-649.99</TRNAMT>
+            <FITID>X3</FITID>
+            <NAME></NAME>
+            <MEMO>MENSALIDADE ACADEMIA</MEMO>
+          </STMTTRN>
+          <STMTTRN>
+            <TRNTYPE>DEBIT</TRNTYPE>
+            <DTPOSTED>20261109</DTPOSTED>
+            <TRNAMT>-5.00</TRNAMT>
+            <FITID>X4</FITID>
+            <NAME>TARIFA BANCÁRIA</NAME>
+          </STMTTRN>
+        </BANKTRANLIST>
+      </STMTRS>
+    </STMTTRNRS>
+  </BANKMSGSRSV1>
+</OFX>
