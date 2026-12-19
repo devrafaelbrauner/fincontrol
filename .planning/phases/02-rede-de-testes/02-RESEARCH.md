@@ -430,14 +430,17 @@ Fonte: padrão `test_auth_sessoes.py:259-271`.
 | A3 | Mover `analisar/confirmar/corpo_linha` de `test_importador.py` para o `conftest.py` é aceitável (versus importar de `.test_importador`) | Code Examples | Baixo: é só organização; ambas as opções funcionam. |
 | A4 | `Variaveis`: desdobrar é caso de "editar" suficiente para o critério 2, além do PATCH inline de categoria/conta | Pattern 2 | Baixo/médio: se o dono espera edição de descrição/valor, **não existe** tela para isso hoje (editar valor/descrição de variável não está em nenhuma UI lida) — não é lacuna de teste. |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. **Corrigir ou só registrar o `DTSTAMP` do `.ics` e a ausência de teto de linhas em `/analisar`?**
+   - RESOLVED: só registrar o `DTSTAMP` e a ausência do teto `MAX_LINHAS` em `/analisar` nos SUMMARYs (02-07 e 02-08); nenhuma mudança em `backend/app/`.
    - What we know: ambos são comportamento atual, medido; CONTEXT.md manda registrar em SUMMARY e não corrigir produção nesta fase, "salvo trivial e necessário".
    - What's unclear: se o dono quer um item de backlog formal.
    - Recommendation: registrar os dois no SUMMARY da fase (com a evidência acima) e **não** tocar `backend/app/`. O `DTSTAMP` é trivial, mas não é necessário para nenhum teste passar.
 2. **Quantos casos por página?** CONTEXT.md deixa a granularidade com o planejador. Recomendação: ~5–8 casos por página/modal (tabela do Pattern 2), cada um com uma razão de existir de uma linha.
+   - RESOLVED: ~5–8 casos por página/modal; as páginas "principais" são Dashboard, Entradas, Variaveis e ContasFixas (planos 02-02 a 02-04).
 3. **`conftest.py` ou `.test_importador` como casa dos helpers `analisar/confirmar`?** Ver A3; recomendação: `conftest.py` (assim `test_importador_limites.py` não importa de outro arquivo de teste).
+   - RESOLVED: o 02-08 importa `analisar`, `confirmar` e `corpo_linha` de `.test_importador` (`from .test_importador import ...`), porque o 02-05 é dono do `conftest.py` e roda antes; nenhum helper é movido.
 
 ## Environment Availability
 
