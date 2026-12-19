@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "../components/Toast";
@@ -23,10 +23,19 @@ const salario = (extra: Partial<Linha> = {}): Linha => ({
   recorrente: 0, conta_id: null, conta_nome: null, ...extra,
 });
 
+const corrente: Conta = { id: 7, banco: "Nubank", nome: "Corrente", tipo: "corrente", ativa: true };
+
 // Estado mutável do "servidor": o GET seguinte à escrita reflete a escrita.
 let entradas: Linha[];
 let contas: Conta[];
 let falhaEscrita: Error | null;
+
+const chamadas = (metodo: string, caminho?: string) =>
+  m.api.mock.calls.filter(([c, init]) =>
+    ((init as Init | undefined)?.method ?? "GET") === metodo && (caminho === undefined || c === caminho));
+
+/** Erro idêntico ao que `api()` lança num 409: Error com `status`. */
+const conflito = () => Object.assign(new Error("Registro alterado em outro aparelho."), { status: 409 });
 
 function rotear(path: string, init: Init = {}) {
   const metodo = init.method ?? "GET";
@@ -96,5 +105,82 @@ describe("Entradas", () => {
     expect(confirmar).toHaveBeenCalledOnce();
     expect(m.api).toHaveBeenCalledWith("/entradas/1", { method: "DELETE", headers: { "If-Match": "3" } });
     expect(await screen.findByText("Entrada excluída.")).toBeTruthy();
+  });
+
+  it("excluir com a confirmação recusada não chama o DELETE", async () => {
+    vi.stubGlobal("confirm", vi.fn(() => false));
+    abrir();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Excluir" }));
+
+    expect(chamadas("DELETE")).toHaveLength(0);
+    expect(screen.getByText("Salário")).toBeTruthy();
+    expect(screen.queryByText("Entrada excluída.")).toBeNull();
+  });
+
+  it("conflito (409) ao excluir avisa sem estilo de erro e recarrega a lista", async () => {
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    falhaEscrita = conflito();
+    abrir();
+    await screen.findByText("Salário");
+    expect(chamadas("GET", LISTA)).toHaveLength(1);
+
+    await userEvent.click(screen.getByRole("button", { name: "Excluir" }));
+
+    const aviso = await screen.findByText("Registro alterado em outro aparelho.");
+    expect(aviso.closest("[role=status]")?.classList.contains("erro")).toBe(false);
+    await waitFor(() => expect(chamadas("GET", LISTA)).toHaveLength(2));
+    expect(screen.getByText("Salário")).toBeTruthy();
+  });
+
+  it("erro do servidor ao excluir mostra toast de erro e mantém a linha", async () => {
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    falhaEscrita = new Error("falha");
+    abrir();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Excluir" }));
+
+    const aviso = await screen.findByText("falha");
+    expect(aviso.closest("[role=status]")?.classList.contains("erro")).toBe(true);
+    expect(screen.getByText("Salário")).toBeTruthy();
+    expect(chamadas("GET", LISTA)).toHaveLength(1);
+  });
+
+  it("trocar a conta manda PATCH com conta_id e If-Match da versão", async () => {
+    contas = [corrente];
+    abrir();
+    await screen.findByRole("option", { name: "Corrente · Nubank" });
+
+    await userEvent.selectOptions(screen.getByLabelText("Conta de Salário"), "7");
+
+    expect(m.api).toHaveBeenCalledWith("/entradas/1", {
+      method: "PATCH", body: JSON.stringify({ conta_id: 7 }), headers: { "If-Match": "3" },
+    });
+  });
+
+  it("desvincular a conta manda conta_id null explícito", async () => {
+    contas = [corrente];
+    entradas = [salario({ conta_id: 7, conta_nome: "Corrente" })];
+    abrir();
+    const seletor = await screen.findByLabelText("Conta de Salário");
+
+    await userEvent.selectOptions(seletor, "— sem conta —");
+
+    expect(m.api).toHaveBeenCalledWith("/entradas/1", {
+      method: "PATCH", body: JSON.stringify({ conta_id: null }), headers: { "If-Match": "3" },
+    });
+  });
+
+  it("conflito (409) ao trocar a conta avisa e recarrega a lista", async () => {
+    contas = [corrente];
+    falhaEscrita = conflito();
+    abrir();
+    await screen.findByRole("option", { name: "Corrente · Nubank" });
+    expect(chamadas("GET", LISTA)).toHaveLength(1);
+
+    await userEvent.selectOptions(screen.getByLabelText("Conta de Salário"), "7");
+
+    expect(await screen.findByText("Registro alterado em outro aparelho.")).toBeTruthy();
+    await waitFor(() => expect(chamadas("GET", LISTA)).toHaveLength(2));
   });
 });
