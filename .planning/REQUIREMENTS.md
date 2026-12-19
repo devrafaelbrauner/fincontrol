@@ -44,12 +44,12 @@ Marco "Endurecimento": sem features novas. Cada item vem do `CONCERNS.md` ou do 
 
 ### Testing
 
-- [ ] **TEST-01**: Os testes de boot e de resume do `main.tsx` ficam num `main.test.tsx` próprio
-- [ ] **TEST-02**: Há testes das páginas principais e do `AddTransacaoModal` para os fluxos críticos (criar, editar, excluir)
-- [ ] **TEST-03**: O rate limit de `/auth/login` é exercitado com o limiter ligado, e `conftest.py` deixa claro quais testes o desligam
-- [ ] **TEST-04**: `cripto.py`, `setup_user.py`, `gerar_vapid.py`, `dashboard.py` e `ics.py` têm teste direto
+- [x] **TEST-01**: Os testes de boot e de resume do `main.tsx` ficam num `main.test.tsx` próprio
+- [x] **TEST-02**: Há testes das páginas principais e do `AddTransacaoModal` para os fluxos críticos (criar, editar, excluir)
+- [x] **TEST-03**: O rate limit de `/auth/login` é exercitado com o limiter ligado, e `conftest.py` deixa claro quais testes o desligam
+- [x] **TEST-04**: `cripto.py`, `setup_user.py`, `gerar_vapid.py`, `dashboard.py` e `ics.py` têm teste direto
 - [ ] **TEST-05**: Nenhum teste do backend depende da ordem dos testes (`test_desktop_modo.py`, `test_desktop_boot.py`), conferido rodando com `-p no:randomly`/`-k` isolado e em ordem aleatória
-- [ ] **TEST-06**: O importador é testado com OFX/CSV realistas e com os limites `MAX_LINHAS` e `LIMITE_ARQUIVO_BYTES`, e rejeita binário renomeado
+- [x] **TEST-06**: O importador é testado com OFX/CSV realistas e com os limites `MAX_LINHAS` e `LIMITE_ARQUIVO_BYTES`, e rejeita binário renomeado
 
 ## v2 Requirements
 
@@ -84,11 +84,11 @@ Fora deste marco; fica registrado no backlog.
 | PLAN-02 | Phase 1 | Complete |
 | DEBT-05 | Phase 1 | Complete |
 | DEBT-06 | Phase 1 | Complete |
-| TEST-01 | Phase 2 | Pending |
-| TEST-02 | Phase 2 | Pending |
-| TEST-03 | Phase 2 | Pending |
-| TEST-04 | Phase 2 | Pending |
-| TEST-06 | Phase 2 | Pending |
+| TEST-01 | Phase 2 | Complete |
+| TEST-02 | Phase 2 | Complete |
+| TEST-03 | Phase 2 | Complete |
+| TEST-04 | Phase 2 | Complete |
+| TEST-06 | Phase 2 | Complete |
 | BUG-01 | Phase 3 | Pending |
 | BUG-02 | Phase 3 | Pending |
 | BUG-03 | Phase 3 | Pending |

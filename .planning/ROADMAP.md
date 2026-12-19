@@ -13,7 +13,7 @@ Marco de endurecimento (sem features novas) sobre o FinControl 1.2.1. A ordem se
 Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Higiene de Planejamento e Gates de Qualidade** - Docs de planejamento batem com o `git log` e a CI passa a rodar lint/formatter (completed 2026-12-19)
-- [ ] **Phase 2: Rede de Testes** - Testes de boot, fluxos críticos de UI, rate limit, módulos sem teste direto e importador real antes de qualquer refactor
+- [x] **Phase 2: Rede de Testes** - Testes de boot, fluxos críticos de UI, rate limit, módulos sem teste direto e importador real antes de qualquer refactor (completed 2026-12-19)
 - [ ] **Phase 3: Bugs Conhecidos do Cliente** - Fila offline sem colisão de IDs e sem itens presos, texto da Visão geral coerente com valores zerados
 - [ ] **Phase 4: Refatoração do Backend** - Import de `app.main` sem efeitos colaterais, `UPDATE` com colunas permitidas e `If-Match` garantido por teste
 - [ ] **Phase 5: Endurecimento de Autenticação e API** - MFA, teto de login, ambiente de produção, `totp_secret` cifrado, erros da IA e rotas públicas
@@ -47,17 +47,17 @@ Plans:
   3. `/auth/login` é testado com o limiter ligado (429 com `Retry-After`) e o `conftest.py` documenta quais testes desligam o limiter
   4. `cripto.py`, `setup_user.py`, `gerar_vapid.py`, `dashboard.py` e `ics.py` têm teste direto no backend
   5. O importador passa com OFX/CSV realistas, respeita `MAX_LINHAS` e `LIMITE_ARQUIVO_BYTES` e rejeita binário renomeado
-**Plans**: 0/8 plans complete
+**Plans**: 8/8 plans complete
 
 Plans:
-- [ ] 02-01-PLAN.md — Mover boot e resume do `main.tsx` para `main.test.tsx` e deixar `Login.test.tsx` só com o Login (TEST-01)
-- [ ] 02-02-PLAN.md — Harness de página + testes de Entradas e do `AddTransacaoModal` (criar x4, validação, erro) (TEST-02)
-- [ ] 02-03-PLAN.md — Testes de Variaveis: três exclusões, PATCH de categoria/conta, 409 e desdobramento (TEST-02)
-- [ ] 02-04-PLAN.md — Testes de ContasFixas (pagar/editar/excluir com `conta_versao`) e da Visão geral/Dashboard (TEST-02)
-- [ ] 02-05-PLAN.md — Fixture única `limiter_ligado`, tabela do limiter no `conftest.py` e `/auth/login` com 429 + `Retry-After` (TEST-03)
-- [ ] 02-06-PLAN.md — Testes diretos de `cripto.py`, `setup_user.py` e `gerar_vapid.py` (TEST-04)
-- [ ] 02-07-PLAN.md — Testes diretos de `routers/dashboard.py` e `ics.py` com a rota pública do feed (TEST-04)
-- [ ] 02-08-PLAN.md — Importador com OFX/CSV reais em `fixtures/`, fronteiras de `LIMITE_ARQUIVO_BYTES` e `MAX_LINHAS`, binário renomeado (TEST-06)
+- [x] 02-01-PLAN.md — Mover boot e resume do `main.tsx` para `main.test.tsx` e deixar `Login.test.tsx` só com o Login (TEST-01)
+- [x] 02-02-PLAN.md — Harness de página + testes de Entradas e do `AddTransacaoModal` (criar x4, validação, erro) (TEST-02)
+- [x] 02-03-PLAN.md — Testes de Variaveis: três exclusões, PATCH de categoria/conta, 409 e desdobramento (TEST-02)
+- [x] 02-04-PLAN.md — Testes de ContasFixas (pagar/editar/excluir com `conta_versao`) e da Visão geral/Dashboard (TEST-02)
+- [x] 02-05-PLAN.md — Fixture única `limiter_ligado`, tabela do limiter no `conftest.py` e `/auth/login` com 429 + `Retry-After` (TEST-03)
+- [x] 02-06-PLAN.md — Testes diretos de `cripto.py`, `setup_user.py` e `gerar_vapid.py` (TEST-04)
+- [x] 02-07-PLAN.md — Testes diretos de `routers/dashboard.py` e `ics.py` com a rota pública do feed (TEST-04)
+- [x] 02-08-PLAN.md — Importador com OFX/CSV reais em `fixtures/`, fronteiras de `LIMITE_ARQUIVO_BYTES` e `MAX_LINHAS`, binário renomeado (TEST-06)
 
 ### Phase 3: Bugs Conhecidos do Cliente
 **Goal**: A fila offline não perde nem esconde escritas e a Visão geral não diz coisas sem sentido com dados zerados
@@ -116,7 +116,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 (3 e 4 são ind
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Higiene de Planejamento e Gates de Qualidade | 3/3 | Complete    | 2026-12-19 |
-| 2. Rede de Testes | 0/0 | Not started | - |
+| 2. Rede de Testes | 8/8 | Complete    | 2026-12-19 |
 | 3. Bugs Conhecidos do Cliente | 0/0 | Not started | - |
 | 4. Refatoração do Backend | 0/0 | Not started | - |
 | 5. Endurecimento de Autenticação e API | 0/0 | Not started | - |
