@@ -24,7 +24,7 @@ App pessoal de finanças (single-user, UI e domínio em pt-BR): contas fixas, va
 
 ## Languages
 
-- Python 3.12 - backend API (`backend/app/`), CI target (`.github/workflows/testes.yml`, `python-version: "3.12"`; locks compiled with `--python-version 3.12`). VPS needs Python 3.11+ (`deploy/README.md`).
+- Python 3.12 - backend API (`backend/app/`), CI target (`.github/workflows/testes.yml`, `python-version: "3.12"`; locks compiled with `--python-version 3.12`). VPS needs Python 3.12+ (`deploy/README.md`).
 - TypeScript ^5.5 (lock: 5.9.3) - frontend (`frontend/src/`), `strict: true`, `noUnusedLocals`, target ES2020 (`frontend/tsconfig.json`).
 - Rust (edition 2021, stable toolchain) - Tauri shell: window, OS vault, sidecar lifecycle, updater (`frontend/src-tauri/src/lib.rs`, `frontend/src-tauri/src/sidecar.rs`).
 - Kotlin 2.0.21 - Android `local` flavor shell (`frontend/android/app/src/local/java/com/rafaelbrauner/fincontrol/*.kt`).
@@ -162,7 +162,7 @@ App pessoal de finanças (single-user, UI e domínio em pt-BR): contas fixas, va
 - Line endings LF. `.gitattributes` forces `frontend/index.html` to `eol=lf` (the CSP script hash depends on it) — never convert it to CRLF.
 - Frontend: `frontend/tsconfig.json` has `"strict": true`, `"noUnusedLocals": true`, `"isolatedModules": true`, target ES2020. `npx tsc --noEmit` is a CI gate (`.github/workflows/testes.yml`) and part of `npm run build`. Remove unused locals or the build fails.
 - `eslint-disable-next-line react-hooks/exhaustive-deps` appears in a few places (`frontend/src/components/Bloqueio.tsx`, `BuscaGlobal.tsx`, `pages/Recursos.tsx`) although ESLint is not installed; keep the comment where an effect intentionally omits a dep, with a reason.
-- Backend: no linter in CI, but code carries Ruff-style suppressions: `# noqa: E402` (imports after env setup in `backend/tests/conftest.py`), `# noqa: SIM115`, `# noqa: S603`, `# noqa: S606`. Keep `# noqa: <code>` specific; never bare `# noqa`.
+- Backend: `ruff check` runs in `Testes` (job `backend`) with `backend/ruff.toml` (`ruff==0.17.7`, pinned in `requirements-dev.txt`/`.lock`). Rule set is `E4,E7,E9,F` plus `PLC0415` (no imports inside functions) only for `backend/app/main.py`; elsewhere late imports are deliberate. Code carries Ruff-style suppressions: `# noqa: E402` (imports after env setup in `backend/tests/conftest.py`), `# noqa: SIM115`, `# noqa: S603`, `# noqa: S606`. Keep `# noqa: <code>` specific; never bare `# noqa`.
 - Backend SAST: Semgrep `p/owasp-top-ten` runs in CI (`.github/workflows/security.yml`) with `--error`. When an f-string SQL is genuinely safe (identifiers from an allowlist, `?` for values), annotate the line above with `# nosemgrep: <rule-id> — <reason>` (see `backend/app/routers/entradas.py`, `backend/app/util.py`). The reason is mandatory.
 - Secrets: `gitleaks` with `.gitleaks.toml`; never commit keys. `.env*` is gitignored; examples live in `deploy/.env.example` and `frontend/.env.native.example`.
 

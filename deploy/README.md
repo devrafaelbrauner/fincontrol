@@ -8,7 +8,7 @@ usuário de sistema **`fincontrol`**, e todo git/pip/npm roda como ele (`sudo -u
 
 ## Pré-requisitos
 
-- VPS com Debian/Ubuntu, Python 3.11+, **Node ≥ 20.19 ou ≥ 22.12** (exigência do
+- VPS com Debian/Ubuntu, Python 3.12+, **Node ≥ 20.19 ou ≥ 22.12** (exigência do
   Vite 7 — o `Node 20+` genérico não basta: 20.0–20.18 quebram o build), `git`,
   `sqlite3` (CLI, para backup),
   e **Caddy** instalado (https://caddyserver.com/docs/install).

@@ -56,6 +56,11 @@ jobs:
       # requirements*.txt? Regenere o lock (cabeçalho de backend/requirements.lock).
       - run: pip install --require-hashes -r requirements-dev.lock
 
+      # Falha rápida de estilo e imports mortos antes da suíte; o ruff vem da mesma instalação
+      # com hash do lock de dev (ruff.toml explícita em backend/).
+      - name: ruff
+        run: ruff check . --output-format=github
+
       - name: pytest
         run: python -m pytest tests -q
 
