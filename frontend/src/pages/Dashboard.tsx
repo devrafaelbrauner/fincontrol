@@ -180,6 +180,8 @@ export default function Dashboard() {
     } finally {
       if (id === requisicao.current) setCarregando(false);
     }
+    // `versao` (de useAtualizacao) só serve de gatilho para recarregar; o corpo não a lê.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [competencia, versao]);
 
   useEffect(() => { carregar(); }, [carregar]);
