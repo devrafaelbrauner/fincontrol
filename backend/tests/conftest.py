@@ -81,6 +81,21 @@ def cliente():
 
 
 @pytest.fixture
+def limiter_ligado():
+    """Liga o limiter por UM teste, com os contadores zerados.
+
+    Zera na entrada e na saída (os contadores são um singleton compartilhado, e
+    uma contagem vazada derrubaria o teste seguinte) e deixa o limiter desligado
+    ao sair; o teardown de `banco_limpo` é quem o religa para a produção.
+    """
+    auth.limiter.reset()
+    auth.limiter.enabled = True
+    yield
+    auth.limiter.reset()
+    auth.limiter.enabled = False
+
+
+@pytest.fixture
 def autenticado(cliente):
     """Cliente já logado — para testar o que vem DEPOIS do login.
 
