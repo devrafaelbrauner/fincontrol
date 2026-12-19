@@ -78,16 +78,43 @@ Fora deste marco; fica registrado no backlog.
 
 ## Traceability
 
-Preenchido pelo roadmap.
-
 | Requirement | Phase | Status |
 |-------------|-------|--------|
+| PLAN-01 | Phase 1 | Pending |
+| PLAN-02 | Phase 1 | Pending |
+| DEBT-05 | Phase 1 | Pending |
+| DEBT-06 | Phase 1 | Pending |
+| TEST-01 | Phase 2 | Pending |
+| TEST-02 | Phase 2 | Pending |
+| TEST-03 | Phase 2 | Pending |
+| TEST-04 | Phase 2 | Pending |
+| TEST-06 | Phase 2 | Pending |
+| BUG-01 | Phase 3 | Pending |
+| BUG-02 | Phase 3 | Pending |
+| BUG-03 | Phase 3 | Pending |
+| DEBT-01 | Phase 4 | Pending |
+| DEBT-02 | Phase 4 | Pending |
+| DEBT-03 | Phase 4 | Pending |
+| DEBT-04 | Phase 4 | Pending |
+| TEST-05 | Phase 4 | Pending |
+| SEC-01 | Phase 5 | Pending |
+| SEC-02 | Phase 5 | Pending |
+| SEC-03 | Phase 5 | Pending |
+| SEC-04 | Phase 5 | Pending |
+| SEC-06 | Phase 5 | Pending |
+| SEC-07 | Phase 5 | Pending |
+| SEC-05 | Phase 6 | Pending |
+| SEC-08 | Phase 6 | Pending |
+| SEC-09 | Phase 6 | Pending |
+| SEC-10 | Phase 6 | Pending |
+| SEC-11 | Phase 6 | Pending |
+| SEC-12 | Phase 6 | Pending |
 
 **Coverage:**
 - v1 requirements: 29 total
-- Mapped to phases: 0
-- Unmapped: 29
+- Mapped to phases: 29
+- Unmapped: 0
 
 ---
 *Requirements defined: 2026-12-19*
-*Last updated: 2026-12-19 after initial definition*
+*Last updated: 2026-12-19 after roadmap creation*

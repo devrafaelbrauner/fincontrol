@@ -1,0 +1,108 @@
+# Roadmap: FinControl
+
+## Overview
+
+Marco de endurecimento (sem features novas) sobre o FinControl 1.2.1. A ordem segue o risco: primeiro o que é seguro e habilita o resto (docs de planejamento reconciliadas, lint/formatter na CI), depois a rede de testes que protege os refactors, depois os bugs do cliente e o refactor do backend (efeitos colaterais no import, SQL de `UPDATE`, `If-Match`), e só então as mudanças de segurança que dependem dessa base (MFA, teto de login, `totp_secret` cifrado com migration `024`) e, por último, a cadeia de deploy/release/sidecar, que a CI não cobre de ponta a ponta. Todas as mudanças preservam os quatro caminhos de execução do backend (VPS, desktop sidecar, Android embutido, Capacitor remoto) e só usam migrations aditivas.
+
+## Phases
+
+**Phase Numbering:**
+- Integer phases (1, 2, 3): Planned milestone work
+- Decimal phases (2.1, 2.2): Urgent insertions (marked with INSERTED)
+
+Decimal phases appear between their surrounding integers in numeric order.
+
+- [ ] **Phase 1: Higiene de Planejamento e Gates de Qualidade** - Docs de planejamento batem com o `git log` e a CI passa a rodar lint/formatter
+- [ ] **Phase 2: Rede de Testes** - Testes de boot, fluxos críticos de UI, rate limit, módulos sem teste direto e importador real antes de qualquer refactor
+- [ ] **Phase 3: Bugs Conhecidos do Cliente** - Fila offline sem colisão de IDs e sem itens presos, texto da Visão geral coerente com valores zerados
+- [ ] **Phase 4: Refatoração do Backend** - Import de `app.main` sem efeitos colaterais, `UPDATE` com colunas permitidas e `If-Match` garantido por teste
+- [ ] **Phase 5: Endurecimento de Autenticação e API** - MFA, teto de login, ambiente de produção, `totp_secret` cifrado, erros da IA e rotas públicas
+- [ ] **Phase 6: Cadeia de Deploy, Release e Sidecar** - Preflight, dependências com hash, Dependabot, chaves do updater, tag × versão e porta exclusiva do sidecar
+
+## Phase Details
+
+### Phase 1: Higiene de Planejamento e Gates de Qualidade
+**Goal**: O planejamento reflete o que está mesclado na `main` e a CI barra regressões de estilo e imports antes de qualquer outra mudança
+**Depends on**: Nothing (first phase)
+**Requirements**: PLAN-01, PLAN-02, DEBT-05, DEBT-06
+**Success Criteria** (what must be TRUE):
+  1. `TAREFAS_PENDENTES.md` e `MELHORIAS.md` mostram #99–#104 como feitos e #92, #96 e #97 como drafts fora do código, conferidos contra o `git log`
+  2. `pipeline/` não existe mais na raiz (ou está arquivado) e `PLANO.md` não aponta para caminhos inexistentes
+  3. O workflow `testes.yml` roda `ruff` no backend e um linter/formatter no frontend, e ambos passam na `main`
+  4. `main.py` não tem imports de `JSONResponse` (ou outros) dentro de handlers
+**Plans**: TBD
+
+### Phase 2: Rede de Testes
+**Goal**: Os pontos que os refactors e as correções seguintes vão tocar têm teste que falha quando o comportamento muda
+**Depends on**: Phase 1
+**Requirements**: TEST-01, TEST-02, TEST-03, TEST-04, TEST-06
+**Success Criteria** (what must be TRUE):
+  1. Os testes de boot e de resume do `main.tsx` vivem em `main.test.tsx` e `Login.test.tsx` só testa o Login
+  2. Há testes das páginas principais e do `AddTransacaoModal` cobrindo criar, editar e excluir
+  3. `/auth/login` é testado com o limiter ligado (429 com `Retry-After`) e o `conftest.py` documenta quais testes desligam o limiter
+  4. `cripto.py`, `setup_user.py`, `gerar_vapid.py`, `dashboard.py` e `ics.py` têm teste direto no backend
+  5. O importador passa com OFX/CSV realistas, respeita `MAX_LINHAS` e `LIMITE_ARQUIVO_BYTES` e rejeita binário renomeado
+**Plans**: TBD
+
+### Phase 3: Bugs Conhecidos do Cliente
+**Goal**: A fila offline não perde nem esconde escritas e a Visão geral não diz coisas sem sentido com dados zerados
+**Depends on**: Phase 2
+**Requirements**: BUG-01, BUG-02, BUG-03
+**Success Criteria** (what must be TRUE):
+  1. Duas abas enfileirando escritas offline ao mesmo tempo nunca geram o mesmo `id`, provado por teste de concorrência
+  2. Um item `permanente` aparece na `OfflineBar` e o usuário consegue descartá-lo
+  3. Uma resposta 429 durante a sincronização vira erro retentável e a nova tentativa respeita `Retry-After`
+  4. Com todos os valores em R$ 0,00 a Visão geral não exibe "fecha o mês com economia"
+**Plans**: TBD
+**UI hint**: yes
+
+### Phase 4: Refatoração do Backend
+**Goal**: O backend sobe de forma explícita e previsível, e nenhum PATCH ou rota versionada depende de convenção silenciosa
+**Depends on**: Phase 2
+**Requirements**: DEBT-01, DEBT-02, DEBT-03, DEBT-04, TEST-05
+**Success Criteria** (what must be TRUE):
+  1. `import app.main` num REPL não migra o banco nem lê segredos; `desktop.py` e `android.py` chamam a inicialização explicitamente e os quatro modos continuam subindo
+  2. `test_desktop_modo.py` verifica comportamento (sem `inspect.getsource`) e `test_desktop_boot.py` também passa isolado
+  3. A suíte do backend passa em ordem aleatória, com `-p no:randomly` e com `-k` isolando os testes de desktop
+  4. Todo PATCH que monta `UPDATE ... SET` usa lista de colunas permitidas ou o helper único, e um teste com chave injetada falha se uma coluna não permitida for aceita
+  5. Um teste varre `app.routes` e falha se uma rota mutável de tabela versionada não exigir `If-Match`
+**Plans**: TBD
+
+### Phase 5: Endurecimento de Autenticação e API
+**Goal**: Contas, segredos e respostas do backend não permitem que um token roubado, um atacante ou o provedor de IA exponham ou tranquem os dados do dono
+**Depends on**: Phase 4
+**Requirements**: SEC-01, SEC-02, SEC-03, SEC-04, SEC-06, SEC-07
+**Success Criteria** (what must be TRUE):
+  1. Desativar o MFA sem senha ou fator vigente além do TOTP é recusado, e há teste do fluxo `/auth/mfa/*`
+  2. Um atacante que esgota o limite por IP de `/auth/login` não impede o dono de entrar de outro IP, e o 429 traz `Retry-After`
+  3. Subir o backend sem `FINCONTROL_ENV` em ambiente de produção falha com mensagem clara
+  4. Após a migration aditiva `024`, `totp_secret` fica cifrado em repouso, o login com MFA de uma conta existente continua funcionando e o teste de migração usa cópia de banco
+  5. Erros do provedor de IA chegam ao cliente como mensagens fixas e o detalhe aparece só no log do servidor
+  6. `/api/auth/status` e `/api/auth/webauthn/status` não revelam se há conta ou passkey, e o feed `/calendar/{token}.ics` devolve 429 acima do limite
+**Plans**: TBD
+
+### Phase 6: Cadeia de Deploy, Release e Sidecar
+**Goal**: Nenhum deploy, build de release ou sidecar desktop consegue sair inseguro, adulterado ou com versão inconsistente
+**Depends on**: Phase 4
+**Requirements**: SEC-05, SEC-08, SEC-09, SEC-10, SEC-11, SEC-12
+**Success Criteria** (what must be TRUE):
+  1. `deploy/preflight.sh` falha sem `FINCONTROL_BACKUP_PUBKEY` e `deploy/deploy.sh` instala com `pip install --require-hashes -r requirements.lock`
+  2. O repositório tem `dependabot.yml` cobrindo actions, cargo, npm e pip
+  3. `TAURI_SIGNING_PRIVATE_KEY` só está no ambiente do passo do `tauri build`; `pip install` e PyInstaller do sidecar rodam sem a chave
+  4. `tauri build` usa `--locked`, o job `release` falha quando a tag difere de `VERSION` ou `Cargo.toml`, e `latest-json.mjs` falha quando uma plataforma se repete
+  5. O sidecar no Windows liga a porta com `SO_EXCLUSIVEADDRUSE` e a prova de `/api/health` amarra a porta ao nonce
+**Plans**: TBD
+
+## Progress
+
+**Execution Order:**
+Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 (3 e 4 são independentes entre si; 5 e 6 só dependem de 4)
+
+| Phase | Plans Complete | Status | Completed |
+|-------|----------------|--------|-----------|
+| 1. Higiene de Planejamento e Gates de Qualidade | 0/0 | Not started | - |
+| 2. Rede de Testes | 0/0 | Not started | - |
+| 3. Bugs Conhecidos do Cliente | 0/0 | Not started | - |
+| 4. Refatoração do Backend | 0/0 | Not started | - |
+| 5. Endurecimento de Autenticação e API | 0/0 | Not started | - |
+| 6. Cadeia de Deploy, Release e Sidecar | 0/0 | Not started | - |
