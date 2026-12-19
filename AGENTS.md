@@ -36,7 +36,7 @@ App pessoal de finanças (single-user, UI e domínio em pt-BR): contas fixas, va
 ## Runtime
 
 - Backend: CPython 3.12 on the VPS under uvicorn (`deploy/fincontrol.service`); frozen with PyInstaller for desktop (`backend/desktop.spec`); CPython 3.13 inside the APK (Chaquopy).
-- Frontend build: Node `^20.19.0 || >=22.12.0` enforced by `engines` + `engine-strict=true` (`frontend/package.json`, `frontend/.npmrc`). CI uses Node 22.
+- Frontend build: Node `^20.19.0 || ^22.13.0 || >=24` enforced by `engines` + `engine-strict=true` (`frontend/package.json`, `frontend/.npmrc`). CI uses Node 22.
 - Desktop shell: Tauri 2 (WebView2 on Windows, WKWebView on macOS). macOS minimum 11.0 (`frontend/src-tauri/tauri.conf.json`).
 - Android: `minSdkVersion 24`, `compileSdk`/`targetSdk 36` (`frontend/android/variables.gradle`), Gradle plugin 8.13.0, JVM target 21.
 - iOS: deployment target iOS 15 (`frontend/ios/App/CapApp-SPM/Package.swift`).
@@ -111,7 +111,7 @@ App pessoal de finanças (single-user, UI e domínio em pt-BR): contas fixas, va
 ## Platform Requirements
 
 - Python 3.12 venv (`cd backend && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`; dev: `requirements-dev.txt`).
-- Node ^20.19 or >=22.12 (`cd frontend && npm install && npm run dev`, port 5173, proxy to uvicorn on 8000).
+- Node ^20.19, ^22.13 or >=24 (`cd frontend && npm install && npm run dev`, port 5173, proxy to uvicorn on 8000).
 - Rust stable + Tauri prerequisites for desktop; Xcode for iOS; Android Studio / JDK 21 + `python3.13` on PATH for the Android `local` flavor.
 - Initial user bootstrap: `python -m app.setup_user` (password + TOTP).
 - Linux VPS (Debian/Ubuntu): Caddy → uvicorn on `127.0.0.1:8000` → SQLite + uploads on disk, systemd service user `fincontrol`, code in `/opt/fincontrol`. Deploy with `deploy/deploy.sh` (run as root).
@@ -161,7 +161,7 @@ App pessoal de finanças (single-user, UI e domínio em pt-BR): contas fixas, va
 - SQL: UPPERCASE keywords, `?` positional params, snake_case Portuguese columns, money in integer `*_cents` columns.
 - Line endings LF. `.gitattributes` forces `frontend/index.html` to `eol=lf` (the CSP script hash depends on it) — never convert it to CRLF.
 - Frontend: `frontend/tsconfig.json` has `"strict": true`, `"noUnusedLocals": true`, `"isolatedModules": true`, target ES2020. `npx tsc --noEmit` is a CI gate (`.github/workflows/testes.yml`) and part of `npm run build`. Remove unused locals or the build fails.
-- `eslint-disable-next-line react-hooks/exhaustive-deps` appears in a few places (`frontend/src/components/Bloqueio.tsx`, `BuscaGlobal.tsx`, `pages/Recursos.tsx`) although ESLint is not installed; keep the comment where an effect intentionally omits a dep, with a reason.
+- `eslint-disable-next-line react-hooks/exhaustive-deps` appears in a few places (`frontend/src/components/Bloqueio.tsx`, `BuscaGlobal.tsx`, `pages/Recursos.tsx`, and the `versao` reload trigger in five pages). ESLint is installed: `npm run lint` (`frontend/eslint.config.js`, `--max-warnings 0`, only `rules-of-hooks` and `exhaustive-deps` from react-hooks) runs in `Testes` (job `frontend`). Keep the comment where an effect intentionally omits a dep, with a reason.
 - Backend: `ruff check` runs in `Testes` (job `backend`) with `backend/ruff.toml` (`ruff==0.17.7`, pinned in `requirements-dev.txt`/`.lock`). Rule set is `E4,E7,E9,F` plus `PLC0415` (no imports inside functions) only for `backend/app/main.py`; elsewhere late imports are deliberate. Code carries Ruff-style suppressions: `# noqa: E402` (imports after env setup in `backend/tests/conftest.py`), `# noqa: SIM115`, `# noqa: S603`, `# noqa: S606`. Keep `# noqa: <code>` specific; never bare `# noqa`.
 - Backend SAST: Semgrep `p/owasp-top-ten` runs in CI (`.github/workflows/security.yml`) with `--error`. When an f-string SQL is genuinely safe (identifiers from an allowlist, `?` for values), annotate the line above with `# nosemgrep: <rule-id> — <reason>` (see `backend/app/routers/entradas.py`, `backend/app/util.py`). The reason is mandatory.
 - Secrets: `gitleaks` with `.gitleaks.toml`; never commit keys. `.env*` is gitignored; examples live in `deploy/.env.example` and `frontend/.env.native.example`.

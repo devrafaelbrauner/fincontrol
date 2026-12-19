@@ -1,7 +1,7 @@
 name: Testes
 
 # Suítes de teste em todo push na main e em todo PR: backend (pytest), frontend
-# (tsc + vitest + build) e a casca Tauri (cargo test). Não publica nada.
+# (eslint + tsc + vitest + build) e a casca Tauri (cargo test). Não publica nada.
 # Auditoria de dependências, SAST e segredos ficam no security.yml.
 on:
   push:
@@ -80,6 +80,11 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - run: npm ci --ignore-scripts
+
+      # Lint barato antes do typecheck. `--max-warnings 0` torna os avisos bloqueantes;
+      # só rules-of-hooks e exhaustive-deps ficam ligadas (frontend/eslint.config.js).
+      - name: eslint
+        run: npm run lint
 
       - name: tsc
         run: npx tsc --noEmit

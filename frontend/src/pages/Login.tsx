@@ -129,7 +129,7 @@ export default function Login() {
       if (tem !== false && !local) temPasskey().then(setComPasskey).catch(() => setComPasskey(false));
       else setComPasskey(false);
     });
-  }, []);
+  }, [local]);
 
   async function entrarPasskey() {
     setErro(null);
