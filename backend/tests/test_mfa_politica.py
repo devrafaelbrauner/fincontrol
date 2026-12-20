@@ -3,8 +3,8 @@
 Desativar o MFA exige a senha atual E o TOTP vigente. Quem só tem uma sessão
 roubada não tem a senha: o erro de senha é 403 (um 401 o frontend leria como
 "sessão expirada" e derrubaria o dono), o erro de código é 400, e a senha é
-conferida ANTES do TOTP porque `_totp_ja_usado` grava o código como gasto: um
-erro de senha não pode queimar o código do dono.
+conferida ANTES do TOTP: um erro de senha não queima o código do dono e quem só
+tem a sessão não usa o 400 como oráculo do código.
 """
 import time
 
@@ -102,6 +102,19 @@ def test_senha_errada_e_403_nunca_401(cliente):
     assert r.status_code != 401
     assert _slot_existe() is True
     assert _mfa_ativo(cliente, H) is True
+
+
+def test_senha_errada_vence_codigo_errado_e_a_senha_e_conferida_primeiro(cliente):
+    """Com senha E código errados a resposta é 403: sem a senha, quem tem só a sessão
+    nem descobre se o código estava certo (400 seria o oráculo do TOTP)."""
+    access, _ = _entrar(cliente)
+    H = {"Authorization": f"Bearer {access}"}
+    _ativar(cliente, H)
+
+    r = cliente.post("/api/auth/mfa/desativar", json={"codigo": "000000", "senha": "errada-12345!"}, headers=H)
+
+    assert r.status_code == 403, r.text
+    assert _slot_existe() is True
 
 
 def test_senha_certa_e_codigo_errado_e_400(cliente):

@@ -701,10 +701,11 @@ def mfa_desativar(request: Request, response: Response, body: CodigoBody,
     """Desativa o MFA: exige a senha atual E o TOTP vigente (SEC-01).
 
     Quem só tem uma sessão roubada não tem a senha. A senha é conferida ANTES do
-    TOTP porque `_totp_ja_usado` grava o código como gasto: verificá-lo primeiro
-    queimaria o código do dono num erro de digitação da senha. Senha ausente ou
-    errada é 403 (nunca 401: o frontend leria como sessão expirada e derrubaria
-    o dono); código errado ou repetido é 400."""
+    TOTP: `_totp_ja_usado` grava o código como gasto (só o rollback do `get_db`
+    na exceção evitaria queimar o código do dono num erro de digitação da senha)
+    e um 400 de código errado viraria oráculo do TOTP para quem não tem a senha.
+    Senha ausente ou errada é 403 (nunca 401: o frontend leria como sessão
+    expirada e derrubaria o dono); código errado ou repetido é 400."""
     if not totp_segredo.existe(db):
         return {"ativo": False}
     senha_hash = config_get(db, "senha_hash")
