@@ -442,14 +442,11 @@ except VerificationError:
 | A5 | Production `/auth/login` should return generic 401 instead of 503 when unconfigured (Open Question 1) | Pattern 4 | UX: owner sees "senha incorreta" before running `setup_user`; startup log + README already instruct setup |
 | A6 | Google/Apple calendar fetchers stay under 10 req/min/IP for one subscribed feed | SEC-07 feed | A shared-IP fetcher could 429 sporadically; threshold is adjustable (locked at 10/min) |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Should production `/auth/login` stop returning 503 when no account exists?**
-   - Known: the 503 (`auth.py:387-388`) and `webauthn` 503 reveal "no account" to the internet, the same fact SEC-07 hides; no test pins it.
-   - Unclear: CONTEXT scopes SEC-07 to the two status endpoints + `login/begin`.
-   - Recommendation: include it (small, same file): generic 401 + dummy Argon2 verify in `IS_PROD`, 503 text kept otherwise.
-2. **`/auth/status` honest in non-prod.** CONTEXT says "identical with or without account". Recommended reading: identical in the network-exposed mode (production); honest where the boot tests and first-run flow require it. The planner should confirm with the owner only if a literal "identical everywhere" is intended — that would require a separate first-run signal and rewriting the desktop/Android boot assertions.
-3. **Trigger vs marker for 024.** Triggers are recommended; if rejected, use a marker row and keep the same Python backfill.
+1. **Should production `/auth/login` stop returning 503 when no account exists?** — RESOLVED: **yes** (decided with the owner's goal for SEC-07). In `IS_PROD` the login returns the generic `401 "E-mail ou senha incorretos"` after one dummy Argon2 verify against a lazily cached throwaway hash (no timing oracle); outside production (dev, desktop, Android) the informative 503 stays. Planned in `05-05-PLAN.md` Task 4.
+2. **`/auth/status` honest in non-prod.** — RESOLVED: "identical" means identical **in production** (the only network-exposed mode): constant `{"configurado": true}`. In dev/local the honest value is kept so first-run account creation and the desktop/Android boot tests (`test_desktop_boot.py:178`, `test_android_boot.py:199,211`, `test_desktop_modo.py:116`) keep working. The response shape stays `{"configurado": bool}`. Planned in `05-05-PLAN.md` Task 4; passkey side in `05-04-PLAN.md`.
+3. **Trigger vs marker for 024.** — RESOLVED: **triggers** (`totp_sem_texto_plano_ins`/`_upd`), plus the Python backfill. Planned in `05-03-PLAN.md` Task 2.
 
 ## Environment Availability
 
