@@ -1,24 +1,21 @@
 ---
-status: testing
+status: partial
 phase: 03-bugs-conhecidos-do-cliente
 source: [03-01-SUMMARY.md, 03-02-SUMMARY.md, 03-03-SUMMARY.md, 03-04-SUMMARY.md, 03-VERIFICATION.md]
 started: 2026-12-20T00:00:00Z
-updated: 2026-12-20T00:00:00Z
+updated: 2026-12-20T12:00:00Z
 ---
 
 ## Current Test
 
-number: 1
-name: Visão geral zerada (visual, claro e escuro)
-expected: |
-  Num mês sem nenhum lançamento: rótulo "Saldo do mês", R$ 0,00 em cor neutra (não verde), parágrafo neutro (sem "fecha o mês com economia"), sem o fio do mês; legível nos temas claro e escuro e, no mobile, sem estourar o hero.
-awaiting: user response
+[testing paused: tests 2-3 pending; user moved on to phase 4]
 
 ## Tests
 
 ### 1. Visão geral zerada (visual, claro e escuro)
 expected: Rótulo "Saldo do mês", R$ 0,00 neutro, parágrafo neutro, sem fio do mês, nos dois temas e no mobile
-result: [pending]
+result: pass
+reported: "sim, passou nos dois temas"
 
 ### 2. OfflineBar com item recusado (visual e descartar)
 expected: Bloco "recusadas" legível nos dois temas (título, frase de apoio, "Servidor: …" secundário, Descartar → Sim, descartar / Cancelar); lista rola acima de 40vh; alvos de 44px em touch; descartar remove o item e mostra o toast
@@ -31,9 +28,9 @@ result: [pending]
 ## Summary
 
 total: 3
-passed: 0
+passed: 1
 issues: 0
-pending: 3
+pending: 2
 skipped: 0
 blocked: 0
 
