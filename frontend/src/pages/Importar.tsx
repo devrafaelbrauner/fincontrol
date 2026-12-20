@@ -443,7 +443,7 @@ type ImportacaoAnterior = {
 // Data em qualquer um dos formatos que o backend reconhece — só para a
 // TELA decidir "a 1ª linha é cabeçalho?"; a palavra final sobre o arquivo é
 // sempre do parser do servidor (esta regex nunca toca parsing de valor).
-const RE_DATA_PREVIEW = /^\d{4}-\d{2}-\d{2}$|^\d{1,2}[/\-]\d{1,2}[/\-]\d{4}$/;
+const RE_DATA_PREVIEW = /^\d{4}-\d{2}-\d{2}$|^\d{1,2}[/-]\d{1,2}[/-]\d{4}$/;
 const SEPARADORES: [string, string][] = [[",", ", vírgula"], [";", "; ponto e vírgula"], ["\t", "tab"], ["|", "| pipe"]];
 
 /** Divide UMA linha para o preview de colunas (com aspas, sem parser: a
@@ -540,7 +540,7 @@ function FluxoPlanilha() {
   }
 
   const opcoesColuna = colunasCabecalho.length > 0
-    ? colunasCabecalho.map((c, i) => [c, c] as [string, string])
+    ? colunasCabecalho.map((c) => [c, c] as [string, string])
     : Array.from({ length: nColunas }, (_, i) => [String(i), `Coluna ${i + 1}`] as [string, string]);
 
   async function analisar() {

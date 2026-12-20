@@ -187,6 +187,9 @@ function LeituraGrafico({ rotulo, itens }: { rotulo: ReactNode; itens: [string, 
 
 /** Sparkline minimalista (linha) sobre uma série de valores. */
 export function Sparkline({ valores, cor = "var(--accent)", altura = 34 }: { valores: number[]; cor?: string; altura?: number }) {
+  // Todos os hooks antes de qualquer return: com o useId depois da saída
+  // antecipada, a ordem dos hooks mudava quando a série cruzava 2 pontos.
+  const id = useId();
   const larg = 100;
   if (valores.length < 2) return <svg width="100%" height={altura} aria-hidden="true" />;
   // O zero entra no domínio. Com min–max puro, a escala se ajustava ao ruído:
@@ -201,7 +204,6 @@ export function Sparkline({ valores, cor = "var(--accent)", altura = 34 }: { val
     const y = altura - ((v - min) / span) * (altura - 4) - 2;
     return `${x.toFixed(1)},${y.toFixed(1)}`;
   });
-  const id = useId();
   return (
     <svg width="100%" height={altura} viewBox={`0 0 ${larg} ${altura}`} preserveAspectRatio="none" aria-hidden="true" className="spark">
       <defs>

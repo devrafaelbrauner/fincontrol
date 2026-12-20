@@ -67,11 +67,6 @@ def _login_token(c) -> str:
     return r.json()["token"]
 
 
-def _der_para_raw(sig_der: bytes) -> bytes:
-    r, s = decode_dss_signature(sig_der)
-    return r.to_bytes(32, "big") + s.to_bytes(32, "big")
-
-
 def _credential_pubkey_cose(chave) -> bytes:
     """COSE_Key ES256 (-7) a partir da chave pública: o que o finish grava."""
     nums = chave.public_key().public_numbers()

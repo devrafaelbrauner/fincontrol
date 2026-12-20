@@ -497,16 +497,6 @@ def test_arquivo_grande_demais_e_413(autenticado):
     assert r.status_code == 413
 
 
-@pytest.fixture
-def limiter_ligado():
-    from app import auth
-    auth.limiter.reset()
-    auth.limiter.enabled = True
-    yield
-    auth.limiter.reset()
-    auth.limiter.enabled = False  # o banco_limpo religa no teardown dele
-
-
 def test_analisar_tem_teto_de_10_por_minuto(autenticado, limiter_ligado):
     for i in range(10):
         r = analisar(autenticado, OFX_HEADER.encode())

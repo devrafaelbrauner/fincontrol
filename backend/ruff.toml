@@ -1,0 +1,24 @@
+# Configuração explícita do ruff (gate de CI no job `backend` de .github/workflows/testes.yml).
+# Explícita de propósito: os defaults mudam entre versões do ruff (o 0.17 sem config dispara ~180
+# achados) e o gate tem de nascer verde e continuar previsível. Não há pyproject.toml no projeto.
+
+# lembretes.py usa f-string PEP 701 (só 3.12+); a CI e os locks também são 3.12.
+target-version = "py312"
+# Informativo: E501 (linha longa) não está selecionada, não há ruff format.
+line-length = 120
+
+[lint]
+# E4/E7/E9 = erros de import, de sintaxe/lógica e de runtime; F = pyflakes (imports e variáveis
+# mortos, nomes indefinidos). Sem `I` (isort): reordenaria tests/conftest.py, cuja ordem de import
+# é deliberada. Sem `ruff format`.
+select = ["E4", "E7", "E9", "F"]
+# Só estilo: 39 ocorrências de `l` como nome de variável (E741) e 4 lambdas atribuídas (E731).
+ignore = ["E741", "E731"]
+# DEBT-06: import dentro de função (PLC0415) em app/main.py é erro; ver per-file-ignores.
+extend-select = ["PLC0415"]
+
+[lint.per-file-ignores]
+# A regra PLC0415 vale só para app/main.py. Nos demais módulos o import tardio é deliberado:
+# webauthn (dependência opcional), lembretes -> push, desktop/android (módulos que só existem
+# em certos modos de execução).
+"!app/main.py" = ["PLC0415"]
