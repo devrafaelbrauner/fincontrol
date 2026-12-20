@@ -8,7 +8,9 @@ Quatro rotas, duas cerimônias:
   logado, nunca de visitante.
 
   login (público, com rate limit): `begin` devolve o desafio (+ a lista de
-  credenciais conhecidas), `finish` verifica a assinatura e — só então — emite a
+  credenciais conhecidas, ou um id-isca estável quando não há nenhuma: a
+  resposta é a mesma com passkey, sem passkey e sem conta), `finish` verifica a
+  assinatura e — só então — emite a
   MESMA sessão que o /login por senha emitiria (access + refresh, cookie +
   corpo nativo). Não há "sessão de passkey": depois do finish, é uma sessão
   normal, com a mesma rotação e o mesmo teto.
@@ -27,6 +29,8 @@ Segurança que importa aqui:
     substituto. Conta sem passkey cadastrada faz login como antes.
 """
 
+import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -56,6 +60,7 @@ from .auth import (
     config_get,
     limiter,
 )
+from . import segredos
 from .db import get_db
 
 router = APIRouter(prefix="/auth/webauthn", tags=["webauthn"])
@@ -71,7 +76,15 @@ DESAFIO_TTL_SEGUNDOS = 5 * 60
 
 
 def _eh_producao() -> bool:
-    return os.environ.get("FINCONTROL_ENV", "dev").strip().lower() in ("production", "prod")
+    return segredos.ambiente() in segredos.ENV_PRODUCAO
+
+
+def _id_isca() -> bytes:
+    """Id de credencial falso, igual em toda chamada e em todo processo com a mesma
+    SECRET_KEY. Determinístico de propósito: `login/begin` sem passkey devolve este
+    id no `allowCredentials`, e um id aleatório por chamada se distinguiria do id
+    estável de uma credencial real — seria, ele mesmo, o oráculo de "há passkey"."""
+    return hmac.new(segredos.secret_key().encode(), b"fincontrol:passkey-isca", hashlib.sha256).digest()
 
 
 def _rp_id(request: Request) -> str:
@@ -152,9 +165,11 @@ def _exigir_configurado(db: sqlite3.Connection) -> None:
 
 
 @router.get("/status")
-def webauthn_status(db: sqlite3.Connection = Depends(get_db, scope="function")):
-    """Público: o login decide se mostra passkey primeiro, sem criar desafio."""
-    return {"cadastrado": bool(_credenciais(db))}
+def webauthn_status():
+    """Público e constante de propósito: não revela se existe passkey (nem conta).
+    O login do app não depende dele; `true` mantém bundles antigos mostrando o
+    botão de passkey, que cai na isca, com o formulário de senha sempre à mão."""
+    return {"cadastrado": True}
 
 
 @router.post("/register/begin")
@@ -216,15 +231,18 @@ def register_finish(request: Request, body: FinishRegisterBody, db: sqlite3.Conn
 @router.post("/login/begin")
 @limiter.limit("10/minute")
 def login_begin(request: Request, db: sqlite3.Connection = Depends(get_db, scope="function")):
-    """Inicia o login por passkey (público). 404 quando não há credencial:
-    o cliente cai para senha+TOTP sem tratar como erro."""
-    _exigir_configurado(db)
+    """Inicia o login por passkey (público). Resposta uniforme: 200 com opções no
+    mesmo formato com passkey, sem passkey e sem conta. Sem credencial, o
+    `allowCredentials` leva um id-isca estável (`_id_isca`) e o desafio é guardado
+    como no caminho real; o `finish` da isca termina em 401. Anônimo não aprende
+    se o servidor tem dono nem se ele usa passkey."""
     creds = _credenciais(db)
-    if not creds:
-        raise HTTPException(404, "Nenhuma passkey cadastrada")
     rp_id, origin = _rp_id(request), _origin(request)
     _rejeitar_localhost_em_prod(rp_id, origin)
-    permitir = [PublicKeyCredentialDescriptor(id=base64url_to_bytes(r["id"])) for r in creds]
+    if creds:
+        permitir = [PublicKeyCredentialDescriptor(id=base64url_to_bytes(r["id"])) for r in creds]
+    else:
+        permitir = [PublicKeyCredentialDescriptor(id=_id_isca())]
     opcoes = generate_authentication_options(
         rp_id=rp_id, allow_credentials=permitir,
         user_verification=UserVerificationRequirement.REQUIRED)
@@ -235,7 +253,6 @@ def login_begin(request: Request, db: sqlite3.Connection = Depends(get_db, scope
 @router.post("/login/finish")
 @limiter.limit("10/minute")
 def login_finish(request: Request, response: Response, body: FinishLoginBody, db: sqlite3.Connection = Depends(get_db, scope="function")):
-    _exigir_configurado(db)
     rp_id, origin = _rp_id(request), _origin(request)
     _rejeitar_localhost_em_prod(rp_id, origin)
     challenge, _ = _consumir_desafio(db, body.token, "login")

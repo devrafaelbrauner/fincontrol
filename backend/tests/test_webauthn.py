@@ -42,7 +42,11 @@ def webauthn_limpo():
             pass
     db.commit()
     db.close()
+    # begin/finish são 10/minuto por IP e o limiter fica LIGADO neste arquivo:
+    # zerar os contadores na entrada e na saída tira a dependência da janela de 1 minuto.
+    auth.limiter.reset()
     yield
+    auth.limiter.reset()
 
 
 def _b64url(b: bytes) -> str:
@@ -169,9 +173,74 @@ def test_register_e_login_funcionam(cliente):
     assert "token" in r.json()
 
 
-def test_login_sem_credencial_e_404_para_cair_no_totp(cliente):
-    """Sem passkey, o cliente usa senha+TOTP: 404 diz isso sem virar erro."""
-    assert cliente.post("/api/auth/webauthn/login/begin", json={}).status_code == 404
+def _sem_conta() -> None:
+    db = connect()
+    db.execute("DELETE FROM config WHERE chave = 'senha_hash'")
+    db.commit()
+    db.close()
+
+
+def _begin(c) -> dict:
+    r = c.post("/api/auth/webauthn/login/begin", json={})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_login_begin_sem_passkey_devolve_isca_200(cliente):
+    """Sem passkey o begin NÃO recusa: devolve opções com um id-isca (SEC-07)."""
+    corpo = _begin(cliente)
+    assert "token" in corpo and "opcoes" in corpo
+    permitidas = corpo["opcoes"]["allowCredentials"]
+    assert len(permitidas) == 1
+    assert permitidas[0]["id"] and permitidas[0]["type"] == "public-key"
+
+
+def test_login_begin_formato_identico_com_sem_passkey_e_sem_conta(cliente):
+    """Anônimo não distingue passkey real / sem passkey / sem conta pelo formato."""
+    def formato(corpo: dict) -> tuple:
+        item = corpo["opcoes"]["allowCredentials"][0]
+        return (sorted(corpo), sorted(corpo["opcoes"]), sorted(item))
+
+    token = _login_token(cliente)
+    _registrar(cliente, token)
+    real = formato(_begin(cliente))
+
+    db = connect()
+    db.execute("DELETE FROM webauthn_credenciais")
+    db.commit()
+    db.close()
+    sem_passkey = formato(_begin(cliente))
+
+    _sem_conta()
+    sem_conta = formato(_begin(cliente))
+
+    assert real == sem_passkey == sem_conta
+
+
+def test_id_isca_e_estavel_entre_chamadas(cliente):
+    """Id aleatório por chamada seria o próprio oráculo: a isca é determinística."""
+    a, b = _begin(cliente), _begin(cliente)
+    assert a["opcoes"]["allowCredentials"][0]["id"] == b["opcoes"]["allowCredentials"][0]["id"]
+    assert a["token"] != b["token"]
+    assert a["opcoes"]["challenge"] != b["opcoes"]["challenge"]
+    token = _login_token(cliente)
+    _, cred_id = _registrar(cliente, token)
+    real = _begin(cliente)["opcoes"]["allowCredentials"][0]["id"]
+    assert real == _b64url(cred_id)
+    assert real != a["opcoes"]["allowCredentials"][0]["id"]
+
+
+@pytest.mark.parametrize("com_conta", [True, False])
+def test_login_finish_com_token_de_isca_e_401(cliente, com_conta):
+    """Token de isca termina em 401 'Passkey desconhecida', com ou sem conta (nunca 503)."""
+    if not com_conta:
+        _sem_conta()
+    corpo = _begin(cliente)
+    chave = ec.generate_private_key(ec.SECP256R1())
+    assertion = _fazer_assertion(chave, os.urandom(32), _b64url_dec(corpo["opcoes"]["challenge"]))
+    r = cliente.post("/api/auth/webauthn/login/finish", json={"token": corpo["token"], "credencial": assertion})
+    assert r.status_code == 401, r.text
+    assert r.json()["detail"] == "Passkey desconhecida"
 
 
 def test_register_duplicado_e_409(cliente):
@@ -267,15 +336,16 @@ def test_senha_totp_intactos_apos_passkey(cliente):
     assert r.status_code == 200, r.text
 
 
-def test_status_publico_nao_cria_desafio(cliente):
-    """O login pergunta se há passkey sem gastar o begin (rate limit + desafio)."""
+def test_status_publico_constante_e_sem_desafio(cliente):
+    """O status não revela passkey nem conta: sempre `true`, sem criar desafio."""
     r = cliente.get("/api/auth/webauthn/status")
     assert r.status_code == 200
-    assert r.json() == {"cadastrado": False}
+    assert r.json() == {"cadastrado": True}
     token = _login_token(cliente)
     _registrar(cliente, token)
-    r = cliente.get("/api/auth/webauthn/status")
-    assert r.json() == {"cadastrado": True}
+    assert cliente.get("/api/auth/webauthn/status").json() == {"cadastrado": True}
+    _sem_conta()
+    assert cliente.get("/api/auth/webauthn/status").json() == {"cadastrado": True}
     db = connect()
     n = db.execute("SELECT COUNT(*) c FROM webauthn_desafios WHERE tipo = 'login'").fetchone()["c"]
     db.close()
