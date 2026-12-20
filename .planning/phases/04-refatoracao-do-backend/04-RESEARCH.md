@@ -471,14 +471,12 @@ Per-site integration: for each of the 10 sites, `monkeypatch.setattr(PatchModel,
 | A5 | A raising helper (500 on a programmer error) is acceptable instead of silently ignoring extras | Pattern 4 | none observable: model fields ≡ allow-lists today (verified) |
 | A6 | `pytest-randomly>=5.0` (range) vs `==5.1.0` — project convention is ranges in `.txt`, exact pins only for ruff (7-day cooling rule) | Installation | trivial; either regenerates the same lock |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Lazy VAPID private key in scope?**
-   - What we know: `push.py:24` reads `FINCONTROL_VAPID_PRIVATE` at import (spike confirmed); desktop never sets it.
-   - What's unclear: whether the verifier greps for it.
-   - Recommendation: include it (two use sites, one test adaptation) so a recorder-based import test can assert the full secret set.
-2. **Classification of the three child-insert POSTs (A4).** Recommend exempt with explicit reasons; flag in the plan so the user can veto.
-3. **Where `conftest.py` calls `inicializar()`** — recommend module scope right after `from app.main import app` (same moment migrate ran before), not a session fixture, because `banco_limpo` (autouse) and import-time collection helpers use `connect()`.
+1. **Lazy VAPID private key in scope?** — **RESOLVED: sim.** `push.VAPID_PRIVATE` vira acessor lazy sobre o cache de segredos (planos 04-01..: `segredos.vapid_privada()`), de modo que o teste de pureza de import afirma o conjunto completo de segredos (SECRET_KEY, FERNET_KEY, DESKTOP_TOKEN, VAPID_PRIVATE). `VAPID_PUBLIC`/`VAPID_SUBJECT` ficam no import (config pública).
+2. **Classification of the three child-insert POSTs (A4).** — **RESOLVED: isentas, com motivo explícito** (`filho_criado`): `POST /api/metas/{id}/itens`, `POST /api/metas/{id}/aportes`, `POST /api/compromissos/{id}/pagamentos` (e `saldos` de conta) só inserem linha filha e não tocam a `versao` do pai; o motivo fica documentado no dicionário de exceções do teste e o usuário pode vetar na revisão.
+3. **Where `conftest.py` calls `inicializar()`** — **RESOLVED: escopo de módulo**, logo depois de `from app.main import app` (mesmo momento em que o `migrate()` rodava antes), não numa fixture de sessão, porque `banco_limpo` (autouse) e helpers de coleta usam `connect()` antes de qualquer `with TestClient`.
+4. **Assumption A1 (DATA_DIR/DB_PATH)** — **RESOLVED: `DATA_DIR`/`DB_PATH` continuam resolvidos no import** (não são segredos; ~10 módulos e vários testes dependem deles). Só SECRET_KEY, FERNET_KEY, DESKTOP_TOKEN/PORTA e VAPID_PRIVATE passam a ser lidos sob demanda.
 
 ## Environment Availability
 
