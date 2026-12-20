@@ -15,7 +15,7 @@ FCM = "https://fcm.googleapis.com/fcm/send/abc"
 
 def _subscribe(autenticado, monkeypatch, endpoint: str):
     monkeypatch.setattr(push, "VAPID_PUBLIC", "pub-teste")
-    monkeypatch.setattr(push, "VAPID_PRIVATE", "priv-teste")
+    monkeypatch.setattr(push, "vapid_privada", lambda: "priv-teste")
     return autenticado.post(
         "/api/push/subscribe",
         json={"endpoint": endpoint, "keys": CHAVES},
