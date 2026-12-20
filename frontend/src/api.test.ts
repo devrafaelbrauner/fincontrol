@@ -118,6 +118,21 @@ describe("troca/desativação do 2FA reemite a sessão deste aparelho", () => {
     expect(fetchMock.mock.calls[0][0]).toContain("/api/auth/mfa/desativar");
   });
 
+  it("desativar com senha envia {codigo, senha}; sem senha envia só {codigo}", async () => {
+    await guardarToken("access-velho");
+    const fetchMock = vi.fn().mockImplementation(async () => new Response(
+      JSON.stringify({ ativo: false, token: "access-novo", sessoes_encerradas: true }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await mfaAlterar("desativar", "123456", "minha-senha");
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1].body))).toEqual({ codigo: "123456", senha: "minha-senha" });
+
+    await mfaAlterar("confirmar", "654321");
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1].body))).toEqual({ codigo: "654321" });
+  });
+
   it("primeira ativação (resposta sem token) mantém o token e não avisa de sessões encerradas", async () => {
     await guardarToken("access-atual");
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
