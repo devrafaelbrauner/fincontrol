@@ -17,6 +17,7 @@ from app import openrouter
 from app.db import connect
 from app.routers import anexos, ia
 from app.util import hoje
+from .conftest import limpar_movimento
 
 SENTINELA = "SENTINELA-INTERNA detalhe do provedor"
 
@@ -69,6 +70,7 @@ def _em(dias: int) -> str:
 def semeado():
     """Linhas reais para cada rota alcançar a chamada ao provedor (404/400 não contam)."""
     db = connect()
+    limpar_movimento(db)  # parte de um banco sem movimento de outros testes
     anexos.UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
     arquivo = anexos.UPLOADS_DIR / f"{secrets.token_hex(8)}.pdf"
     arquivo.write_bytes(b"%PDF-1.4")
@@ -91,14 +93,15 @@ def semeado():
     ]
     db.commit()
     yield {"anexo": anexo_id, "meta": meta_id, "comp": comps[0]}
-    db.execute("DELETE FROM compromissos")
-    db.execute("DELETE FROM metas WHERE id = ?", (meta_id,))
-    db.execute("DELETE FROM lancamentos_variaveis WHERE descricao = 'sem categoria'")
-    db.execute("DELETE FROM categorias WHERE id = ?", (cat_id,))
-    db.execute("DELETE FROM anexos WHERE id = ?", (anexo_id,))
-    db.commit()
-    db.close()
-    arquivo.unlink(missing_ok=True)
+    try:
+        db.rollback()  # nunca deixa transação aberta se o teste morreu no meio de uma escrita
+        limpar_movimento(db)  # filhas antes das mães: não depende de quem mais referencia compromissos
+        db.execute("DELETE FROM categorias WHERE id = ?", (cat_id,))
+        db.execute("DELETE FROM anexos WHERE id = ?", (anexo_id,))
+        db.commit()
+    finally:
+        db.close()
+        arquivo.unlink(missing_ok=True)
 
 
 # chave -> (método, caminho a partir dos ids semeados, corpo)
