@@ -14,15 +14,28 @@ deixa objetos `_IncludedRouter` sem `.path` na lista, e uma varredura que lê
 `.path` ali enxerga quase nada — fica verde sem checar coisa alguma. Por isso
 a varredura usa `iter_route_contexts`, que achata a árvore, e um teste de
 sanidade falha se ela voltar vazia.
+
+Escopo: rota mutável = PATCH/PUT/DELETE, ou POST com parâmetro de caminho
+(ação sobre linha existente). Criação de coleção (POST sem parâmetro de
+caminho, p.ex. /api/categorias) não tem linha anterior para conferir e fica
+fora da classificação; as duas rotas de coleção que ATUALIZAM linha versionada
+(`categorizar-lote` e `lote`) estão listadas à mão em EXCECOES.
+
+Limite conhecido: a associação rota -> tabela é o REGISTRO, escrito à mão
+(nunca inferida do texto do caminho). O espião prova que o handler chama
+`conferir_versao` com a tabela registrada; não prova que o UPDATE escreve nessa
+mesma tabela — isso continua sendo revisão de código.
 """
 
 import re
 import sys
 
+import pytest
 from fastapi.routing import APIRoute, iter_route_contexts
 
+from app.db import connect
 from app.main import app
-from app.util import ConflitoDeVersao
+from app.util import TABELAS_VERSIONADAS, ConflitoDeVersao
 
 _METODOS_IGNORADOS = frozenset({"HEAD", "OPTIONS"})
 
@@ -79,14 +92,194 @@ def test_varredura_nao_e_vacua():
     assert ("DELETE", "/api/orcamentos/{categoria_id}") in por_chave
 
 
-# ---------- uma rota provada de ponta a ponta ----------
+# ---------- registro: rota -> tabela (mantido à mão) ----------
 
-def test_patch_de_compromisso_declara_if_match_e_confere_a_versao(autenticado, monkeypatch):
-    contexto = rotas_por_chave(rotas_efetivas())[("PATCH", "/api/compromissos/{compromisso_id}")]
-    assert declara_if_match(contexto)
+# Toda rota daqui declara `If-Match` e chama `conferir_versao` com a tabela ao
+# lado. Rota nova de linha versionada: acrescente aqui (e ao handler).
+REGISTRO = {
+    ("PATCH", "/api/categorias/{categoria_id}"): "categorias",
+    ("PATCH", "/api/contas-fixas/{conta_id}"): "contas_fixas",
+    ("DELETE", "/api/contas-fixas/{conta_id}"): "contas_fixas",
+    ("POST", "/api/contas-fixas/lancamentos/{lancamento_id}/pagar"): "lancamentos_fixos",
+    ("PATCH", "/api/contas-fixas/lancamentos/{lancamento_id}/anexo"): "lancamentos_fixos",
+    ("POST", "/api/contas-fixas/lancamentos/{lancamento_id}/desfazer-pagamento"): "lancamentos_fixos",
+    ("PATCH", "/api/contas-bancarias/{conta_id}"): "contas_bancarias",
+    ("DELETE", "/api/contas-bancarias/{conta_id}"): "contas_bancarias",
+    ("PATCH", "/api/transferencias/{transferencia_id}"): "transferencias",
+    ("DELETE", "/api/transferencias/{transferencia_id}"): "transferencias",
+    ("PATCH", "/api/variaveis/parcelado/{parcelamento_id}"): "parcelamentos",
+    ("DELETE", "/api/variaveis/parcelado/{parcelamento_id}"): "parcelamentos",
+    ("PATCH", "/api/variaveis/{lancamento_id}"): "lancamentos_variaveis",
+    ("DELETE", "/api/variaveis/{lancamento_id}"): "lancamentos_variaveis",
+    ("POST", "/api/variaveis/{lancamento_id}/desdobrar"): "lancamentos_variaveis",
+    ("POST", "/api/variaveis/{lancamento_id}/desfazer-desdobramento"): "lancamentos_variaveis",
+    ("PATCH", "/api/entradas/{entrada_id}"): "entradas",
+    ("DELETE", "/api/entradas/{entrada_id}"): "entradas",
+    ("PATCH", "/api/metas/{meta_id}"): "metas",
+    ("DELETE", "/api/metas/{meta_id}"): "metas",
+    ("PATCH", "/api/metas/{meta_id}/itens/{item_id}"): "metas_itens",
+    ("DELETE", "/api/metas/{meta_id}/itens/{item_id}"): "metas_itens",
+    ("PATCH", "/api/compromissos/{compromisso_id}"): "compromissos",
+    ("DELETE", "/api/compromissos/{compromisso_id}"): "compromissos",
+    ("PUT", "/api/orcamentos/{categoria_id}"): "orcamentos",
+    ("DELETE", "/api/orcamentos/{categoria_id}"): "orcamentos",
+}
 
+# `metas_aportes` é versionada, mas só existe o POST de criação (não há rota de
+# edição nem de remoção que pudesse conferir versão).
+SEM_ROTA_MUTAVEL = frozenset({"metas_aportes"})
+
+# Categorias de exceção e o que cada uma exige da tabela citada.
+CATEGORIAS_EXCECAO = frozenset({
+    "tabela_nao_versionada", "sem_escrita_versionada", "filho_criado",
+    "ia_adiado", "lote_versao_no_corpo",
+})
+
+# Rotas mutáveis (ou de coleção que atualizam linha versionada) que NÃO exigem
+# If-Match, cada uma com categoria, tabela tocada e o motivo.
+EXCECOES = {
+    # -- tabela fora de TABELAS_VERSIONADAS (nada a conferir) --
+    ("PATCH", "/api/auth/webauthn/credenciais/{cred_id}"): (
+        "tabela_nao_versionada", "webauthn_credenciais", "renomear passkey; tabela sem coluna de versão"),
+    ("DELETE", "/api/auth/webauthn/credenciais/{cred_id}"): (
+        "tabela_nao_versionada", "webauthn_credenciais", "remover passkey; tabela sem coluna de versão"),
+    ("POST", "/api/contas-bancarias/{conta_id}/saldos"): (
+        "tabela_nao_versionada", "saldos_conta",
+        "saldo por data; test_versao_da_linha_nao_e_a_data_do_saldo pina que a versão da conta não muda"),
+    ("DELETE", "/api/contas-bancarias/{conta_id}/saldos/{saldo_id}"): (
+        "tabela_nao_versionada", "saldos_conta", "remover saldo por data; a versão da conta não muda"),
+    ("PATCH", "/api/regras/{regra_id}"): (
+        "tabela_nao_versionada", "regras", "regras não são versionadas por decisão da fase 4"),
+    ("DELETE", "/api/regras/{regra_id}"): (
+        "tabela_nao_versionada", "regras", "regras não são versionadas por decisão da fase 4"),
+    ("DELETE", "/api/anexos/{anexo_id}"): (
+        "tabela_nao_versionada", "anexos", "anexo é blob imutável: só existe ou não existe"),
+    ("PUT", "/api/ia/config"): (
+        "tabela_nao_versionada", "config", "chave-valor de configuração, última gravação vence"),
+    ("DELETE", "/api/ia/config"): (
+        "tabela_nao_versionada", "config", "chave-valor de configuração"),
+    ("POST", "/api/ia/extrair/{anexo_id}"): (
+        "tabela_nao_versionada", "anexos", "grava o JSON extraído no anexo, que não é versionado"),
+    ("POST", "/api/ia/insights/{competencia}"): (
+        "tabela_nao_versionada", "insights_cache", "cache regenerável por competência"),
+    ("DELETE", "/api/ia/conversa"): (
+        "tabela_nao_versionada", "conversa_mensagens", "limpa o histórico do chat inteiro"),
+    # -- só leitura de linha versionada: não grava nada --
+    ("POST", "/api/ia/extrair-itens/{anexo_id}"): (
+        "sem_escrita_versionada", None, "só devolve sugestões; não grava"),
+    ("POST", "/api/ia/planejar-meta/{meta_id}"): (
+        "sem_escrita_versionada", None, "só devolve sugestões; o usuário aceita as que quiser"),
+    ("POST", "/api/ia/plano-compromisso/{compromisso_id}"): (
+        "sem_escrita_versionada", None, "só devolve parcelas sugeridas; não grava"),
+    # -- INSERT de linha filha: não toca a versão da linha-mãe --
+    ("POST", "/api/metas/{meta_id}/itens"): (
+        "filho_criado", "metas_itens", "só INSERT de item novo; a versão da meta não muda"),
+    ("POST", "/api/metas/{meta_id}/aportes"): (
+        "filho_criado", "metas_aportes", "só INSERT de aporte; a versão da meta não muda"),
+    ("POST", "/api/compromissos/{compromisso_id}/pagamentos"): (
+        "filho_criado", "lancamentos_variaveis", "só INSERT de lançamento; a versão do compromisso não muda"),
+    # -- adiado: atualizam linha versionada sem If-Match (TAREFAS_PENDENTES: IA-VERSAO) --
+    ("POST", "/api/ia/categorizar-lote"): (
+        "ia_adiado", "lancamentos_variaveis", "UPDATE de categoria em lote; endurecimento adiado"),
+    ("POST", "/api/ia/estrategia-meta/{meta_id}"): (
+        "ia_adiado", "metas", "UPDATE do texto da estratégia; endurecimento adiado"),
+    ("POST", "/api/ia/orientacao-compromisso/{compromisso_id}"): (
+        "ia_adiado", "compromissos", "UPDATE do texto de orientação; endurecimento adiado"),
+    # -- versão por item no corpo --
+    ("POST", "/api/lote"): (
+        "lote_versao_no_corpo", "lancamentos_variaveis", "versão por item em ItemLote.versao, conferida inline"),
+}
+
+
+# ---------- verificador (puro: devolve problemas, não afirma) ----------
+
+def e_mutavel(metodo, caminho):
+    return metodo in {"PATCH", "PUT", "DELETE"} or (metodo == "POST" and "{" in caminho)
+
+
+def verificar(contextos, registro, excecoes, tabelas_versionadas, sem_rota):
+    problemas = []
+    por_chave = rotas_por_chave(contextos)
+
+    for chave in sorted(por_chave):
+        if e_mutavel(*chave) and chave not in registro and chave not in excecoes:
+            problemas.append(f"classifique esta rota: {chave[0]} {chave[1]}")
+
+    for nome, entradas in (("REGISTRO", registro), ("EXCECOES", excecoes)):
+        for chave in sorted(entradas):
+            if chave not in por_chave:
+                problemas.append(f"entrada obsoleta em {nome}: {chave[0]} {chave[1]}")
+    for chave in sorted(set(registro) & set(excecoes)):
+        problemas.append(f"rota em REGISTRO e em EXCECOES: {chave[0]} {chave[1]}")
+
+    for chave, tabela in sorted(registro.items()):
+        if chave in por_chave and not declara_if_match(por_chave[chave]):
+            problemas.append(f"sem If-Match: {chave[0]} {chave[1]}")
+        if tabela not in tabelas_versionadas:
+            problemas.append(f"tabela fora de TABELAS_VERSIONADAS: {chave[0]} {chave[1]} -> {tabela}")
+
+    cobertas = set(registro.values()) | set(sem_rota)
+    for chave, (categoria, tabela, _motivo) in sorted(excecoes.items()):
+        rotulo = f"{chave[0]} {chave[1]}"
+        versionada = tabela in tabelas_versionadas
+        if categoria not in CATEGORIAS_EXCECAO:
+            problemas.append(f"categoria de exceção desconhecida: {rotulo} -> {categoria}")
+        elif categoria == "tabela_nao_versionada" and (tabela is None or versionada):
+            problemas.append(f"exceção tabela_nao_versionada cita tabela versionada ou vazia: {rotulo} -> {tabela}")
+        elif categoria == "sem_escrita_versionada" and versionada:
+            problemas.append(f"exceção sem_escrita_versionada cita tabela versionada: {rotulo} -> {tabela}")
+        elif categoria in {"filho_criado", "ia_adiado", "lote_versao_no_corpo"} and not versionada:
+            problemas.append(f"exceção {categoria} precisa citar tabela versionada: {rotulo} -> {tabela}")
+        if categoria in {"filho_criado", "ia_adiado"} and versionada:
+            cobertas.add(tabela)
+
+    for tabela in sorted(set(tabelas_versionadas) - cobertas):
+        problemas.append(f"tabela versionada sem cobertura: {tabela}")
+    for tabela in sorted(set(sem_rota) - set(tabelas_versionadas)):
+        problemas.append(f"SEM_ROTA_MUTAVEL cita tabela não versionada: {tabela}")
+    return problemas
+
+
+def test_o_app_real_esta_totalmente_classificado():
+    assert verificar(rotas_efetivas(), REGISTRO, EXCECOES, TABELAS_VERSIONADAS, SEM_ROTA_MUTAVEL) == []
+
+
+def test_o_registro_tem_as_26_rotas_esperadas():
+    assert len(REGISTRO) == 26
+
+
+# ---------- espião: o handler REALMENTE confere a versão ----------
+
+# Corpos válidos para as rotas que falham a validação (422) antes do handler.
+CORPOS = {
+    ("PATCH", "/api/variaveis/parcelado/{parcelamento_id}"): {"categoria_id": None},
+    ("POST", "/api/variaveis/{lancamento_id}/desdobrar"): {
+        "parcelas": [{"valor_cents": 100}, {"valor_cents": 100}]},
+    ("PATCH", "/api/entradas/{entrada_id}"): {"conta_id": None},
+    ("PUT", "/api/orcamentos/{categoria_id}"): {"limite_cents": 100},
+}
+
+
+def _categoria_variavel():
+    """O orçamento consulta a categoria ANTES de conferir a versão: precisa existir e ser variável."""
+    conn = connect()
+    try:
+        return conn.execute("SELECT id FROM categorias WHERE tipo = 'variavel' ORDER BY id LIMIT 1").fetchone()["id"]
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("chave", sorted(REGISTRO), ids=lambda c: f"{c[0]} {c[1]}")
+def test_espiao_rota_registrada_confere_a_versao(chave, autenticado, monkeypatch):
+    metodo, caminho = chave
+    contexto = rotas_por_chave(rotas_efetivas())[chave]
+    assert declara_if_match(contexto), f"{metodo} {caminho} não declara If-Match"
+
+    id_ = _categoria_variavel() if caminho.startswith("/api/orcamentos/") else 1
     chamadas = espionar_conferir_versao(monkeypatch, contexto)
-    r = autenticado.patch("/api/compromissos/1", json={"nome": "x"}, headers={"If-Match": "9999"})
+    r = autenticado.request(
+        metodo, caminho_concreto(caminho, id_), json=CORPOS.get(chave, {}), headers={"If-Match": "9999"})
 
-    assert r.status_code == 409, r.text
-    assert [c[:3] for c in chamadas] == [("compromissos", 1, "9999")]
+    assert r.status_code == 409, f"{metodo} {caminho}: {r.status_code} {r.text}"
+    coluna = "categoria_id" if caminho.startswith("/api/orcamentos/") else "id"
+    assert chamadas == [(REGISTRO[chave], id_, "9999", coluna)]
