@@ -9,6 +9,7 @@ o arquivo) é testado aqui, em processo, nos helpers que o `desktop.py` e o `ane
 import json
 import os
 import secrets
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -236,8 +237,8 @@ def test_remover_segredos_limpa_o_os_environ(monkeypatch):
     assert not set(desktop.SEGREDOS_ENV) & set(os.environ)
 
 
-# `desktop.main()` num filho, com `uvicorn.run` e `inicializar` trocados por gravadores: o filho
-# só imprime nomes de variável e booleanos, nunca valores de segredo.
+# `desktop.main()` num filho, com `uvicorn.Server.run` e `inicializar` trocados por gravadores: o
+# filho só imprime nomes de variável e booleanos, nunca valores de segredo.
 FILHO_BOOT = """
 import json, os, sys, threading
 data, porta = sys.argv[1], sys.argv[2]
@@ -249,7 +250,7 @@ from app import desktop, inicializacao
 def segredos_no_ambiente():
     return sorted(k for k in desktop.SEGREDOS_ENV if k in os.environ)
 
-rec = {"ordem": [], "no_init": None, "no_run": None, "kw": None}
+rec = {"ordem": [], "no_init": None, "no_run": None, "cfg": None}
 real = inicializacao.inicializar
 
 def inicializar_gravado():
@@ -257,13 +258,15 @@ def inicializar_gravado():
     rec["no_init"] = segredos_no_ambiente()
     return real()
 
-def run_gravado(app, **kw):
-    rec["ordem"].append("uvicorn.run")
+def run_gravado(self, sockets=None):
+    rec["ordem"].append("Server.run")
     rec["no_run"] = segredos_no_ambiente()
-    rec["kw"] = kw
+    rec["cfg"] = {"proxy_headers": self.config.proxy_headers, "host": self.config.host,
+                  "port": self.config.port, "workers": self.config.workers,
+                  "bind": list(sockets[0].getsockname())}
 
 inicializacao.inicializar = inicializar_gravado
-uvicorn.run = run_gravado
+uvicorn.Server.run = run_gravado
 desktop.main()
 rec["banco"] = os.path.isfile(os.path.join(data, "fincontrol.db"))
 print(json.dumps(rec), flush=True)
@@ -271,18 +274,83 @@ threading.Event().wait()  # o stdin aberto mantém o filho vivo; o EOF o encerra
 """
 
 
-def test_desktop_inicializa_antes_de_limpar_o_ambiente_e_sobe_sem_proxy_headers(tmp_path):
+def test_desktop_inicializa_antes_de_limpar_o_ambiente_e_sobe_com_o_socket_pre_ligado(tmp_path):
     porta = _porta_livre()
     with _filho(FILHO_BOOT, tmp_path / "app-data", _linha(_segredos()), str(porta)) as (rec, _, _):
-        assert rec["ordem"] == ["inicializar", "uvicorn.run"]
+        assert rec["ordem"] == ["inicializar", "Server.run"]
         # A inicialização lê os segredos do ambiente; ao subir o servidor, nenhum sobrou nele.
         assert rec["no_init"] == sorted(desktop.SEGREDOS_ENV)
         assert rec["no_run"] == []
-        assert rec["kw"]["proxy_headers"] is False
-        assert rec["kw"]["host"] == "127.0.0.1"
-        assert rec["kw"]["port"] == porta
-        assert rec["kw"]["workers"] == 1
+        assert rec["cfg"]["proxy_headers"] is False
+        assert rec["cfg"]["host"] == "127.0.0.1"
+        assert rec["cfg"]["port"] == porta
+        assert rec["cfg"]["workers"] == 1
+        assert rec["cfg"]["bind"] == ["127.0.0.1", porta]  # o socket pré-ligado chegou ao servidor
         assert rec["banco"] is True  # inicializar() migrou o banco novo
+
+
+# ---------- criar_socket (SEC-12) ----------
+
+class _SocketFalso:
+    def __init__(self, falha_no_bind: bool = False):
+        self.opcoes: list[tuple[int, int, int]] = []
+        self.ligado = None
+        self.fechado = False
+        self._falha = falha_no_bind
+
+    def setsockopt(self, nivel, opcao, valor):
+        self.opcoes.append((nivel, opcao, valor))
+
+    def bind(self, endereco):
+        if self._falha:
+            raise OSError("em uso")
+        self.ligado = endereco
+
+    def close(self):
+        self.fechado = True
+
+
+def test_saida_porta_ocupada_e_4():
+    assert desktop.SAIDA_PORTA_OCUPADA == 4
+
+
+def test_criar_socket_no_windows_usa_so_exclusiveaddruse(monkeypatch):
+    monkeypatch.setattr(socket, "SO_EXCLUSIVEADDRUSE", -5, raising=False)  # valor numérico do Windows
+    falso = _SocketFalso()
+    assert desktop.criar_socket(52431, windows=True, fabrica=lambda *_: falso) is falso
+    assert falso.opcoes == [(socket.SOL_SOCKET, -5, 1)]
+    assert falso.ligado == ("127.0.0.1", 52431)
+
+
+def test_criar_socket_fora_do_windows_usa_so_reuseaddr():
+    falso = _SocketFalso()
+    desktop.criar_socket(52431, windows=False, fabrica=lambda *_: falso)
+    assert falso.opcoes == [(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)]
+    assert falso.ligado == ("127.0.0.1", 52431)
+
+
+@pytest.mark.parametrize("windows", [True, False])
+def test_criar_socket_fecha_e_propaga_quando_o_bind_falha(monkeypatch, windows):
+    monkeypatch.setattr(socket, "SO_EXCLUSIVEADDRUSE", -5, raising=False)
+    falso = _SocketFalso(falha_no_bind=True)
+    with pytest.raises(OSError):
+        desktop.criar_socket(52431, windows=windows, fabrica=lambda *_: falso)
+    assert falso.fechado
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="o 2º bind com SO_REUSEADDR só falha por causa do listen no POSIX")
+def test_criar_socket_real_segura_a_porta_contra_um_segundo_bind():
+    porta = _porta_livre()
+    sock = desktop.criar_socket(porta)
+    try:
+        assert sock.getsockname() == ("127.0.0.1", porta)
+        sock.listen()
+        with socket.socket() as outro:
+            outro.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            with pytest.raises(OSError):
+                outro.bind(("127.0.0.1", porta))
+    finally:
+        sock.close()
 
 
 def test_cripto_segue_funcionando_sem_as_variaveis(monkeypatch):

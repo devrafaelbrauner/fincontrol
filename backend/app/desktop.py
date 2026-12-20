@@ -17,6 +17,12 @@ copiado (API de backup do SQLite) para `<data>/backups/pre-migracao-<versão>-<c
 ficam as 5 cópias mais novas. O `uvicorn` sobe só em `127.0.0.1`, e o fim do stdin (EOF:
 o app fechou ou morreu) encerra o processo na hora.
 
+A porta é ligada ANTES de importar o app e de `inicializar()`, num socket nosso: no Windows com
+SO_EXCLUSIVEADDRUSE (o `uvicorn.run(host, port)` usaria SO_REUSEADDR, que ali deixa outro
+processo do usuário sequestrar a porta; SEC-12), nos demais com SO_REUSEADDR, como o uvicorn.
+Porta ocupada sai com código 4, sem criar banco, e a casca tenta de novo com porta e token
+novos. Risco residual aceito: a janela entre o `porta_livre()` da casca e este bind.
+
     python -m app.desktop        # do código-fonte (tests/test_desktop_boot.py)
     fincontrol-backend[.exe]     # congelado pelo PyInstaller (desktop.spec)
 """
@@ -26,6 +32,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import socket
 import sqlite3
 import sys
 import threading
@@ -43,6 +50,7 @@ _FERNET = re.compile(r"[A-Za-z0-9_-]{43}=")
 # Códigos de saída (a casca Rust só distingue zero de não zero; o número ajuda no log).
 SAIDA_ENTRADA_INVALIDA = 2
 SAIDA_BACKUP_FALHOU = 3
+SAIDA_PORTA_OCUPADA = 4
 
 
 class EntradaInvalida(ValueError):
@@ -152,6 +160,27 @@ def _garantir_stdio() -> None:
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
 
 
+def criar_socket(porta: int, *, windows: bool | None = None, fabrica=socket.socket) -> socket.socket:
+    """Socket IPv4 ligado em 127.0.0.1:<porta>, ainda sem `listen` (o asyncio o faz).
+
+    Windows: SO_EXCLUSIVEADDRUSE, que recusa o bind se outro socket já tem a porta e impede que
+    outro a tome depois. Demais SO: SO_REUSEADDR, a paridade com o `uvicorn.run`.
+    """
+    if windows is None:
+        windows = sys.platform == "win32"
+    sock = fabrica(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if windows:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((HOST, porta))
+    except BaseException:
+        sock.close()
+        raise
+    return sock
+
+
 def _falhar(mensagem: str, codigo: int) -> None:
     print(f"fincontrol-backend: {mensagem}", file=sys.stderr, flush=True)
     sys.exit(codigo)
@@ -168,6 +197,12 @@ def main() -> None:
             raise EntradaInvalida("FINCONTROL_DATA ausente")
     except EntradaInvalida as e:
         _falhar(str(e), SAIDA_ENTRADA_INVALIDA)
+
+    # Bind antes de importar o app e de `inicializar()`: perder a corrida da porta não cria banco.
+    try:
+        sock = criar_socket(porta)
+    except OSError as e:
+        _falhar(f"porta {porta} indisponível: {type(e).__name__}", SAIDA_PORTA_OCUPADA)
 
     threading.Thread(target=_vigiar_stdin, args=(sys.stdin.fileno(),), daemon=True, name="stdin-eof").start()
 
@@ -198,8 +233,11 @@ def main() -> None:
     remover_segredos_do_ambiente()
     # Sem proxy na frente: X-Forwarded-For/Proto de um cliente local não valem nada
     # (furariam o rate limit por IP).
-    uvicorn.run(app, host=HOST, port=porta, workers=1, access_log=False, log_level="warning",
-                proxy_headers=False)
+    servidor = uvicorn.Server(uvicorn.Config(
+        app, host=HOST, port=porta, workers=1, access_log=False, log_level="warning",
+        proxy_headers=False,
+    ))
+    servidor.run(sockets=[sock])
 
 
 if __name__ == "__main__":
