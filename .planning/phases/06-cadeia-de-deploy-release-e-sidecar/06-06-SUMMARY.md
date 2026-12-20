@@ -35,6 +35,8 @@ actuals:
   tokens: 11000
   tasks: 2
   commits: 2
+# SEC-12 parcial no marco (ver 06-04/06-05); demais requisitos verificados
+requirements-completed: [SEC-05, SEC-08, SEC-09, SEC-10, SEC-11, SEC-12]
 ---
 
 # Phase 6 Plan 06: Documentação e bateria final Summary

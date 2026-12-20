@@ -37,6 +37,7 @@ key-decisions:
   - "login_finish perde _exigir_configurado; register/begin e register/finish (autenticadas) mantêm"
   - "As Tasks 1 e 2 (mesmos arquivos de backend, testes entrelaçados) foram commitadas juntas"
 completed: 2026-12-20
+requirements-completed: [SEC-07]
 ---
 
 # Phase 5 Plan 04: Passkey opaca (SEC-07) Summary

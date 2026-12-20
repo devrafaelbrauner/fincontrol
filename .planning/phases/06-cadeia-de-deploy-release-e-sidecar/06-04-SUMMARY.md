@@ -33,6 +33,8 @@ actuals:
   tokens: 14000
   tasks: 3
   commits: 3
+# SEC-12 parcial no marco: codigo verificado; bind exclusivo no Windows real pendente (06-VERIFICATION, human_needed)
+requirements-completed: [SEC-12]
 ---
 
 # Phase 6 Plan 04: SEC-12 Python (socket exclusivo + prova amarrada à porta) Summary

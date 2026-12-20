@@ -28,6 +28,7 @@ actuals:
   commits: 2
 plan_head_before: f22c863b16fe53195e8018cbb1bb35026cb20bed
 plan_head_after: f00db7fbf386204f6e5903640c458360ce49eea9
+requirements-completed: [TEST-04]
 ---
 
 # Phase 2 Plan 07: Testes diretos de dashboard e ics Summary

@@ -18,20 +18,20 @@ Marco "Endurecimento": sem features novas. Cada item vem do `CONCERNS.md` ou do 
 - [x] **SEC-02**: O teto de login separa limite por IP do limite global, de modo que um atacante não tranque o dono, e há teste do 429 com `Retry-After`
 - [x] **SEC-03**: O backend recusa subir inseguro quando `FINCONTROL_ENV` está ausente em ambiente de produção (o padrão "dev" implícito deixa de existir ou ganha checagem equivalente)
 - [x] **SEC-04**: `totp_secret` é cifrado em repouso com a chave Fernet, com migração dos valores existentes sem perda
-- [ ] **SEC-05**: `deploy/preflight.sh` falha sem `FINCONTROL_BACKUP_PUBKEY`
+- [x] **SEC-05**: `deploy/preflight.sh` falha sem `FINCONTROL_BACKUP_PUBKEY`
 - [x] **SEC-06**: Erros do provedor de IA chegam ao cliente como mensagens fixas; o detalhe vai só para o log do servidor
 - [x] **SEC-07**: `GET /api/auth/status` e `GET /api/auth/webauthn/status` não revelam se há conta ou passkey cadastrada, e o feed `/calendar/{token}.ics` tem rate limit
-- [ ] **SEC-08**: `deploy/deploy.sh` instala as dependências com `pip install --require-hashes -r requirements.lock`
-- [ ] **SEC-09**: A CI tem `dependabot.yml` para actions, cargo, npm e pip
-- [ ] **SEC-10**: `TAURI_SIGNING_PRIVATE_KEY` existe só no passo do `tauri build`, e `pip install`/PyInstaller do sidecar rodam sem a chave no ambiente
-- [ ] **SEC-11**: O `tauri build` usa `--locked`; o job `release` falha se a tag não bater com `VERSION` e `Cargo.toml`; `latest-json.mjs` falha quando uma plataforma se repete
+- [x] **SEC-08**: `deploy/deploy.sh` instala as dependências com `pip install --require-hashes -r requirements.lock`
+- [x] **SEC-09**: A CI tem `dependabot.yml` para actions, cargo, npm e pip
+- [x] **SEC-10**: `TAURI_SIGNING_PRIVATE_KEY` existe só no passo do `tauri build`, e `pip install`/PyInstaller do sidecar rodam sem a chave no ambiente
+- [x] **SEC-11**: O `tauri build` usa `--locked`; o job `release` falha se a tag não bater com `VERSION` e `Cargo.toml`; `latest-json.mjs` falha quando uma plataforma se repete
 - [ ] **SEC-12**: O sidecar no Windows liga a porta com `SO_EXCLUSIVEADDRUSE`, e a prova de `/api/health` amarra a porta ao nonce
 
 ### Known Bugs
 
-- [ ] **BUG-01**: Duas abas enfileirando escritas offline ao mesmo tempo nunca geram o mesmo `id` (id atômico na loja IndexedDB), com teste de concorrência
-- [ ] **BUG-02**: Itens `permanente` da fila offline aparecem na `OfflineBar` com a ação "Descartar", e um 429 vira erro retentável que respeita `Retry-After`
-- [ ] **BUG-03**: O texto da Visão geral com valores zerados faz sentido (sem "fecha o mês com economia" quando tudo é R$ 0,00)
+- [x] **BUG-01**: Duas abas enfileirando escritas offline ao mesmo tempo nunca geram o mesmo `id` (id atômico na loja IndexedDB), com teste de concorrência
+- [x] **BUG-02**: Itens `permanente` da fila offline aparecem na `OfflineBar` com a ação "Descartar", e um 429 vira erro retentável que respeita `Retry-After`
+- [x] **BUG-03**: O texto da Visão geral com valores zerados faz sentido (sem "fecha o mês com economia" quando tudo é R$ 0,00)
 
 ### Tech Debt
 
@@ -89,9 +89,9 @@ Fora deste marco; fica registrado no backlog.
 | TEST-03 | Phase 2 | Complete |
 | TEST-04 | Phase 2 | Complete |
 | TEST-06 | Phase 2 | Complete |
-| BUG-01 | Phase 3 | Pending |
-| BUG-02 | Phase 3 | Pending |
-| BUG-03 | Phase 3 | Pending |
+| BUG-01 | Phase 3 | Complete |
+| BUG-02 | Phase 3 | Complete |
+| BUG-03 | Phase 3 | Complete |
 | DEBT-01 | Phase 4 | Complete |
 | DEBT-02 | Phase 4 | Complete |
 | DEBT-03 | Phase 4 | Complete |
@@ -103,12 +103,12 @@ Fora deste marco; fica registrado no backlog.
 | SEC-04 | Phase 5 | Complete |
 | SEC-06 | Phase 5 | Complete |
 | SEC-07 | Phase 5 | Complete |
-| SEC-05 | Phase 6 | Pending |
-| SEC-08 | Phase 6 | Pending |
-| SEC-09 | Phase 6 | Pending |
-| SEC-10 | Phase 6 | Pending |
-| SEC-11 | Phase 6 | Pending |
-| SEC-12 | Phase 6 | Pending |
+| SEC-05 | Phase 6 | Complete |
+| SEC-08 | Phase 6 | Complete |
+| SEC-09 | Phase 6 | Complete |
+| SEC-10 | Phase 6 | Complete |
+| SEC-11 | Phase 6 | Complete |
+| SEC-12 | Phase 6 | Partial (verificacao humana pendente) |
 
 **Coverage:**
 - v1 requirements: 29 total
@@ -117,4 +117,4 @@ Fora deste marco; fica registrado no backlog.
 
 ---
 *Requirements defined: 2026-12-19*
-*Last updated: 2026-12-19 after roadmap creation*
+*Last updated: 2026-12-20 after milestone audit cleanup (BUG-01..03, SEC-05, SEC-08..11 sincronizados; SEC-12 parcial)*

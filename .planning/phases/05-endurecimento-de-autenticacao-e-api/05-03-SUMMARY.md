@@ -35,6 +35,7 @@ key-decisions:
   - "setup_user 'S' também apaga o slot pendente antigo, para uma ativação em andamento não sobreviver ao 2FA novo"
   - "Backups/cópias anteriores a esta versão continuam com a semente em texto plano: aviso no docstring de totp_segredo e de setup_user (README no plano 05-08)"
 completed: 2026-12-20
+requirements-completed: [SEC-04]
 ---
 
 # Phase 5 Plan 03: TOTP cifrado em repouso (SEC-04) Summary

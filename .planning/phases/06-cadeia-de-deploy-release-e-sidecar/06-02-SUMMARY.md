@@ -23,6 +23,7 @@ actuals:
   tokens: 9000
   tasks: 2
   commits: 2
+requirements-completed: [SEC-09, SEC-10]
 ---
 
 # Phase 6 Plan 02: Dependabot e trava da chave de assinatura Summary

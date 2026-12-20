@@ -31,6 +31,8 @@ actuals:
   tokens: 5400
   tasks: 3
   commits: 3
+# SEC-12 parcial no marco: codigo verificado; APK local e smoke no Windows real pendentes (06-VERIFICATION, human_needed)
+requirements-completed: [SEC-12]
 ---
 
 # Phase 6 Plan 05: SEC-12 verificadores (Rust, Kotlin, smoke) Summary

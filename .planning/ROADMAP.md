@@ -14,10 +14,10 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Higiene de Planejamento e Gates de Qualidade** - Docs de planejamento batem com o `git log` e a CI passa a rodar lint/formatter (completed 2026-12-19)
 - [x] **Phase 2: Rede de Testes** - Testes de boot, fluxos críticos de UI, rate limit, módulos sem teste direto e importador real antes de qualquer refactor (completed 2026-12-19)
-- [ ] **Phase 3: Bugs Conhecidos do Cliente** - Fila offline sem colisão de IDs e sem itens presos, texto da Visão geral coerente com valores zerados
+- [ ] **Phase 3: Bugs Conhecidos do Cliente** - Fila offline sem colisão de IDs e sem itens presos, texto da Visão geral coerente com valores zerados (executada, verificação humana adiada)
 - [x] **Phase 4: Refatoração do Backend** - Import de `app.main` sem efeitos colaterais, `UPDATE` com colunas permitidas e `If-Match` garantido por teste (completed 2026-12-20)
 - [x] **Phase 5: Endurecimento de Autenticação e API** - MFA, teto de login, ambiente de produção, `totp_secret` cifrado, erros da IA e rotas públicas (completed 2026-12-20)
-- [ ] **Phase 6: Cadeia de Deploy, Release e Sidecar** - Preflight, dependências com hash, Dependabot, chaves do updater, tag × versão e porta exclusiva do sidecar
+- [ ] **Phase 6: Cadeia de Deploy, Release e Sidecar** - Preflight, dependências com hash, Dependabot, chaves do updater, tag × versão e porta exclusiva do sidecar (executada, verificação humana adiada)
 
 ## Phase Details
 
@@ -68,12 +68,12 @@ Plans:
   2. Um item `permanente` aparece na `OfflineBar` e o usuário consegue descartá-lo
   3. Uma resposta 429 durante a sincronização vira erro retentável e a nova tentativa respeita `Retry-After`
   4. Com todos os valores em R$ 0,00 a Visão geral não exibe "fecha o mês com economia"
-**Plans**: 4 plans
+**Plans**: 4/4 plans executed (verification deferred)
 Plans:
-- [ ] 03-01-PLAN.md — Id atômico da fila: teste de concorrência vermelho, `autoIncrement` e banco IndexedDB v3 com migração (BUG-01)
-- [ ] 03-02-PLAN.md — 429 vira erro retentável e `sincronizar()` respeita `Retry-After` (BUG-02, depende de 03-01)
-- [ ] 03-03-PLAN.md — `OfflineBar` mostra e descarta itens `permanente` (BUG-02)
-- [ ] 03-04-PLAN.md — Visão geral com mês todo zerado sem "fecha o mês com economia" (BUG-03)
+- [x] 03-01-PLAN.md — Id atômico da fila: teste de concorrência vermelho, `autoIncrement` e banco IndexedDB v3 com migração (BUG-01)
+- [x] 03-02-PLAN.md — 429 vira erro retentável e `sincronizar()` respeita `Retry-After` (BUG-02, depende de 03-01)
+- [x] 03-03-PLAN.md — `OfflineBar` mostra e descarta itens `permanente` (BUG-02)
+- [x] 03-04-PLAN.md — Visão geral com mês todo zerado sem "fecha o mês com economia" (BUG-03)
 **UI hint**: yes
 
 ### Phase 4: Refatoração do Backend
@@ -129,15 +129,15 @@ Plans:
   3. `TAURI_SIGNING_PRIVATE_KEY` só está no ambiente do passo do `tauri build`; `pip install` e PyInstaller do sidecar rodam sem a chave
   4. `tauri build` usa `--locked`, o job `release` falha quando a tag difere de `VERSION` ou `Cargo.toml`, e `latest-json.mjs` falha quando uma plataforma se repete
   5. O sidecar no Windows liga a porta com `SO_EXCLUSIVEADDRUSE` e a prova de `/api/health` amarra a porta ao nonce
-**Plans**: 6 plans
+**Plans**: 6/6 plans executed (verification deferred)
 
 Plans:
-- [ ] 06-01-PLAN.md — Preflight exige a chave `age` e deploy instala o lock com `--require-hashes`; README/.env.example com backup+restore antes do deploy (SEC-05, SEC-08)
-- [ ] 06-02-PLAN.md — `dependabot.yml` nos 4 ecossistemas e trava por teste do escopo da chave de assinatura no `release.yml` (SEC-09, SEC-10)
-- [ ] 06-03-PLAN.md — `tauri build --locked`, `versao.sh` sincronizando o `Cargo.lock`, portão tag×VERSION travado e `latest-json.mjs` falhando em plataforma repetida (SEC-11)
-- [ ] 06-04-PLAN.md — Sidecar Python: `criar_socket` com bind exclusivo no Windows, `Server.run(sockets=[...])` e prova HMAC com `{porta}:{nonce}` (SEC-12)
-- [ ] 06-05-PLAN.md — Verificadores Rust/Kotlin/smoke da prova com porta, recusa do protocolo antigo e 2º bind falhando; verificação humana do APK `local` (SEC-12)
-- [ ] 06-06-PLAN.md — CHANGELOG/AGENTS/README/TAREFAS e bateria final da fase com `06-VALIDATION.md` (SEC-05, SEC-08..SEC-12)
+- [x] 06-01-PLAN.md — Preflight exige a chave `age` e deploy instala o lock com `--require-hashes`; README/.env.example com backup+restore antes do deploy (SEC-05, SEC-08)
+- [x] 06-02-PLAN.md — `dependabot.yml` nos 4 ecossistemas e trava por teste do escopo da chave de assinatura no `release.yml` (SEC-09, SEC-10)
+- [x] 06-03-PLAN.md — `tauri build --locked`, `versao.sh` sincronizando o `Cargo.lock`, portão tag×VERSION travado e `latest-json.mjs` falhando em plataforma repetida (SEC-11)
+- [x] 06-04-PLAN.md — Sidecar Python: `criar_socket` com bind exclusivo no Windows, `Server.run(sockets=[...])` e prova HMAC com `{porta}:{nonce}` (SEC-12)
+- [x] 06-05-PLAN.md — Verificadores Rust/Kotlin/smoke da prova com porta, recusa do protocolo antigo e 2º bind falhando; verificação humana do APK `local` (SEC-12)
+- [x] 06-06-PLAN.md — CHANGELOG/AGENTS/README/TAREFAS e bateria final da fase com `06-VALIDATION.md` (SEC-05, SEC-08..SEC-12)
 
 ## Progress
 
@@ -148,7 +148,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 (3 e 4 são ind
 |-------|----------------|--------|-----------|
 | 1. Higiene de Planejamento e Gates de Qualidade | 3/3 | Complete    | 2026-12-19 |
 | 2. Rede de Testes | 8/8 | Complete    | 2026-12-19 |
-| 3. Bugs Conhecidos do Cliente | 0/0 | Not started | - |
+| 3. Bugs Conhecidos do Cliente | 4/4 | Executed (verification deferred) | - |
 | 4. Refatoração do Backend | 6/6 | Complete    | 2026-12-20 |
 | 5. Endurecimento de Autenticação e API | 8/8 | Complete    | 2026-12-20 |
-| 6. Cadeia de Deploy, Release e Sidecar | 0/0 | Not started | - |
+| 6. Cadeia de Deploy, Release e Sidecar | 6/6 | Executed (verification deferred) | - |

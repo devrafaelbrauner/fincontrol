@@ -37,6 +37,7 @@ key-decisions:
   - "O fixture db do teste passou a limpar movimento e categorias patch-colunas-% também ao sair"
   - "A guarda por AST fixa em 10 o número de funções com SET interpolado: PATCH novo exige classificação consciente"
 completed: 2026-12-20
+requirements-completed: [DEBT-03]
 ---
 
 # Phase 4 Plan 04: DEBT-03 completo (6 sítios restantes + guarda AST) Summary

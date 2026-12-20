@@ -29,6 +29,7 @@ key-decisions:
   - "montar_set recusa chave extra (ColunaNaoPermitida, 500 em voz alta) em vez de ignorar; o 400 'Nada para atualizar' roda antes do helper"
   - "metas.py ganha COLUNAS_EDITAVEIS_META; COLUNAS_EDITAVEIS continua sendo a dos itens"
 completed: 2026-12-20
+requirements-completed: [DEBT-03]
 ---
 
 # Phase 4 Plan 01: montar_set + primeiros sítios Summary

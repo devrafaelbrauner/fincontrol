@@ -28,6 +28,7 @@ actuals:
   commits: 3
 plan_head_before: 90080e5967db8e95ccb15fc43f39d7d342f535b7
 plan_head_after: 07c7137
+requirements-completed: [TEST-04]
 ---
 
 # Phase 2 Plan 06: Testes diretos de cripto, setup_user e gerar_vapid Summary

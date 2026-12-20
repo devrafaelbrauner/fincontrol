@@ -32,6 +32,7 @@ key-decisions:
   - "Sanitização antes do corte [:300], para um corte não deixar meio fragmento de chave sem o prefixo sk-"
   - "Resposta 200 sem choices vira resumo mínimo (error.message ou só chaves de topo), nunca o dicionário"
 completed: 2026-12-20
+requirements-completed: [SEC-06, SEC-07]
 ---
 
 # Phase 5 Plan 02: Erros de IA opacos e limite do feed .ics Summary

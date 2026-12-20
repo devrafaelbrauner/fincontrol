@@ -36,6 +36,7 @@ actuals:
   tokens: 12000
   tasks: 2
   commits: 2
+requirements-completed: [SEC-03]
 ---
 
 # Phase 5 Plan 01: FINCONTROL_ENV obrigatório Summary

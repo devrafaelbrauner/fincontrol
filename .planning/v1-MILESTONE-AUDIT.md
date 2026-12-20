@@ -182,3 +182,22 @@ O skip é o mesmo em ambas as ordens (1 skipped). Nada foi alterado em arquivo r
 2. Atualizar `REQUIREMENTS.md` (BUG-01..03, SEC-05, SEC-08..11 já; SEC-12 após o Windows), `ROADMAP.md` (fases 3 e 6) e `STATE.md`; completar o `requirements-completed` dos 12 SUMMARYs sem o campo, ou aceitar a lacuna.
 3. Entrega: mesclar o PR #112 (já contém tudo e está verde) e fechar #106–#110, ou mesclar em ordem com merge commit; retitular o #112. Depois, bump de versão, tag `-rc.N` para exercitar o smoke do Windows e só então o release final; no primeiro deploy, instalar `age` e a chave pública antes.
 4. Dívida opcional (backlog): lock com hash para `requirements-desktop.txt`, `expose_headers=["Retry-After"]` no CORS, teto de linhas no `/analisar`, `/gsd:validate-phase` das fases 1–5.
+
+## 8. Resolved by cleanup (2026-12-20)
+
+Higiene de planejamento aplicada depois da auditoria; nenhum código, teste ou produção foi alterado.
+
+**Sincronizado**
+- `requirements-completed` adicionado aos 12 SUMMARYs que não tinham o campo: 02-06, 02-07 (TEST-04); 04-01, 04-04 (DEBT-03); 05-01 (SEC-03), 05-02 (SEC-06, SEC-07), 05-03 (SEC-04), 05-04 (SEC-07); 06-02 (SEC-09, SEC-10); 06-04, 06-05 (SEC-12); 06-06 (SEC-05, SEC-08..SEC-12). Todos passam em `summary-extract --fields requirements_completed`. SEC-12 aparece nos SUMMARYs 06-04/05/06 pelo código entregue, com comentário de que o requisito segue parcial.
+- `REQUIREMENTS.md`: BUG-01, BUG-02, BUG-03, SEC-05, SEC-08, SEC-09, SEC-10 e SEC-11 em `[x]` / Complete (checklist e rastreabilidade). SEC-12 continua `[ ]`, status "Partial (verificacao humana pendente)".
+- `ROADMAP.md`: fases 3 e 6 com plano 4/4 e 6/6, checkboxes dos planos marcados, status `Executed (verification deferred)`. As fases **não** foram marcadas como Complete.
+- PR #112 retitulado para "security: fase 6 — deploy, release e sidecar" e comentado com a ordem de merge recomendada.
+
+**Continua em aberto**
+- Fase 3 (`verification_deferred_human`, retomar com `/gsd-verify-work 3`): UAT 2 (OfflineBar com item `permanente`, nos dois temas) e UAT 3 (upgrade IndexedDB v2→v3 com duas abas em navegador/WebView real). UAT 1 já passou.
+- Fase 6 (`verification_deferred_human`, retomar com `/gsd-verify-work 6`): smoke do sidecar no Windows real via tag `vX.Y.Z-rc.N`; APK `local` em aparelho Android; deploy real numa VPS (age, `FINCONTROL_BACKUP_PUBKEY`, backup+restore, `--require-hashes`); conferência do Dependabot no GitHub após o merge.
+- SEC-12: parcial até o item do Windows real (e o APK) ser verificado.
+- `STATE.md` (não alterado de propósito) e `.planning/state.json` não rastreado.
+- PRs empilhados #106..#110 e #112: mesclar só o #112 (contém as fases 1–6 e a origin/main) e fechar #106..#110, ou mesclar em ordem com merge commit (sem squash).
+- Bump de `VERSION` (segue 1.2.1; release novo exige `scripts/versao.sh patch|minor` antes da tag).
+- Dívida restante: `01..05-VALIDATION.md` em draft (Nyquist), lock com hash do `requirements-desktop.txt`, `expose_headers=["Retry-After"]`, teto de linhas no `/analisar`.
