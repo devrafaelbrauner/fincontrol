@@ -5,6 +5,7 @@ A chave do OpenRouter é criptografada (Fernet) ao salvar e nunca volta ao front
 """
 
 import json
+import logging
 import sqlite3
 from datetime import date
 from pathlib import Path
@@ -21,6 +22,30 @@ from ..routers.anexos import EXTENSAO_PARA_CONTENT_TYPE, UPLOADS_DIR
 from ..util import hoje, validar_competencia, validar_data, gerar_lancamentos_fixos
 
 router = APIRouter(prefix="/ia", tags=["ia"])
+_log = logging.getLogger("uvicorn.error")
+
+# Mensagem FIXA por rota: o 502 nunca carrega texto do provedor, do modelo, da chave
+# nem do prompt. O detalhe da falha vai só para o log do servidor (`_falha_ia`).
+_MENSAGENS_IA = {
+    "extrair": "Não foi possível ler o documento com a IA agora. Tente de novo em instantes.",
+    "extrair_itens": "Não foi possível extrair os itens do documento com a IA agora. Tente de novo em instantes.",
+    "insights": "Não foi possível gerar os insights com a IA agora. Tente de novo em instantes.",
+    "categorizar": "Não foi possível categorizar com a IA agora. Tente de novo em instantes.",
+    "categorizar_lote": "Não foi possível categorizar os gastos com a IA agora. Tente de novo em instantes.",
+    "estrategia_meta": "Não foi possível gerar a estratégia da meta com a IA agora. Tente de novo em instantes.",
+    "planejar_meta": "Não foi possível planejar a meta com a IA agora. Tente de novo em instantes.",
+    "interpretar": "Não foi possível interpretar o texto com a IA agora. Tente de novo em instantes.",
+    "perguntar": "Não foi possível responder com a IA agora. Tente de novo em instantes.",
+    "orientacao_compromisso": "Não foi possível gerar a orientação com a IA agora. Tente de novo em instantes.",
+    "priorizar_compromissos": "Não foi possível priorizar os compromissos com a IA agora. Tente de novo em instantes.",
+    "plano_compromisso": "Não foi possível montar o plano de quitação com a IA agora. Tente de novo em instantes.",
+}
+
+
+def _falha_ia(rota: str, erro: OpenRouterError) -> HTTPException:
+    """502 com texto fixo; o detalhe (já sanitizado na origem) fica só no log."""
+    _log.warning("IA (%s) falhou: %s", rota, erro)
+    return HTTPException(502, _MENSAGENS_IA[rota])
 
 
 def _data_ok(valor: str | None) -> bool:
@@ -269,7 +294,7 @@ def categorizar(request: Request, body: CategorizarIn, db: sqlite3.Connection = 
     try:
         return {"categoria": openrouter.categorizar(db, body.descricao, categorias)}
     except OpenRouterError as e:
-        raise HTTPException(502, str(e))
+        raise _falha_ia("categorizar", e)
 
 
 @router.post("/categorizar-lote")
