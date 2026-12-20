@@ -31,6 +31,7 @@ import re
 import sys
 
 import pytest
+from fastapi import APIRouter, FastAPI, Header
 from fastapi.routing import APIRoute, iter_route_contexts
 
 from app.db import connect
@@ -246,6 +247,110 @@ def test_o_app_real_esta_totalmente_classificado():
 
 def test_o_registro_tem_as_26_rotas_esperadas():
     assert len(REGISTRO) == 26
+
+
+# ---------- controles negativos: o verificador acusa o que deve acusar ----------
+
+def _app_sintetico():
+    """App mínimo com os três defeitos possíveis de rota (montado via include_router, como o real)."""
+    router = APIRouter(prefix="/itens")
+
+    @router.patch("/{item_id}")
+    def editar_sem_cabecalho(item_id: int):
+        return {}
+
+    @router.delete("/{item_id}")
+    def remover_com_cabecalho(item_id: int, if_match: str | None = Header(default=None, alias="If-Match")):
+        return {}
+
+    @router.post("/{item_id}/acao")
+    def acao(item_id: int):
+        return {}
+
+    sintetico = FastAPI()
+    sintetico.include_router(router, prefix="/api")
+    return sintetico
+
+
+PATCH_SINT = ("PATCH", "/api/itens/{item_id}")
+DELETE_SINT = ("DELETE", "/api/itens/{item_id}")
+POST_SINT = ("POST", "/api/itens/{item_id}/acao")
+VERSIONADAS_SINT = frozenset({"compromissos"})
+
+# Classificação completa e correta do app sintético: o PATCH sem cabeçalho é
+# uma exceção declarada, o DELETE está registrado.
+REGISTRO_SINT = {DELETE_SINT: "compromissos"}
+EXCECOES_SINT = {
+    PATCH_SINT: ("tabela_nao_versionada", "regras", "sem versão"),
+    POST_SINT: ("sem_escrita_versionada", None, "só lê"),
+}
+
+
+def _problemas_sinteticos(registro, excecoes, versionadas=VERSIONADAS_SINT, sem_rota=frozenset()):
+    return verificar(rotas_efetivas(_app_sintetico().routes), registro, excecoes, versionadas, sem_rota)
+
+
+def test_controle_app_sintetico_bem_classificado_nao_acusa_nada():
+    assert _problemas_sinteticos(REGISTRO_SINT, EXCECOES_SINT) == []
+
+
+@pytest.mark.parametrize(
+    "registro, excecoes, versionadas, esperado",
+    [
+        pytest.param(
+            {**REGISTRO_SINT, PATCH_SINT: "compromissos"},
+            {POST_SINT: EXCECOES_SINT[POST_SINT]},
+            VERSIONADAS_SINT,
+            "sem If-Match: PATCH /api/itens/{item_id}",
+            id="rota_registrada_sem_header",
+        ),
+        pytest.param(
+            REGISTRO_SINT,
+            {PATCH_SINT: EXCECOES_SINT[PATCH_SINT]},
+            VERSIONADAS_SINT,
+            "classifique esta rota: POST /api/itens/{item_id}/acao",
+            id="rota_mutavel_nao_classificada",
+        ),
+        pytest.param(
+            {**REGISTRO_SINT, ("PATCH", "/api/fantasma/{x}"): "compromissos"},
+            EXCECOES_SINT,
+            VERSIONADAS_SINT,
+            "entrada obsoleta em REGISTRO: PATCH /api/fantasma/{x}",
+            id="entrada_obsoleta_no_registro",
+        ),
+        pytest.param(
+            REGISTRO_SINT,
+            {**EXCECOES_SINT, ("DELETE", "/api/fantasma/{x}"): ("sem_escrita_versionada", None, "x")},
+            VERSIONADAS_SINT,
+            "entrada obsoleta em EXCECOES: DELETE /api/fantasma/{x}",
+            id="entrada_obsoleta_nas_excecoes",
+        ),
+        pytest.param(
+            {DELETE_SINT: "tabela_inventada"},
+            EXCECOES_SINT,
+            VERSIONADAS_SINT,
+            "tabela fora de TABELAS_VERSIONADAS: DELETE /api/itens/{item_id} -> tabela_inventada",
+            id="tabela_do_registro_nao_versionada",
+        ),
+        pytest.param(
+            REGISTRO_SINT,
+            {**EXCECOES_SINT, PATCH_SINT: ("tabela_nao_versionada", "compromissos", "agora é versionada")},
+            VERSIONADAS_SINT,
+            "exceção tabela_nao_versionada cita tabela versionada ou vazia: PATCH /api/itens/{item_id}",
+            id="excecao_cita_tabela_que_virou_versionada",
+        ),
+        pytest.param(
+            REGISTRO_SINT,
+            EXCECOES_SINT,
+            VERSIONADAS_SINT | {"metas"},
+            "tabela versionada sem cobertura: metas",
+            id="tabela_versionada_sem_cobertura",
+        ),
+    ],
+)
+def test_controle_verificador_acusa_o_defeito(registro, excecoes, versionadas, esperado):
+    problemas = _problemas_sinteticos(registro, excecoes, versionadas)
+    assert any(esperado in p for p in problemas), f"esperava acusar {esperado!r}; veio {problemas}"
 
 
 # ---------- espião: o handler REALMENTE confere a versão ----------

@@ -292,3 +292,10 @@ Cada PR abaixo foi aberto por um implementador, revisado por revisor novo (appse
 # TAREFAS — fase 3 (bugs conhecidos do cliente)
 
 - [ ] **BUG-02 backend** `backend/app/main.py` constrói o `CORSMiddleware` sem `expose_headers=["Retry-After"]`; sem isso o `Retry-After` do 429 não é legível cross-origin em apps nativos (Capacitor) e no modo local, e o cliente usa o padrão de 60 s (`esperaDoRetryAfter`). Corrigir no backend e cobrir com teste de CORS (`backend/tests/test_cors_nativo.py` é o molde).
+
+# TAREFAS — fase 4 (refatoração do backend)
+
+- [ ] **IA-VERSAO** endurecer `POST /api/ia/categorizar-lote`, `POST /api/ia/estrategia-meta/{meta_id}` e `POST /api/ia/orientacao-compromisso/{compromisso_id}` (atualizam linha versionada sem `If-Match`; `ia.py:275-297,307-333,553-569`) e `POST /api/lote` (versão por item no corpo) para conferirem a versão; ao fazê-lo, remover as exceções `ia_adiado`/`lote_versao_no_corpo` de `backend/tests/test_if_match_rotas.py` e registrar as rotas no `REGISTRO`.
+- [ ] **IF-MATCH-428** tornar o header `If-Match` obrigatório (428 quando ausente), tela a tela; hoje é opcional por contrato (`backend/tests/test_concorrencia.py::test_sem_cabecalho_continua_passando`).
+- [ ] **FASE2-ACHADOS** seguem no backlog da fase 2: analisar sem `MAX_LINHAS`, `DTSTAMP`, OFX.
+- [ ] **ROTAS-COLECAO** a varredura de `test_if_match_rotas.py` só classifica POST com parâmetro de caminho; um POST de coleção que atualize linha versionada (como `lote` e `categorizar-lote`) precisa ser listado à mão em `EXCECOES` ou ganhar `If-Match`.
