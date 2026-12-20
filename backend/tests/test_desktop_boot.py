@@ -130,9 +130,9 @@ def _ip_fora_do_loopback() -> str | None:
     return validos[0] if validos else None
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def no_ar(tmp_path_factory):
-    """Um sidecar com app-data vazio, de pé para os testes do caminho feliz."""
+    """Um sidecar com app-data vazio por teste (dois testes encerram o processo pelo stdin)."""
     data = tmp_path_factory.mktemp("desktop-boot") / "app-data"
     segredos = _segredos()
     s = Sidecar(data, _linha(segredos))
