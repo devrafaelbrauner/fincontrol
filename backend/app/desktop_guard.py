@@ -65,9 +65,10 @@ def _resposta(status: int, corpo: dict) -> tuple[dict, dict]:
 class DesktopGuard:
     """Middleware ASGI. Token, porta e flag de dev chegam uma vez, na construção.
 
-    Os valores vêm por parâmetro (o `main.py` os lê do ambiente no import), porque o
-    `desktop.py` apaga o token do `os.environ` antes da primeira requisição — e o
-    Starlette só constrói a pilha de middlewares nessa primeira requisição. O modo
+    Os valores vêm por parâmetro (o `main.py` os lê do retrato de segredos e do ambiente no
+    primeiro escopo http, pelo wrapper `GuardaDesktopTardia`; importar o `main.py` não lê
+    nada), porque o `desktop.py` apaga o token do `os.environ` antes da primeira requisição —
+    e o Starlette só constrói a pilha de middlewares nessa primeira requisição. O modo
     (`origens_desktop`) sai do `FINCONTROL_MODO`, que não é segredo e fica no ambiente.
     """
 

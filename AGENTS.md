@@ -62,7 +62,7 @@ App pessoal de finanças (single-user, UI e domínio em pt-BR): contas fixas, va
 - Capacitor 8.4.2 (`@capacitor/core|android|ios`, `@capacitor/cli`) with `@aparajita/capacitor-biometric-auth ^10`, `@aparajita/capacitor-secure-storage ^8` (`frontend/capacitor.config.ts`).
 - Chaquopy 17.2.0 Gradle plugin - embeds Python in the Android `local` flavor (`frontend/android/build.gradle`).
 - PyInstaller >=6,<7 (onedir, no UPX) - desktop sidecar (`backend/requirements-desktop.txt`, `backend/desktop.spec`).
-- pytest 9.2.0 - backend (`backend/tests/`, ~45 `test_*.py` files; deps in `backend/requirements-dev.txt`).
+- pytest 9.2.0 - backend (`backend/tests/`, ~45 `test_*.py` files; deps in `backend/requirements-dev.txt`). `pytest-randomly 5.1.0` shuffles test order (CI logs the seed; replay with `-p randomly --randomly-seed=N`; CI also runs `-p no:randomly` and `-k desktop`).
 - Vitest ^4.1 (lock 4.1.11) + jsdom ^30 + `@testing-library/react ^16`, `@testing-library/user-event ^14`, `@testing-library/jest-dom ^7`, `fake-indexeddb ^6` - frontend (`frontend/src/**/*.test.ts(x)`; jsdom selected per file via `// @vitest-environment jsdom`).
 - `cargo test --locked` - Rust shell, run on `windows-latest` (`.github/workflows/testes.yml`).
 - Vite ^7 (lock 7.3.7) + `@vitejs/plugin-react ^5.2` - bundler/dev server, proxies `/api` to `http://localhost:8000` (`frontend/vite.config.ts`).
@@ -91,7 +91,7 @@ App pessoal de finanças (single-user, UI e domínio em pt-BR): contas fixas, va
 
 ## Configuration
 
-- Required in production: `ENV=production`, `SECRET_KEY` (>=32 chars), `FERNET_KEY`, `COOKIE_SECURE=1`; app refuses to boot otherwise (`backend/app/main.py` `_validar_ambiente`).
+- Required in production: `ENV=production`, `SECRET_KEY` (>=32 chars), `FERNET_KEY`, `COOKIE_SECURE=1`; app refuses to boot otherwise (`_validar_ambiente` in `backend/app/inicializacao.py`).
 - Storage: `DATA` (SQLite + `uploads/`, default `backend/data/`).
 - Optional: `CORS_ORIGINS`, `WEBAUTHN_RP_ID`, `WEBAUTHN_ORIGIN`, `VAPID_PUBLIC`, `VAPID_PRIVATE`, `VAPID_SUBJECT`, `LEMBRETE_HORA`, `AGENDADOR`.
 - Desktop/Android embedded modes: `MODO` (`desktop`|`android`), `PORTA`, `DESKTOP_TOKEN`, `DESKTOP_DEV` (secrets arrive via stdin/JSON, then are stripped from `os.environ`; `backend/app/desktop.py`, `backend/app/android.py`).
@@ -180,7 +180,7 @@ App pessoal de finanças (single-user, UI e domínio em pt-BR): contas fixas, va
 - Optimistic concurrency: PATCH/DELETE on versioned tables accept `If-Match` and call `conferir_versao(db, tabela, id, if_match)` (`backend/app/util.py`); it raises `ConflitoDeVersao`, mapped to 409 by the handler in `backend/app/main.py`. `versao` is an integer counter incremented in every UPDATE (`versao = versao + 1`); never use `atualizado_em` as the version.
 - Transactions: `get_db` (`backend/app/db.py`) is used with `Depends(get_db, scope="function")` so the commit happens before the response is sent. Do not `commit()` inside handlers; do commit in standalone jobs (`connect()` + explicit `db.commit()`).
 - Background jobs (`backend/app/lembretes.py`) catch broad exceptions only at the outermost loop and use `_log.exception(...)`; inner code lets errors propagate.
-- Startup misconfiguration fails closed with `RuntimeError("... inválida ...")` (`_validar_ambiente`, `_validar_desktop` in `backend/app/main.py`).
+- Startup misconfiguration fails closed with `RuntimeError("... inválida ...")` (`_validar_ambiente`, `_validar_desktop` in `backend/app/inicializacao.py`). On the VPS the failure surfaces in `lifespan` and uvicorn exits with code 3 ("Application startup failed").
 - All HTTP goes through `api<T>()` in `frontend/src/api.ts`; never call `fetch` directly from a page/component.
 - Errors are `Error` objects whose `message` is already user-readable; `mensagemDeErro(detail, fallback)` flattens FastAPI 422 lists to `"campo: mensagem"`. Auth errors also carry `.status`.
 - Distinguish network failure (`TypeError`/`AbortError`, `ehFalhaDeRede`) from HTTP errors. Only network failure triggers the offline cache/queue path; 401/409/500 never do.
@@ -248,7 +248,8 @@ App pessoal de finanças (single-user, UI e domínio em pt-BR): contas fixas, va
 
 | Component | Responsibility | File |
 |-----------|----------------|------|
-| App assembly | Env validation, migrate-on-import, middleware, router registration, static SPA serving | `backend/app/main.py` |
+| App assembly | Middleware, router registration, static SPA serving (importing `app.main` is side-effect free) | `backend/app/main.py` |
+| Boot boundary | `inicializar()`: validate env → snapshot secrets → `migrate()` → warn if no account | `backend/app/inicializacao.py`, `backend/app/segredos.py` |
 | DB access | Connection factory, `get_db` dependency, migration runner with orphan check | `backend/app/db.py` |
 | Auth | Argon2 password + TOTP, JWT access/refresh, session rotation, `require_auth`, rate limiter | `backend/app/auth.py` |
 | Passkeys | WebAuthn register/login ceremonies (server mode only) | `backend/app/webauthn_routes.py` |
@@ -355,9 +356,9 @@ App pessoal de finanças (single-user, UI e domínio em pt-BR): contas fixas, va
 ## Architectural Constraints
 
 - **Threading:** Backend handlers are sync `def` (FastAPI thread pool), one SQLite connection per request, `check_same_thread=False`. The only asyncio task is the reminder scheduler (`backend/app/lembretes.py:590`), which runs work isolated via `_rodar_isolado`. The Android backend runs uvicorn in a daemon thread. Frontend is single-threaded; offline replay is single-flight (`sincronizacaoEmVoo` in `frontend/src/api.ts`).
-- **Global state:** `backend/app/auth.py` (`limiter`, `SECRET_KEY`, `ENV`, `MODO_DESKTOP`, `COOKIE_SECURE`) read at import; `backend/app/db.py` (`DATA_DIR`, `DB_PATH`) read at import from `FINCONTROL_DATA`; `backend/app/main.py` runs `migrate()` at import (tests must set env BEFORE importing `app.main`, see `backend/tests/conftest.py`). Frontend module-level singletons: `accessToken`/`refreshToken` (`frontend/src/sessao.ts`), `salva` API base (`frontend/src/servidor.ts`), local backend `{base, token}` (`frontend/src/backendLocal.ts`), `sincronizacaoEmVoo` (`frontend/src/api.ts`).
+- **Global state:** `backend/app/auth.py` (`limiter`, `ENV`, `MODO_DESKTOP`, `COOKIE_SECURE`) read at import; `auth.SECRET_KEY` and `cripto._MASTER_KEY` no longer exist (accessors read the secrets snapshot in `backend/app/segredos.py`); `backend/app/db.py` (`DATA_DIR`, `DB_PATH`) read at import from `FINCONTROL_DATA`. `app.main` import is side-effect free: `inicializar()` (`backend/app/inicializacao.py`) validates env → snapshots secrets → `migrate()` → warns if no account, and is called by `lifespan` (VPS), `desktop.main()` and `android.iniciar()` after the pre-migration backup and before scrubbing `os.environ`. `DesktopGuard` is built lazily on the first http scope (`GuardaDesktopTardia` in `backend/app/main.py`). Frontend module-level singletons: `accessToken`/`refreshToken` (`frontend/src/sessao.ts`), `salva` API base (`frontend/src/servidor.ts`), local backend `{base, token}` (`frontend/src/backendLocal.ts`), `sincronizacaoEmVoo` (`frontend/src/api.ts`).
 - **Circular imports:** Avoided on the frontend by keeping `plataforma.ts` free of `api.ts` imports (documented in its header). Backend: `android.py` imports `desktop.py`; `routers/anexos.py` imports from `auth` and `desktop_guard`; no known cycles.
-- **Secrets by mode:** server reads `FINCONTROL_SECRET_KEY`/`FINCONTROL_FERNET_KEY` from env (`backend/.env`); desktop/android receive them via stdin/vault and scrub `os.environ` after import (`backend/app/desktop.py`).
+- **Secrets by mode:** server reads `FINCONTROL_SECRET_KEY`/`FINCONTROL_FERNET_KEY` from env (`backend/.env`); desktop/android receive them via stdin/vault and scrub `os.environ` after `inicializar()` (`backend/app/desktop.py`).
 - **Server-only routes:** `calendario` and `push` routers, `webauthn_routes`, and the public `.ics` feed are not mounted when `MODO_DESKTOP` (`ROTAS_SO_SERVIDOR` in `backend/app/main.py`).
 - **Body size:** 25 MB ASGI cap (`LimiteCorpo`) mirrors Caddy `request_body max_size 25MB` (`deploy/Caddyfile`); single attachment limit 15 MB (`backend/app/routers/anexos.py`).
 - **Timezone:** business time is `America/Sao_Paulo` (`TZ` in `backend/app/util.py`); use `agora_iso()`/`hoje()`, not SQLite `CURRENT_TIMESTAMP`, for user-visible stamps.
@@ -378,7 +379,7 @@ App pessoal de finanças (single-user, UI e domínio em pt-BR): contas fixas, va
 ## Error Handling
 
 - Backend: `raise HTTPException(status, "mensagem")`; validation 422 from Pydantic; `ConflitoDeVersao` → 409 via handler in `backend/app/main.py`; rate limit → 429 `detail` via custom handler; body cap → 413 JSON from `LimiteCorpo`.
-- Production boot fails closed on default/short secrets (`_validar_ambiente`), desktop boot fails closed on missing secrets/token/port (`_validar_desktop`), embedded boot refuses to migrate a corrupt DB or when the pre-migration copy fails (`backend/app/android.py`).
+- Production boot fails closed on default/short secrets (`_validar_ambiente` in `backend/app/inicializacao.py`), desktop boot fails closed on missing secrets/token/port (`_validar_desktop`), embedded boot refuses to migrate a corrupt DB or when the pre-migration copy fails (`backend/app/android.py`).
 - Migrations: each runs in one transaction with its `schema_migrations` row; with `PRAGMA foreign_keys=OFF` scripts an orphan check runs before COMMIT and rolls back on failure (`backend/app/db.py:migrate`).
 - Frontend: `mensagemDeErro` in `frontend/src/api.ts`; `LimiteErro` error boundary per screen in `frontend/src/App.tsx`; global `telaDeErro` fallback in `frontend/src/main.tsx`; network errors (not HTTP errors) alone trigger offline paths (`ehFalhaDeRede`).
 

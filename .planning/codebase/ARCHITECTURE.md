@@ -40,7 +40,7 @@ FinControl is a single-user personal-finance app. One FastAPI process owns one S
                                    ▼
 ┌───────────────────────────────────────────────────────────────────────────┐
 │  `backend/app/db.py` — SQLite WAL, one connection per request              │
-│  `backend/app/migrations/NNN_*.sql` applied at import of `app.main`        │
+│  `backend/app/migrations/NNN_*.sql` applied by `inicializar()` at boot     │
 │  `$FINCONTROL_DATA/fincontrol.db` + `uploads/` (attachments)               │
 └───────────────────────────────────────────────────────────────────────────┘
 ```
@@ -49,7 +49,8 @@ FinControl is a single-user personal-finance app. One FastAPI process owns one S
 
 | Component | Responsibility | File |
 |-----------|----------------|------|
-| App assembly | Env validation, migrate-on-import, middleware, router registration, static SPA serving | `backend/app/main.py` |
+| App assembly | Middleware, router registration, static SPA serving (importing `app.main` is side-effect free) | `backend/app/main.py` |
+| Boot boundary | `inicializar()`: validate env → snapshot secrets → `migrate()` → warn if no account | `backend/app/inicializacao.py`, `backend/app/segredos.py` |
 | DB access | Connection factory, `get_db` dependency, migration runner with orphan check | `backend/app/db.py` |
 | Auth | Argon2 password + TOTP, JWT access/refresh, session rotation, `require_auth`, rate limiter | `backend/app/auth.py` |
 | Passkeys | WebAuthn register/login ceremonies (server mode only) | `backend/app/webauthn_routes.py` |
@@ -144,9 +145,9 @@ FinControl is a single-user personal-finance app. One FastAPI process owns one S
 ### Boot Path (backend)
 
 1. `uvicorn app.main:app` (server) or `python -m app.desktop` / `app.android.iniciar` (embedded).
-2. Embedded entries read secrets (stdin JSON / Kotlin vault), validate, back up the DB if migrations are pending, then import `app.main` (`backend/app/desktop.py`, `backend/app/android.py`).
-3. `app.main` import: `_validar_ambiente()` (fail closed on default secrets) → `migrate()` → `_avisar_se_sem_conta()` (`backend/app/main.py:74-75`).
-4. `lifespan` starts `lembretes.agendador()` as an asyncio task when VAPID keys exist and `FINCONTROL_AGENDADOR != 0` (`backend/app/main.py:101`).
+2. Embedded entries read secrets (stdin JSON / Kotlin vault), validate, back up the DB if migrations are pending, then import `app.main` (side-effect free) (`backend/app/desktop.py`, `backend/app/android.py`).
+3. `inicializar()` (`backend/app/inicializacao.py`): `_validar_ambiente()` (fail closed on default secrets) → snapshot secrets (`backend/app/segredos.py`) → `migrate()` → `_avisar_se_sem_conta()`. Called by `lifespan` (VPS; a failure exits uvicorn with code 3, "Application startup failed"), `desktop.main()` and `android.iniciar()`, after the pre-migration backup and before scrubbing `os.environ`. `DesktopGuard` is built lazily on the first http scope.
+4. `lifespan` starts `lembretes.agendador()` as an asyncio task when VAPID keys exist and `FINCONTROL_AGENDADOR != 0` (`backend/app/main.py`).
 
 ### Fixed-expense generation (on access, no cron)
 
@@ -222,9 +223,9 @@ FinControl is a single-user personal-finance app. One FastAPI process owns one S
 ## Architectural Constraints
 
 - **Threading:** Backend handlers are sync `def` (FastAPI thread pool), one SQLite connection per request, `check_same_thread=False`. The only asyncio task is the reminder scheduler (`backend/app/lembretes.py:590`), which runs work isolated via `_rodar_isolado`. The Android backend runs uvicorn in a daemon thread. Frontend is single-threaded; offline replay is single-flight (`sincronizacaoEmVoo` in `frontend/src/api.ts`).
-- **Global state:** `backend/app/auth.py` (`limiter`, `SECRET_KEY`, `ENV`, `MODO_DESKTOP`, `COOKIE_SECURE`) read at import; `backend/app/db.py` (`DATA_DIR`, `DB_PATH`) read at import from `FINCONTROL_DATA`; `backend/app/main.py` runs `migrate()` at import (tests must set env BEFORE importing `app.main`, see `backend/tests/conftest.py`). Frontend module-level singletons: `accessToken`/`refreshToken` (`frontend/src/sessao.ts`), `salva` API base (`frontend/src/servidor.ts`), local backend `{base, token}` (`frontend/src/backendLocal.ts`), `sincronizacaoEmVoo` (`frontend/src/api.ts`).
+- **Global state:** `backend/app/auth.py` (`limiter`, `ENV`, `MODO_DESKTOP`, `COOKIE_SECURE`) read at import; `auth.SECRET_KEY` and `cripto._MASTER_KEY` no longer exist (accessors read the secrets snapshot in `backend/app/segredos.py`); `backend/app/db.py` (`DATA_DIR`, `DB_PATH`) read at import from `FINCONTROL_DATA`. `app.main` import is side-effect free: `inicializar()` (`backend/app/inicializacao.py`) validates env → snapshots secrets → `migrate()` → warns if no account, and is called by `lifespan` (VPS), `desktop.main()` and `android.iniciar()` after the pre-migration backup and before scrubbing `os.environ`. `DesktopGuard` is built lazily on the first http scope (`GuardaDesktopTardia` in `backend/app/main.py`). Frontend module-level singletons: `accessToken`/`refreshToken` (`frontend/src/sessao.ts`), `salva` API base (`frontend/src/servidor.ts`), local backend `{base, token}` (`frontend/src/backendLocal.ts`), `sincronizacaoEmVoo` (`frontend/src/api.ts`).
 - **Circular imports:** Avoided on the frontend by keeping `plataforma.ts` free of `api.ts` imports (documented in its header). Backend: `android.py` imports `desktop.py`; `routers/anexos.py` imports from `auth` and `desktop_guard`; no known cycles.
-- **Secrets by mode:** server reads `FINCONTROL_SECRET_KEY`/`FINCONTROL_FERNET_KEY` from env (`backend/.env`); desktop/android receive them via stdin/vault and scrub `os.environ` after import (`backend/app/desktop.py`).
+- **Secrets by mode:** server reads `FINCONTROL_SECRET_KEY`/`FINCONTROL_FERNET_KEY` from env (`backend/.env`); desktop/android receive them via stdin/vault and scrub `os.environ` after `inicializar()` (`backend/app/desktop.py`).
 - **Server-only routes:** `calendario` and `push` routers, `webauthn_routes`, and the public `.ics` feed are not mounted when `MODO_DESKTOP` (`ROTAS_SO_SERVIDOR` in `backend/app/main.py`).
 - **Body size:** 25 MB ASGI cap (`LimiteCorpo`) mirrors Caddy `request_body max_size 25MB` (`deploy/Caddyfile`); single attachment limit 15 MB (`backend/app/routers/anexos.py`).
 - **Timezone:** business time is `America/Sao_Paulo` (`TZ` in `backend/app/util.py`); use `agora_iso()`/`hoje()`, not SQLite `CURRENT_TIMESTAMP`, for user-visible stamps.
@@ -268,7 +269,7 @@ FinControl is a single-user personal-finance app. One FastAPI process owns one S
 
 **Patterns:**
 - Backend: `raise HTTPException(status, "mensagem")`; validation 422 from Pydantic; `ConflitoDeVersao` → 409 via handler in `backend/app/main.py`; rate limit → 429 `detail` via custom handler; body cap → 413 JSON from `LimiteCorpo`.
-- Production boot fails closed on default/short secrets (`_validar_ambiente`), desktop boot fails closed on missing secrets/token/port (`_validar_desktop`), embedded boot refuses to migrate a corrupt DB or when the pre-migration copy fails (`backend/app/android.py`).
+- Production boot fails closed on default/short secrets (`_validar_ambiente` in `backend/app/inicializacao.py`), desktop boot fails closed on missing secrets/token/port (`_validar_desktop`), embedded boot refuses to migrate a corrupt DB or when the pre-migration copy fails (`backend/app/android.py`).
 - Migrations: each runs in one transaction with its `schema_migrations` row; with `PRAGMA foreign_keys=OFF` scripts an orphan check runs before COMMIT and rolls back on failure (`backend/app/db.py:migrate`).
 - Frontend: `mensagemDeErro` in `frontend/src/api.ts`; `LimiteErro` error boundary per screen in `frontend/src/App.tsx`; global `telaDeErro` fallback in `frontend/src/main.tsx`; network errors (not HTTP errors) alone trigger offline paths (`ehFalhaDeRede`).
 
