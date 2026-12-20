@@ -4,11 +4,21 @@
 inviabilizam qualquer teste de sessão), então sem este arquivo nada provaria que
 o login tem teto: quem removesse o decorador não veria teste vermelho. Aqui o
 limiter fica ligado e o 429 precisa vir no formato `detail` + `Retry-After` que
-o front exibe. Não afirmamos qual decorador (por IP ou global) disparou: são
-duas camadas e o SEC-02 (Fase 5) cuida de separá-las.
+o front exibe.
+
+O teto é só por IP (SEC-02): não há balde global de chave constante, porque ele
+deixava 6 IPs esgotarem o limite e trancarem o dono fora. Risco residual aceito:
+sem balde global, N IPs rotativos (um /64 IPv6, por exemplo) fazem N x 5
+verificações Argon2 por minuto; um contador global só de falhas é ideia adiada.
+O app ignora `X-Forwarded-For` (quem o interpreta é o uvicorn com
+`--proxy-headers`), então os testes de multi-IP fixam o IP do cliente do
+TestClient.
 """
 
+from fastapi.testclient import TestClient
+
 from app import auth
+from app.main import app
 
 from .conftest import SENHA
 
@@ -54,3 +64,28 @@ def test_uma_tentativa_certa_dentro_do_limite_passa_sem_retry_after(cliente, lim
 
     assert r.status_code == 200, r.text
     assert "Retry-After" not in r.headers
+
+
+def test_ip_esgotado_nao_tranca_o_dono_em_outro_ip(limiter_ligado):
+    with TestClient(app, client=("10.0.0.1", 50000)) as atacante, \
+            TestClient(app, client=("10.0.0.2", 50000)) as dono:
+        status = [atacante.post("/api/auth/login", json=ERRADA).status_code for _ in range(5)]
+        assert status == [401] * 5
+
+        r = atacante.post("/api/auth/login", json=ERRADA)
+        assert r.status_code == 429, r.text
+        assert r.headers["Retry-After"] == "60"
+        assert r.json() == {"detail": MENSAGEM}
+
+        r = dono.post("/api/auth/login", json={"senha": SENHA})
+        assert r.status_code == 200, r.text
+
+
+def test_sem_teto_global_sete_ips_cinco_tentativas_nao_geram_429(limiter_ligado):
+    status = []
+    for i in range(7):
+        with TestClient(app, client=(f"10.0.1.{i + 1}", 50000)) as c:
+            status += [c.post("/api/auth/login", json=ERRADA).status_code for _ in range(5)]
+
+    assert 429 not in status, status
+    assert status == [401] * 35

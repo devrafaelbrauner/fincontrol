@@ -384,8 +384,10 @@ def cadastro(request: Request, response: Response, body: CadastroBody, db: sqlit
 
 
 @router.post("/login")
-@limiter.limit("5/minute")                                    # por IP
-@limiter.limit("30/minute", key_func=lambda *_: "login")      # teto global: Argon2 custa 64 MiB/tentativa
+# Só o teto por IP. Um balde global de chave constante deixava 6 IPs esgotarem
+# o limite e trancarem o dono fora. Risco residual aceito: IPs rotativos fazem
+# N x 5 verificações Argon2 por minuto (contador global só de falhas: adiado).
+@limiter.limit("5/minute")
 def login(request: Request, response: Response, body: LoginBody, db: sqlite3.Connection = Depends(get_db, scope="function")):
     senha_hash = config_get(db, "senha_hash")
     if not senha_hash:
