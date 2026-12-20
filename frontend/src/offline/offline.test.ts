@@ -2,9 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { _definirArmazemParaTeste, armazemMemoria } from "./banco";
 import { guardarGet, lerGet, limparCache } from "./cache";
 import {
-  aProcessar, conflitos, enfileirar, listarFila, marcarConflito, pendentes, reativarSemIfMatch,
+  aProcessar, conflitos, enfileirar, limparFila, listarFila, marcarConflito, pendentes, reativarSemIfMatch,
+  removerItem,
 } from "./fila";
-import { drenarFila, type RespostaFila } from "./sincronizador";
+import { estadoOffline } from "./estadoOffline";
+import { drenarFila, esperaDoRetryAfter, type RespostaFila } from "./sincronizador";
 import { aplicarEmSnapshot, aplicarOtimista, localizarRecurso } from "./otimista";
 
 beforeEach(() => {
@@ -31,6 +33,35 @@ describe("fila de escritas", () => {
     const [depois] = await listarFila();
     expect(depois.status).toBe("pendente");
     expect(depois.ifMatch).toBeNull();
+  });
+});
+
+describe("fila: id atômico (BUG-01)", () => {
+  it("enfileiras concorrentes nunca devolvem o mesmo id nem perdem escrita", async () => {
+    const paths = Array.from({ length: 10 }, (_, i) => `/variaveis/${i}`);
+    const itens = await Promise.all(paths.map((path) => enfileirar({ method: "PATCH", path })));
+    expect(new Set(itens.map((i) => i.id)).size).toBe(10);
+    const fila = await listarFila();
+    expect(fila).toHaveLength(10);
+    expect(fila.map((i) => i.path).sort()).toEqual([...paths].sort());
+    const ids = fila.map((i) => i.id);
+    expect(ids).toEqual([...ids].sort((a, b) => a - b));
+  });
+
+  it("id de item removido nunca é reaproveitado", async () => {
+    const a = await enfileirar({ method: "PATCH", path: "/variaveis/1" });
+    const b = await enfileirar({ method: "PATCH", path: "/variaveis/2" });
+    await removerItem(Math.max(a.id, b.id));
+    const c = await enfileirar({ method: "PATCH", path: "/variaveis/3" });
+    expect(c.id).toBeGreaterThan(Math.max(a.id, b.id));
+  });
+
+  it("limparFila não reinicia o gerador de ids", async () => {
+    await enfileirar({ method: "PATCH", path: "/variaveis/1" });
+    await enfileirar({ method: "PATCH", path: "/variaveis/2" });
+    await limparFila();
+    const c = await enfileirar({ method: "PATCH", path: "/variaveis/3" });
+    expect(c.id).toBeGreaterThan(2);
   });
 });
 
@@ -145,6 +176,77 @@ describe("replay da fila", () => {
 
     expect(r.precisaLogin).toBe(true);
     expect(await pendentes()).toHaveLength(1);
+  });
+});
+
+describe("replay: 429 e Retry-After (BUG-02)", () => {
+  const limitado = (retryAfter?: string | null) =>
+    vi.fn(async (): Promise<RespostaFila> => ({ status: 429, retryAfter }));
+
+  it("429 vira erro retentável, para o drain e devolve a espera", async () => {
+    await enfileirar({ method: "POST", path: "/variaveis", body: "{}" });
+    const r = await drenarFila(limitado("30"));
+
+    expect(r).toEqual({
+      aplicados: 0, conflitos: 0, erros: 1, parouPorRede: false, precisaLogin: false, retryAfterMs: 30_000,
+    });
+    const [item] = await listarFila();
+    expect(item.status).toBe("erro");
+    expect(await aProcessar()).toHaveLength(1);
+  });
+
+  it("429 no primeiro de três itens: os outros dois nem são enviados", async () => {
+    await enfileirar({ method: "POST", path: "/variaveis/1", body: "{}" });
+    await enfileirar({ method: "POST", path: "/variaveis/2", body: "{}" });
+    await enfileirar({ method: "POST", path: "/variaveis/3", body: "{}" });
+    const executor = limitado("5");
+
+    await drenarFila(executor);
+
+    expect(executor).toHaveBeenCalledTimes(1);
+    expect((await listarFila()).map((i) => i.status)).toEqual(["erro", "pendente", "pendente"]);
+  });
+
+  it("429 depois de um item aplicado: o aplicado sai, o cache é limpo e a espera é informada", async () => {
+    await guardarGet("/variaveis", { velho: true });
+    await enfileirar({ method: "POST", path: "/variaveis/1", body: "{}" });
+    await enfileirar({ method: "POST", path: "/variaveis/2", body: "{}" });
+    const executor = vi.fn(async (item): Promise<RespostaFila> =>
+      item.path.endsWith("/1") ? { status: 200 } : { status: 429, retryAfter: "12" });
+
+    const r = await drenarFila(executor);
+
+    expect(r).toMatchObject({ aplicados: 1, erros: 1, retryAfterMs: 12_000 });
+    const fila = await listarFila();
+    expect(fila).toHaveLength(1);
+    expect(fila[0]).toMatchObject({ path: "/variaveis/2", status: "erro" });
+    expect(await lerGet("/variaveis")).toBeNull();
+  });
+
+  it("429 sem Retry-After espera o padrão de 60 s", async () => {
+    await enfileirar({ method: "POST", path: "/variaveis", body: "{}" });
+    const r = await drenarFila(limitado(undefined));
+    expect(r.retryAfterMs).toBe(60_000);
+  });
+
+  it("429 não é falha de rede: o aparelho segue online", async () => {
+    await enfileirar({ method: "POST", path: "/variaveis", body: "{}" });
+    const r = await drenarFila(limitado("30"));
+    expect(r.parouPorRede).toBe(false);
+    expect(estadoOffline().offline).toBe(false);
+  });
+
+  it.each([
+    ["segundos inteiros", "30", 0, 30_000],
+    ["data HTTP", new Date(45_000).toUTCString(), 0, 45_000],
+    ["ausente (null)", null, 0, 60_000],
+    ["inválido", "abc", 0, 60_000],
+    ["vazio", "", 0, 60_000],
+    ["zero sobe ao piso de 1 s", "0", 0, 1_000],
+    ["gigante cai no teto de 5 min", "86400", 0, 300_000],
+    ["data HTTP já passada vai ao piso", new Date(0).toUTCString(), 10_000, 1_000],
+  ])("esperaDoRetryAfter: %s", (_nome, valor, agora, esperado) => {
+    expect(esperaDoRetryAfter(valor, agora)).toBe(esperado);
   });
 });
 

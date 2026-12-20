@@ -16,12 +16,12 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from .. import segredos
 from ..db import get_db
 
 router = APIRouter(prefix="/push", tags=["push"])
 
 VAPID_PUBLIC = os.environ.get("FINCONTROL_VAPID_PUBLIC")
-VAPID_PRIVATE = os.environ.get("FINCONTROL_VAPID_PRIVATE")
 VAPID_SUBJECT = os.environ.get("FINCONTROL_VAPID_SUBJECT", "mailto:dono@fincontrol.local")
 
 
@@ -64,8 +64,13 @@ def _endpoint_push_ok(endpoint: str) -> bool:
     return any(host.endswith(s) for s in _SUFIXOS_PUSH)
 
 
+def vapid_privada() -> str | None:
+    """Chave privada VAPID, lida do retrato dos segredos (nunca do ambiente no import)."""
+    return segredos.atual().vapid_privada
+
+
 def habilitado() -> bool:
-    return bool(VAPID_PUBLIC and VAPID_PRIVATE)
+    return bool(VAPID_PUBLIC and vapid_privada())
 
 
 def enviar(db: sqlite3.Connection, titulo: str, corpo: str, url: str = "/") -> int:
@@ -82,7 +87,7 @@ def enviar(db: sqlite3.Connection, titulo: str, corpo: str, url: str = "/") -> i
             webpush(
                 subscription_info=info,
                 data=payload,
-                vapid_private_key=VAPID_PRIVATE,
+                vapid_private_key=vapid_privada(),
                 vapid_claims={"sub": VAPID_SUBJECT},
             )
             enviados += 1

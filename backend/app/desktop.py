@@ -8,11 +8,11 @@ O app desktop (casca Rust) lança este processo com:
 
 Os segredos vêm pelo stdin, e não pelo env do spawn, porque o ambiente de um processo é
 legível por outros processos do mesmo usuário. Aqui eles vão para `os.environ` ANTES de
-importar `app.main` (`auth.py`, `cripto.py` e a guarda do modo desktop os leem na
-importação) e saem do `os.environ` logo depois, para nenhum processo filho (ex.: o
-`os.startfile` do `/api/anexos/{id}/abrir`) herdá-los. Nunca são impressos nem logados.
+`inicializar()` (que tira o retrato dos segredos, valida o ambiente e migra) e saem do
+`os.environ` logo depois, para nenhum processo filho (ex.: o `os.startfile` do
+`/api/anexos/{id}/abrir`) herdá-los. Nunca são impressos nem logados.
 
-Antes de o `app.main` rodar `migrate()`, um banco existente com migração pendente é
+Antes de `inicializar()` rodar `migrate()`, um banco existente com migração pendente é
 copiado (API de backup do SQLite) para `<data>/backups/pre-migracao-<versão>-<carimbo>.db`;
 ficam as 5 cópias mais novas. O `uvicorn` sobe só em `127.0.0.1`, e o fim do stdin (EOF:
 o app fechou ou morreu) encerra o processo na hora.
@@ -126,7 +126,7 @@ def podar_backups(pasta: Path, manter: int = MANTER_BACKUPS) -> None:
 
 
 def remover_segredos_do_ambiente(env=os.environ) -> None:
-    """Tira os segredos do ambiente depois que o app já os leu (import de `app.main`)."""
+    """Tira os segredos do ambiente depois que o app já os leu (`inicializar()` os retratou)."""
     for chave in SEGREDOS_ENV:
         env.pop(chave, None)
 
@@ -191,8 +191,10 @@ def main() -> None:
 
     import uvicorn
 
-    from app.main import app  # roda migrate() na importação e lê os segredos
+    from app.inicializacao import inicializar
+    from app.main import app  # importar não tem efeito colateral: o boot é o inicializar()
 
+    inicializar()  # retrata os segredos, valida e migra; depois do backup, antes da limpeza
     remover_segredos_do_ambiente()
     # Sem proxy na frente: X-Forwarded-For/Proto de um cliente local não valem nada
     # (furariam o rate limit por IP).

@@ -1,8 +1,6 @@
 import asyncio
 import contextlib
-import logging
 import os
-import re
 
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -10,98 +8,24 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.datastructures import Headers
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from slowapi.errors import RateLimitExceeded
 
-from .auth import COOKIE_SECURE, IS_PROD, MODO_DESKTOP, SECRET_KEY, SECRET_KEY_DEFAULT, limiter, require_auth
+from . import lembretes, segredos
+from .auth import IS_PROD, MODO_DESKTOP, limiter, require_auth
 from .auth import router as auth_router
-from .db import connect, migrate
 from .desktop_guard import DesktopGuard, origens_desktop
+from .inicializacao import inicializar
 from .util import ConflitoDeVersao
 from .versao import VERSAO
 from .routers import analises, anexos, busca, calendario, categorias, compromissos, contas_bancarias, contas_fixas, dashboard, entradas, ia, importador, lote, metas, orcamentos, push, regras, transferencias, variaveis
 
-_log = logging.getLogger("uvicorn.error")
-_HEX64 = re.compile(r"[0-9a-fA-F]{64}")
-
-
-def _validar_desktop() -> None:
-    """Modo desktop: sem segredos próprios e token de sessão, não sobe (fail closed)."""
-    problemas = []
-    if SECRET_KEY == SECRET_KEY_DEFAULT or len(SECRET_KEY) < 32:
-        problemas.append("FINCONTROL_SECRET_KEY ausente, curta (<32) ou igual ao default")
-    if not os.environ.get("FINCONTROL_FERNET_KEY"):
-        problemas.append("FINCONTROL_FERNET_KEY ausente")
-    if not _HEX64.fullmatch(os.environ.get("FINCONTROL_DESKTOP_TOKEN", "")):
-        problemas.append("FINCONTROL_DESKTOP_TOKEN ausente ou fora de 64 hex")
-    porta = os.environ.get("FINCONTROL_PORTA", "")
-    if not porta.isdigit() or not 1 <= int(porta) <= 65535:
-        problemas.append("FINCONTROL_PORTA ausente ou fora de 1–65535")
-    if problemas:
-        raise RuntimeError("Configuração do modo desktop inválida: " + "; ".join(problemas))
-
-
-def _validar_ambiente() -> None:
-    """Falha rápido em produção se os segredos forem os defaults inseguros.
-
-    Sem isto, um .env incompleto sobe o app com um SECRET_KEY público (do repo),
-    permitindo forjar JWTs válidos e burlar senha+2FA. Ver deploy/README.md.
-    """
-    tem_fernet = bool(os.environ.get("FINCONTROL_FERNET_KEY"))
-    if MODO_DESKTOP:
-        _validar_desktop()
-    if IS_PROD:
-        problemas = []
-        if SECRET_KEY == SECRET_KEY_DEFAULT or len(SECRET_KEY) < 32:
-            problemas.append("FINCONTROL_SECRET_KEY ausente, curta (<32) ou igual ao default")
-        if not tem_fernet:
-            problemas.append("FINCONTROL_FERNET_KEY ausente (obrigatória em produção)")
-        if not COOKIE_SECURE:
-            problemas.append("FINCONTROL_COOKIE_SECURE deve ser 1 em produção (HTTPS)")
-        if problemas:
-            raise RuntimeError(
-                "Configuração de produção inválida — corrija o backend/.env: "
-                + "; ".join(problemas)
-            )
-    elif SECRET_KEY == SECRET_KEY_DEFAULT and not tem_fernet:
-        _log.warning(
-            "Rodando com SECRET_KEY de desenvolvimento (público). OK para dev local; "
-            "em produção defina FINCONTROL_ENV=production, FINCONTROL_SECRET_KEY e FINCONTROL_FERNET_KEY."
-        )
-
-
-_validar_ambiente()  # valida os segredos ANTES de tocar no banco
-migrate()
-
-
-def _avisar_se_sem_conta() -> None:
-    """Banco sem conta em produção = instância sem dono: crie via setup_user.
-
-    O /api/auth/cadastro web está bloqueado em produção (403) — sem a conta, o
-    app sobe mas ninguém consegue entrar até o setup via SSH. Ver deploy/README.md."""
-    if not IS_PROD:
-        return
-    db = connect()
-    try:
-        tem_conta = db.execute("SELECT 1 FROM config WHERE chave = 'senha_hash'").fetchone()
-    finally:
-        db.close()
-    if not tem_conta:
-        _log.warning(
-            "NENHUMA CONTA CONFIGURADA: crie via 'python -m app.setup_user' — "
-            "o /api/auth/cadastro web está bloqueado em produção (403)."
-        )
-
-
-_avisar_se_sem_conta()
-
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Sobe o agendador de lembretes junto com o app (e o encerra junto)."""
-    from . import lembretes
-
+    """Inicializa o app (valida, migra) e sobe o agendador de lembretes junto com ele."""
+    inicializar()
     tarefa = asyncio.create_task(lembretes.agendador()) if lembretes.agendador_habilitado() else None
     try:
         yield
@@ -129,8 +53,6 @@ async def _limite_excedido(_req, exc: RateLimitExceeded):
     O handler padrão do slowapi devolve `{"error": "Rate limit exceeded: 10 per 1
     minute"}`; o front só lê `detail` e mostrava o `statusText` ("Too Many Requests").
     `Retry-After` é a janela do limite que estourou (60 s nos de "/minute")."""
-    from fastapi.responses import JSONResponse
-
     try:
         espera = max(1, int(exc.limit.limit.get_expiry()))
     except (AttributeError, TypeError, ValueError):
@@ -146,8 +68,6 @@ async def _limite_excedido(_req, exc: RateLimitExceeded):
 async def _conflito(_req, exc: ConflitoDeVersao):
     """409 com a versão atual junto: sem ela a tela só saberia dizer "deu erro",
     e o dono teria que descobrir sozinho o que mudou."""
-    from fastapi.responses import JSONResponse
-
     return JSONResponse(
         status_code=409,
         content={"detail": "Este item foi alterado em outro aparelho. Recarregue para ver a versão atual.",
@@ -298,17 +218,45 @@ HEADERS_DESKTOP = (
     "If-Match", "Authorization", "Content-Type",
 )
 
+
+class GuardaDesktopTardia:
+    """Constrói o `DesktopGuard` real só no primeiro escopo http/websocket.
+
+    Token e porta vêm do retrato dos segredos (`segredos.atual()`), e não do ambiente:
+    o `desktop.py`/`android.py` apagam o token do `os.environ` antes de servir. E tem de
+    ser "tardia" porque o Starlette monta a pilha de middlewares no primeiro escopo, que
+    é o de `lifespan`, ANTES do startup — então a guarda não pode ser construída dentro
+    do lifespan, e importar este módulo não pode ler segredo. O escopo `lifespan` passa
+    direto. Sem retrato válido (modo desktop sem `inicializar()`), `segredos.atual()`
+    levanta e o `DesktopGuard` revalida token e porta: a primeira requisição falha
+    fechada, nunca se serve sem guarda.
+    """
+
+    def __init__(self, app, dev: bool = False) -> None:
+        self.app = app
+        self._dev = dev
+        self._guarda: DesktopGuard | None = None
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] == "lifespan":
+            return await self.app(scope, receive, send)
+        if self._guarda is None:
+            snap = segredos.atual()
+            porta = snap.porta_desktop or ""
+            self._guarda = DesktopGuard(
+                self.app,
+                token=snap.token_desktop or "",
+                porta=int(porta) if porta.isdigit() else 0,
+                dev=self._dev,
+            )
+        return await self._guarda(scope, receive, send)
+
+
 if MODO_DESKTOP:
     # Guarda (Host, Origin, token) POR DENTRO do CORS: o preflight não leva headers
-    # customizados e é respondido pelo CORS; o pedido real passa pela guarda. Token e
-    # porta são lidos aqui, no import: o desktop.py apaga o token do ambiente depois.
+    # customizados e é respondido pelo CORS; o pedido real passa pela guarda.
     _desktop_dev = os.environ.get("FINCONTROL_DESKTOP_DEV") == "1"
-    app.add_middleware(
-        DesktopGuard,
-        token=os.environ["FINCONTROL_DESKTOP_TOKEN"],
-        porta=int(os.environ["FINCONTROL_PORTA"]),
-        dev=_desktop_dev,
-    )
+    app.add_middleware(GuardaDesktopTardia, dev=_desktop_dev)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=origens_desktop(_desktop_dev),

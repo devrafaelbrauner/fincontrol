@@ -14,19 +14,19 @@ from pydantic import BaseModel
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 
+from . import segredos
 from .db import get_db
 
 # Ambiente: "dev" (padrão, permite rodar sem configuração) ou "production".
-# Em produção, main.py exige segredos próprios e recusa subir com os defaults.
+# Em produção, o boot exige segredos próprios e recusa subir com os defaults;
+# a chave de assinatura vem do retrato de `segredos`, nunca de constante de módulo.
 ENV = os.environ.get("FINCONTROL_ENV", "dev").strip().lower()
-IS_PROD = ENV in ("production", "prod")
+IS_PROD = ENV in segredos.ENV_PRODUCAO
 # Backend embutido (sidecar do Tauri no desktop; Chaquopy no APK Android, sabor `local`):
 # guarda de token/Host/Origin, sem cookie e sem as rotas de servidor. O modo `android` só
 # muda a Origin aceita pela guarda. Ver desktop_guard.py e main.py.
-MODO_DESKTOP = os.environ.get("FINCONTROL_MODO", "").strip().lower() in ("desktop", "android")
+MODO_DESKTOP = os.environ.get("FINCONTROL_MODO", "").strip().lower() in segredos.MODOS_EMBUTIDOS
 
-SECRET_KEY_DEFAULT = "dev-insecure-troque-em-producao"
-SECRET_KEY = os.environ.get("FINCONTROL_SECRET_KEY", SECRET_KEY_DEFAULT)
 ACCESS_TTL_SEGUNDOS = 30 * 60           # JWT de acesso, curto
 REFRESH_TTL_SEGUNDOS = 30 * 24 * 60 * 60  # refresh token, longo (cookie httpOnly)
 COOKIE_NOME = "fincontrol_refresh"
@@ -209,7 +209,7 @@ def _token_do_jti(db: sqlite3.Connection, jti: str) -> str | None:
         return None
     return jwt.encode(
         {"sub": "dono", "type": "refresh", "ver": _refresh_version(db), "jti": jti, "exp": row["expira_em"]},
-        SECRET_KEY,
+        segredos.secret_key(),
         algorithm="HS256",
     )
 
@@ -238,7 +238,7 @@ def _emitir_access(db: sqlite3.Connection) -> str:
     return jwt.encode(
         {"sub": "dono", "type": "access", "ver": _refresh_version(db),
          "exp": int(time.time()) + ACCESS_TTL_SEGUNDOS},
-        SECRET_KEY,
+        segredos.secret_key(),
         algorithm="HS256",
     )
 
@@ -257,7 +257,7 @@ def _emitir_refresh(db: sqlite3.Connection, substituir_jti: str | None = None) -
         return None
     return jwt.encode(
         {"sub": "dono", "type": "refresh", "ver": _refresh_version(db), "jti": jti, "exp": exp},
-        SECRET_KEY,
+        segredos.secret_key(),
         algorithm="HS256",
     )
 
@@ -417,7 +417,7 @@ def refresh(request: Request, response: Response, db: sqlite3.Connection = Depen
     if not cookie:
         raise HTTPException(401, "Sem refresh token")
     try:
-        dados = jwt.decode(cookie, SECRET_KEY, algorithms=["HS256"], **_CLAIMS_REFRESH)
+        dados = jwt.decode(cookie, segredos.secret_key(), algorithms=["HS256"], **_CLAIMS_REFRESH)
     except jwt.PyJWTError:
         raise HTTPException(401, "Refresh token inválido ou expirado")
     if dados.get("type") != "refresh" or dados.get("ver") != _refresh_version(db):
@@ -496,7 +496,7 @@ def logout(request: Request, response: Response, todos: bool = False,
     token = _cookie_refresh(request) or x_refresh_token
     if token:
         try:
-            dados = jwt.decode(token, SECRET_KEY, algorithms=["HS256"], **_CLAIMS_REFRESH)
+            dados = jwt.decode(token, segredos.secret_key(), algorithms=["HS256"], **_CLAIMS_REFRESH)
             if dados.get("type") == "refresh" and dados.get("ver") == _refresh_version(db):
                 if todos:
                     _bump_refresh_version(db)  # invalida todos os refresh tokens existentes
@@ -519,7 +519,7 @@ def require_auth(authorization: str | None = Header(default=None),
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(401, "Não autenticado")
     try:
-        dados = jwt.decode(authorization[7:], SECRET_KEY, algorithms=["HS256"],
+        dados = jwt.decode(authorization[7:], segredos.secret_key(), algorithms=["HS256"],
                            options={"require": ["exp", "type", "ver"]})
     except jwt.PyJWTError:
         raise HTTPException(401, "Sessão inválida ou expirada")
@@ -591,7 +591,7 @@ def _sessao_atual_vigente(request: Request, db: sqlite3.Connection, x_refresh_to
     if not token:
         return False
     try:
-        dados = jwt.decode(token, SECRET_KEY, algorithms=["HS256"])
+        dados = jwt.decode(token, segredos.secret_key(), algorithms=["HS256"])
     except jwt.PyJWTError:
         return False
     jti = dados.get("jti")

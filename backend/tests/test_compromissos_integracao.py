@@ -25,6 +25,7 @@ def db():
     conn.execute("INSERT INTO push_subscriptions (endpoint, p256dh, auth) VALUES ('x','y','z')")
     conn.commit()
     yield conn
+    limpar_movimento(conn)  # não deixa compromissos/push para o próximo teste da ordem aleatória
     conn.close()
 
 

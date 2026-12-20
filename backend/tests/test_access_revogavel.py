@@ -9,7 +9,7 @@ import time
 import jwt
 import pyotp
 
-from app import auth
+from app import auth, segredos
 from app.db import connect
 
 from .conftest import SENHA
@@ -84,7 +84,7 @@ def test_access_sem_claim_de_versao_e_recusado_e_o_refresh_resolve(cliente):
     devolve um access novo — a atualização não desloga ninguém."""
     _, refresh = _login(cliente)
     antigo = jwt.encode({"sub": "dono", "type": "access", "exp": int(time.time()) + 600},
-                        auth.SECRET_KEY, algorithm="HS256")
+                        segredos.secret_key(), algorithm="HS256")
     assert _get(cliente, antigo).status_code == 401
     novo = _refresh(cliente, refresh).json()["token"]
     assert _get(cliente, novo).status_code == 200
@@ -190,7 +190,7 @@ def test_refresh_forjado_ou_de_sessao_revogada_nao_vale_como_prova(cliente):
     secret, _ = _ativar(cliente, {"Authorization": f"Bearer {access}"})
     # Refresh assinado com a chave certa, mas de um jti que nunca existiu.
     forjado = jwt.encode({"sub": "dono", "type": "refresh", "ver": 0, "jti": "x" * 32,
-                          "exp": int(time.time()) + 600}, auth.SECRET_KEY, algorithm="HS256")
+                          "exp": int(time.time()) + 600}, segredos.secret_key(), algorithm="HS256")
 
     r = cliente.post("/api/auth/mfa/desativar",
                      json={"codigo": pyotp.TOTP(secret).at(time.time() + 30)},
@@ -271,5 +271,5 @@ def test_access_sem_exp_e_recusado(cliente):
     db = connect()
     ver = auth._refresh_version(db)
     db.close()
-    eterno = jwt.encode({"sub": "dono", "type": "access", "ver": ver}, auth.SECRET_KEY, algorithm="HS256")
+    eterno = jwt.encode({"sub": "dono", "type": "access", "ver": ver}, segredos.secret_key(), algorithm="HS256")
     assert _get(cliente, eterno).status_code == 401

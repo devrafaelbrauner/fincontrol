@@ -5,32 +5,34 @@ do banco. Para dev, se não estiver setada, deriva-se de FINCONTROL_SECRET_KEY �
 assim o app roda localmente sem configuração extra, mas produção deve definir uma
 chave própria e estável (trocá-la torna as chaves já salvas ilegíveis).
 
-A chave é resolvida uma vez, na importação: o app desktop apaga as variáveis do
-`os.environ` logo depois de importar o app (desktop.py), para que nenhum processo
-filho (ex.: `os.startfile` do /abrir) herde os segredos.
+A chave sai do retrato de `segredos`, tirado pelo boot, e por isso sobrevive à
+limpeza do `os.environ` que o app desktop/Android faz antes de servir (para nenhum
+processo filho, ex.: `os.startfile` do /abrir, herdar os segredos).
 """
 
 import base64
 import hashlib
-import os
 
 from cryptography.fernet import Fernet, InvalidToken
 
+from . import segredos
 
-def _master_key() -> bytes:
-    explicita = os.environ.get("FINCONTROL_FERNET_KEY")
+
+def _master_key(explicita: str | None, secret: str) -> bytes:
     if explicita:
         return explicita.encode()
     # Deriva uma chave Fernet válida (32 bytes url-safe base64) do SECRET_KEY.
-    secret = os.environ.get("FINCONTROL_SECRET_KEY", "dev-insecure-troque-em-producao")
     return base64.urlsafe_b64encode(hashlib.sha256(secret.encode()).digest())
 
 
-_MASTER_KEY = _master_key()
+def chave_mestra() -> bytes:
+    """Deriva do retrato; a recusa de valores inseguros é do boot, não daqui."""
+    s = segredos.atual()
+    return _master_key(s.chave_fernet, s.secret_key)
 
 
 def _fernet() -> Fernet:
-    return Fernet(_MASTER_KEY)
+    return Fernet(chave_mestra())
 
 
 def criptografar(valor: str) -> str:

@@ -286,7 +286,7 @@ def test_entrada_com_conta_lista_nome_e_patch_vincula(db, autenticado):
     assert item["conta_nome"] is None
 
     assert autenticado.patch(f"/api/entradas/{id_}", json={"conta_id": 99999}).status_code == 400
-    assert autenticado.patch(f"/api/entradas/99999", json={"conta_id": conta}).status_code == 404
+    assert autenticado.patch("/api/entradas/99999", json={"conta_id": conta}).status_code == 404
 
 
 def test_entrada_estorno_em_cartao_aceito(db, autenticado):
@@ -341,7 +341,7 @@ def test_fatura_fechamento_um_wrap_mensal(db, autenticado):
     a = compra(autenticado, 100, "2026-06-01", conta=conta)  # fecha JUNHO
     b = compra(autenticado, 200, "2026-06-02", conta=conta)  # abre JULHO
     c = compra(autenticado, 300, "2026-07-01", conta=conta)  # fecha JULHO
-    d = compra(autenticado, 400, "2026-07-02", conta=conta)  # abre AGOSTO
+    compra(autenticado, 400, "2026-07-02", conta=conta)  # abre AGOSTO
     corpo = fatura(autenticado, conta, "2026-07").json()
     assert corpo["janela"] == {"inicio": "2026-06-02", "fim": "2026-07-01"}
     assert [x["id"] for x in corpo["compras"]] == [b, c]

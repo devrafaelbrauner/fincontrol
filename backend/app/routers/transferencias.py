@@ -23,7 +23,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
 
 from ..db import get_db
-from ..util import DataFiltro, DataISO, conferir_versao
+from ..util import DataFiltro, DataISO, conferir_versao, montar_set
 
 router = APIRouter(prefix="/transferencias", tags=["transferencias"])
 
@@ -139,6 +139,13 @@ def criar(body: TransferenciaIn, db: sqlite3.Connection = Depends(get_db, scope=
     return {"id": cur.lastrowid}
 
 
+# O SET do UPDATE é interpolado: o nome da coluna nunca pode vir de fora. A lista
+# fecha isso na origem e montar_set recusa (em vez de ignorar) qualquer outra chave.
+COLUNAS_EDITAVEIS = frozenset({
+    "data", "valor_cents", "conta_origem_id", "conta_destino_id", "descricao",
+})
+
+
 @router.patch("/{transferencia_id}")
 def editar(transferencia_id: int, body: TransferenciaPatch,
            db: sqlite3.Connection = Depends(get_db, scope="function"),
@@ -165,13 +172,13 @@ def editar(transferencia_id: int, body: TransferenciaPatch,
     )
     if "descricao" in campos and campos["descricao"] is not None:
         campos["descricao"] = campos["descricao"].strip() or None
-    sets = ", ".join(f"{c} = ?" for c in campos)  # chaves são as do TransferenciaPatch
+    sets, valores = montar_set(campos, COLUNAS_EDITAVEIS)
     try:
-        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — colunas = campos do TransferenciaPatch (o Pydantic descarta extras); valores via "?"
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — colunas via montar_set + COLUNAS_EDITAVEIS; valores via "?"
         cur = db.execute(
             f"UPDATE transferencias SET {sets}, atualizado_em = CURRENT_TIMESTAMP, "
             f"versao = versao + 1 WHERE id = ?",
-            (*campos.values(), transferencia_id),
+            (*valores, transferencia_id),
         )
     except sqlite3.IntegrityError:
         raise HTTPException(400, "Conta inexistente — recarregue a lista de contas")

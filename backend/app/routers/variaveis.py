@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 from ..db import get_db
 from ..regras import aplicar_regras
-from ..util import DataFiltro, DataISO, brl, conferir_versao, somar_meses, vencimento
+from ..util import DataFiltro, DataISO, brl, conferir_versao, montar_set, somar_meses, vencimento
 from .contas_bancarias import conferir_conta_lancamento
 
 router = APIRouter(prefix="/variaveis", tags=["variaveis"])
@@ -243,6 +243,14 @@ def criar(body: VariavelIn, db: sqlite3.Connection = Depends(get_db, scope="func
     return {"id": cur.lastrowid, "regras_aplicadas": aplicadas}
 
 
+# O SET do UPDATE é interpolado: o nome da coluna nunca pode vir de fora. A lista
+# fecha isso na origem e montar_set recusa (em vez de ignorar) qualquer outra chave.
+COLUNAS_EDITAVEIS = frozenset({
+    "anexo_id", "categoria_id", "descricao", "valor_cents", "data",
+    "forma_pagamento", "conta_id",
+})
+
+
 @router.patch("/{lancamento_id}")
 def editar(lancamento_id: int, body: VariavelPatch, db: sqlite3.Connection = Depends(get_db, scope="function"),
            if_match: str | None = Header(default=None, alias="If-Match")):
@@ -271,12 +279,13 @@ def editar(lancamento_id: int, body: VariavelPatch, db: sqlite3.Connection = Dep
             db, campos.get("conta_id", atual["conta_id"]),
             campos.get("forma_pagamento", atual["forma_pagamento"]),
         )
-    sets = ", ".join(f"{c} = ?" for c in campos)
+    sets, valores = montar_set(campos, COLUNAS_EDITAVEIS)
     try:
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — colunas via montar_set + COLUNAS_EDITAVEIS; valores via "?"
         cur = db.execute(
             f"UPDATE lancamentos_variaveis SET {sets}, atualizado_em = CURRENT_TIMESTAMP, "
             f"versao = versao + 1 WHERE id = ?",
-            (*campos.values(), lancamento_id),
+            (*valores, lancamento_id),
         )
     except sqlite3.IntegrityError:
         raise HTTPException(400, "categoria_id ou anexo_id inexistente")

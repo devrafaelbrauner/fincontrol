@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from ..db import get_db
-from ..util import conferir_versao, DataISO, hoje
+from ..util import conferir_versao, DataISO, hoje, montar_set
 
 router = APIRouter(prefix="/compromissos", tags=["compromissos"])
 
@@ -65,7 +65,8 @@ NAO_NULAVEIS = frozenset({"nome", "lembrete_dias_antes", "ativo"})
 
 # O SET do PATCH é montado por interpolação, então o nome da coluna nunca pode vir
 # de fora. Hoje as chaves são as do CompromissoPatch, mas um campo novo no modelo
-# viraria SQL direto — a lista fecha isso na origem (igual metas.py:142).
+# viraria SQL direto — a lista fecha isso na origem, e montar_set recusa (em vez
+# de ignorar) qualquer chave que não esteja nela.
 COLUNAS_EDITAVEIS = frozenset({
     "nome", "credor", "categoria_id", "valor_total_cents", "data_limite",
     "forma_pagamento", "orientacao_texto", "lembrete_dias_antes", "ativo",
@@ -169,7 +170,7 @@ def criar(body: CompromissoIn, db: sqlite3.Connection = Depends(get_db, scope="f
 def editar(compromisso_id: int, body: CompromissoPatch, db: sqlite3.Connection = Depends(get_db, scope="function"),
            if_match: str | None = Header(default=None, alias="If-Match")):
     conferir_versao(db, "compromissos", compromisso_id, if_match)
-    campos = {c: v for c, v in body.model_dump(exclude_unset=True).items() if c in COLUNAS_EDITAVEIS}
+    campos = body.model_dump(exclude_unset=True)
     if not campos:
         raise HTTPException(400, "Nada para atualizar")
     _recusar_nulos(campos)
@@ -181,12 +182,12 @@ def editar(compromisso_id: int, body: CompromissoPatch, db: sqlite3.Connection =
         campos["nome"] = campos["nome"].strip()
         if not campos["nome"]:
             raise HTTPException(422, "Informe o nome do compromisso")
-    sets = ", ".join(f"{c} = ?" for c in campos)
+    sets, valores = montar_set(campos, COLUNAS_EDITAVEIS)
     try:
-        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — colunas filtradas por COLUNAS_EDITAVEIS; valores via "?"
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — colunas via montar_set + COLUNAS_EDITAVEIS; valores via "?"
         cur = db.execute(
             f"UPDATE compromissos SET {sets}, versao = versao + 1, atualizado_em = CURRENT_TIMESTAMP WHERE id = ?",
-            (*campos.values(), compromisso_id),
+            (*valores, compromisso_id),
         )
     except sqlite3.IntegrityError:
         raise HTTPException(400, "categoria_id inexistente")
