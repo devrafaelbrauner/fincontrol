@@ -24,6 +24,30 @@ O Tauri é só cliente (o backend mora na VPS, via `VITE_API_BASE`); o wrapper
 AppKit antigo em `macos/` ficou como fallback experimental — ver
 [`macos/README.md`](macos/README.md).
 
+### Recuperação do 2FA (chave de criptografia perdida ou trocada)
+
+A semente do 2FA (TOTP) fica cifrada com a chave Fernet. No desktop essa chave só
+vive no cofre do sistema (se a entrada some, o app gera outra em silêncio) e no
+Android, no AndroidKeyStore (some junto com o app). Sintoma: o login, com a senha
+certa, responde 503 "MFA indisponível".
+
+- **Servidor/VPS:** `python -m app.setup_user` (redefine senha e 2FA), ou restaurar o
+  banco junto com a chave Fernet **da época** do backup.
+- **Desktop e Android:** o app empacotado não tem CLI. Com o app **fechado**,
+  restaure a cópia mais nova de `<pasta de dados>/backups/pre-migracao-*.db` sobre o
+  `fincontrol.db` da pasta de dados, apagando antes `fincontrol.db-wal` e
+  `fincontrol.db-shm`, se existirem (para o SQLite não misturar um WAL antigo com o
+  banco restaurado). O boot seguinte recifra o TOTP com a chave atual do cofre. Isso
+  perde o que foi lançado depois da cópia, e ela só existe enquanto estiver entre as 5
+  mais novas (é criada só quando uma versão traz migration).
+- **Desktop, avançado:** a partir do código-fonte da **mesma** versão,
+  `FINCONTROL_DATA=<pasta de dados> FINCONTROL_ENV=dev python -m app.setup_user`,
+  respondendo "n" ao 2FA (redefine a senha e desativa o 2FA sem precisar da chave
+  perdida). **Não** responda "S": o novo segredo seria cifrado com a chave do ambiente
+  do script e o login seguiria em 503.
+- **Sem cópia e sem o código-fonte**, o 2FA não é recuperável: o único recomeço é
+  apagar o banco da pasta de dados (perde os dados).
+
 ## Rodando em desenvolvimento
 
 ### Backend (porta 8000)

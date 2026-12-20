@@ -37,9 +37,17 @@ Correções do code review (auth, If-Match da IA, offline, nativo).
 
 - Android: o APK de hoje vira o sabor `nuvem` (mesmo `applicationId`, assinatura e conteúdo); `apk-release.sh`/`apk-teste.sh` usam `assembleNuvemRelease`/`assembleNuvemDebug`. O backend só importa as rotas de passkey (webauthn) fora do modo desktop/Android; a VPS segue igual.
 - Service worker: o registro sai do plugin do Vite (`injectRegister: false`) e passa ao `main.tsx`, que registra só fora do backend local (web, iOS e `nuvem` como antes) e desregistra sobras no `local`.
+- Desativar o MFA passa a exigir a senha atual além do código TOTP (Configurações pede a senha antes de desativar). Senha errada é recusada antes de o código ser avaliado.
+- `FINCONTROL_ENV` é obrigatório: sem ele o backend recusa subir. Desenvolvimento usa `FINCONTROL_ENV=dev` explícito (inclusive em `python -m app.setup_user`); produção usa `FINCONTROL_ENV=production`; o desktop e o Android são modos embutidos e não precisam definir. O wrapper experimental do macOS (`macos/`) passa `FINCONTROL_ENV=dev` por padrão ao backend que ele sobe.
+- Com `FINCONTROL_ENV=production`, o status público da conta (`GET /api/auth/status`) responde sempre `{"configurado":true}` e o login sem conta devolve o mesmo 401 genérico de senha errada; a criação de conta pela interface só existe em dev/local (produção usa `python -m app.setup_user`). Isto vale **só** com `FINCONTROL_ENV=production`: em dev, desktop, Android e qualquer outro valor (por exemplo `staging`) o status segue honesto — é ele que sustenta o fluxo de criar a conta — e o login sem conta continua 503 informativo. Por isso, em produção `/api/auth/status` não prova que há conta: confira o log do serviço (aviso "NENHUMA CONTA CONFIGURADA") ou rode `python -m app.setup_user`.
+- Passkey: `GET /api/auth/webauthn/status` é constante (`{"cadastrado":true}`) e `login/begin` responde igual com e sem passkey cadastrada; o botão "Entrar com passkey" aparece sempre e a isca cai no formulário de senha. Isto substitui o contrato descrito na entrada de passkeys de uma versão anterior (em que `status` informava se havia credencial).
 
 ### Segurança
 
+- **TOTP cifrado em repouso** (migration `024`): a semente do 2FA deixa de ficar em texto plano em `config` (`totp_secret`) e passa a `totp_secret_enc`, cifrada com a `FINCONTROL_FERNET_KEY`. Gatilhos impedem recriar o texto plano e o backfill no boot só apaga o texto plano depois de conferir que a cópia cifrada decifra. **Pré-deploy:** a `FINCONTROL_FERNET_KEY` passa a ser necessária para entrar — tenha backup dela junto do banco antes de subir esta versão; ela precisa ser estável. Chave perdida ou trocada = login 503 ("MFA indisponível"); a volta depende do modo: VPS, `python -m app.setup_user`; desktop e Android não têm CLI — restaure a cópia `pre-migracao-*.db` (veja "Recuperação do 2FA" no `README.md`) e, sem cópia, o 2FA não é recuperável. **Rollback:** depois da 024 um build antigo enxerga o MFA como desativado; para voltar, restaure o backup de pré-deploy (VPS: `deploy/backup.sh`; desktop e Android: `pre-migracao-*.db`). Backups e cópias `pre-migracao-*.db` feitos **antes** desta versão continuam guardando a semente do 2FA em texto plano: trate-os como sensíveis e apague os que não precisar.
+- Login: o teto passa a ser só por IP (5/min); some o balde global de 30/min, com que um atacante esgotava a cota e trancava o dono fora.
+- Erros do provedor de IA chegam ao app como mensagens fixas; o detalhe vai só ao log do servidor, com `sk-…` redigido.
+- Feed de calendário `.ics` limitado a 10 requisições por minuto por IP.
 - Troca ou desativação do 2FA: as sessões são revogadas e a sessão do aparelho atual é reemitida **só se o pedido trouxer o refresh da sessão atual**; um access roubado + código TOTP não obtém token. `/auth/mfa/iniciar|confirmar|desativar` têm 5/min por IP e `confirmar`/`desativar` passam a usar o anti-replay de TOTP; `_bump_refresh_version` é atômico (PR #104).
 - Refresh token exige as claims `exp`, `type`, `ver` e `jti`. As origens dos apps (Capacitor, Tauri) deixam de receber `Access-Control-Allow-Credentials` (o app nativo manda `credentials: "omit"`): **publicar primeiro os builds novos do iOS e do APK `nuvem`, depois a VPS**. `/importar/analisar` e `/importar/confirmar` limitados a 10/min por IP. Os 3 falsos positivos de SQL do semgrep deixam de aparecer (PR #103).
 - CI: o semgrep do `security.yml` (`returntocorp/semgrep-action`, que quebrava com `invalid rule severity value: MEDIUM` sem reprovar o job, ou seja, a SAST não rodava) foi trocado por `semgrep==1.187.0` via pipx (`p/owasp-top-ten --error`), com `pip-audit==2.10.1` e `timeout-minutes` (PR #100).
@@ -205,7 +213,8 @@ iPhone/Android já eram, a navegação vira hub e o login ganha passkeys.
   (`/api/auth/webauthn/{register,login}/{begin,finish}`, migration `017`,
   `webauthn>=3.0`), com `sign_count` anti-clonagem, desafio one-shot de 5 min e
   `rpId`/`origin` do host de produção (`GET /api/auth/webauthn/status` para o
-  botão do login, sem criar desafio). Login web mostra "Entrar com passkey"
+  botão do login, sem criar desafio; hoje constante e com `login/begin` opaco —
+  ver "Alterado" em [Não lançado]). Login web mostra "Entrar com passkey"
   primeiro (senha+TOTP em "Outra forma"); Configurações lista as credenciais.
 - **Association nativa** (placeholders documentados até haver domínio/Team ID):
   AASA + `assetlinks.json` no Caddy, Associated Domains no iOS (entitlements),

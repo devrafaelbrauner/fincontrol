@@ -52,6 +52,18 @@ chmod 600 .env                            # contém SECRET_KEY e FERNET_KEY
 # Gere segredos fortes prontos para colar (SECRET_KEY + FERNET_KEY):
 /opt/fincontrol/deploy/preflight.sh gen
 nano .env    # FINCONTROL_ENV=production, SECRET_KEY, FERNET_KEY, COOKIE_SECURE=1
+# PRÉ-DEPLOY desta versão (migration 024, `totp_secret_enc`):
+#  - FINCONTROL_ENV precisa estar definido (production): sem ele o backend recusa subir.
+#  - A semente do TOTP passa a ficar CIFRADA com a FINCONTROL_FERNET_KEY e o texto
+#    plano é apagado no primeiro boot (o backfill roda no startup, DEPOIS do backup
+#    do deploy.sh). Logo, a chave passa a ser necessária para ENTRAR: ela precisa ser
+#    estável e ter backup junto do banco. Chave perdida ou trocada = login 503
+#    ("MFA indisponível"); a recuperação, no servidor, é `python -m app.setup_user`
+#    (redefine senha e 2FA).
+#  - ROLLBACK para um build anterior à 024: o build antigo enxergaria o MFA como
+#    desativado. Restaure o backup de pré-deploy (banco + uploads) antes de voltar.
+#  - Backups e `pre-migracao-*.db` anteriores a esta versão ainda guardam a semente do
+#    2FA em texto plano: guarde-os como sensíveis e apague os que não precisar.
 sudo -u fincontrol python3 -m venv .venv
 sudo -u fincontrol .venv/bin/pip install -r requirements.txt
 # Valide o .env antes de prosseguir (produção recusa subir com defaults):
@@ -64,8 +76,10 @@ sudo -u fincontrol .venv/bin/pip install -r requirements.txt
 # sem conta, ninguém consegue entrar: o /api/auth/cadastro web é bloqueado em
 # produção (403) e a conta só nasce via setup_user. Mesmo cuidado ao restaurar
 # backup ou trocar FINCONTROL_DATA: banco vazio no ar = instância sem dono.
-# Confira com
-#   curl -s https://SEU-DOMINIO/api/auth/status   → {"configurado":true}
+# Em produção o status público da conta é constante (não revela se há dono),
+# então NÃO confira por HTTP. Depois do setup_user, confirme que o log do serviço
+# (`journalctl -u fincontrol`) NÃO tem o aviso "NENHUMA CONTA CONFIGURADA" e que o
+# login entra.
 sudo -u fincontrol bash -c 'set -a; . ./.env; set +a; .venv/bin/python -m app.setup_user'
 
 # 6. Serviço systemd
@@ -140,7 +154,8 @@ valida e recarrega o Caddy e testa o `/api/health`.
   chave o script faz o backup local, recusa o envio e sai com erro (nunca envia em claro).
 - **Restauração** (testar 1x/trimestre): `systemctl stop fincontrol`, copiar o
   `fincontrol.db` do backup para `$FINCONTROL_DATA`, extrair `uploads.tar.gz` no
-  mesmo lugar, `systemctl start fincontrol`.
+  mesmo lugar, `systemctl start fincontrol`. Restaurar o banco restaura o TOTP
+  cifrado: a `FINCONTROL_FERNET_KEY` precisa ser a **mesma da época do backup**.
 
 ## Ícones e splash (regenerar sob demanda)
 

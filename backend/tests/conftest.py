@@ -38,12 +38,14 @@ def banco_limpo():
     | Arquivo                  | Como                                | Por quê                                              |
     |--------------------------|-------------------------------------|------------------------------------------------------|
     | conftest.py (banco_limpo)| desliga em todo teste (autouse)     | 5 logins/min barram os testes de sessão              |
-    | test_login_429.py        | liga via `limiter_ligado`           | prova o teto de força bruta de /auth/login           |
+    | test_login_429.py        | liga via `limiter_ligado`           | prova o teto de força bruta de /auth/login; também o teto por IP com `TestClient(app, client=(ip, porta))` |
+    | test_ics.py              | liga via `limiter_ligado`           | 429 do feed `.ics` (10/min por IP)                   |
+    | test_ia_erros.py         | não liga                            | erros opacos da IA não dependem do limiter           |
     | test_limite_429.py       | liga via `ia_sem_rede` (depende de `limiter_ligado`) | formato do 429 (detail + Retry-After), teto de 10/min da IA |
     | test_ia_limite.py        | liga via `ia_sem_rede` (depende de `limiter_ligado`) | 11ª chamada de cada endpoint de IA vira 429          |
     | test_importador.py       | liga via `limiter_ligado`           | teto de 10/min de analisar e confirmar               |
     | test_access_revogavel.py | liga inline, com try/finally        | teto de 5/min de /auth/mfa/desativar                 |
-    | test_webauthn.py         | desliga só o login e deixa o limiter LIGADO no resto do teste | `_login_token` e um login avulso precisam passar; as rotas de passkey rodam sob 10/min |
+    | test_webauthn.py         | desliga só o login e deixa o limiter LIGADO no resto do teste | `_login_token` e um login avulso precisam passar; as rotas de passkey rodam sob 10/min; a fixture `webauthn_limpo` zera os contadores por teste com `auth.limiter.reset()` |
 
     O teardown daqui religa o limiter, deixando-o como a produção o deixa para
     o teste seguinte.

@@ -30,7 +30,7 @@ App pessoal de finanças (single-user, UI e domínio em pt-BR): contas fixas, va
 - Kotlin 2.0.21 - Android `local` flavor shell (`frontend/android/app/src/local/java/com/rafaelbrauner/fincontrol/*.kt`).
 - Python 3.13 - only inside the Android APK (Chaquopy 17.2) (`frontend/android/app/build.gradle`, `backend/requirements-android.txt`).
 - Swift 5.9 - experimental legacy macOS AppKit wrapper (`macos/Sources/main.swift`, `macos/project.yml`) and Capacitor iOS project (`frontend/ios/App/`).
-- SQL (SQLite dialect) - versioned migrations `backend/app/migrations/001_inicial.sql` … `023_importacoes.sql`.
+- SQL (SQLite dialect) - versioned migrations `backend/app/migrations/001_inicial.sql` … `024_totp_cifrado.sql`.
 - Bash - deploy/ops (`deploy/deploy.sh`, `deploy/backup.sh`, `deploy/preflight.sh`, `deploy/csp-hash.sh`, `scripts/versao.sh`, `frontend/scripts/*.sh`).
 
 ## Runtime
@@ -91,7 +91,7 @@ App pessoal de finanças (single-user, UI e domínio em pt-BR): contas fixas, va
 
 ## Configuration
 
-- Required in production: `ENV=production`, `SECRET_KEY` (>=32 chars), `FERNET_KEY`, `COOKIE_SECURE=1`; app refuses to boot otherwise (`_validar_ambiente` in `backend/app/inicializacao.py`).
+- Required in production: `FINCONTROL_ENV=production` (required in every non-embedded mode; `dev` for development), `SECRET_KEY` (>=32 chars), `FERNET_KEY`, `COOKIE_SECURE=1`; app refuses to boot otherwise (`_validar_ambiente` in `backend/app/inicializacao.py`).
 - Storage: `DATA` (SQLite + `uploads/`, default `backend/data/`).
 - Optional: `CORS_ORIGINS`, `WEBAUTHN_RP_ID`, `WEBAUTHN_ORIGIN`, `VAPID_PUBLIC`, `VAPID_PRIVATE`, `VAPID_SUBJECT`, `LEMBRETE_HORA`, `AGENDADOR`.
 - Desktop/Android embedded modes: `MODO` (`desktop`|`android`), `PORTA`, `DESKTOP_TOKEN`, `DESKTOP_DEV` (secrets arrive via stdin/JSON, then are stripped from `os.environ`; `backend/app/desktop.py`, `backend/app/android.py`).
@@ -113,7 +113,7 @@ App pessoal de finanças (single-user, UI e domínio em pt-BR): contas fixas, va
 - Python 3.12 venv (`cd backend && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`; dev: `requirements-dev.txt`).
 - Node ^20.19, ^22.13 or >=24 (`cd frontend && npm install && npm run dev`, port 5173, proxy to uvicorn on 8000).
 - Rust stable + Tauri prerequisites for desktop; Xcode for iOS; Android Studio / JDK 21 + `python3.13` on PATH for the Android `local` flavor.
-- Initial user bootstrap: `python -m app.setup_user` (password + TOTP).
+- Initial user bootstrap: `python -m app.setup_user` (password + TOTP; with `FINCONTROL_ENV=dev` in development).
 - Linux VPS (Debian/Ubuntu): Caddy → uvicorn on `127.0.0.1:8000` → SQLite + uploads on disk, systemd service user `fincontrol`, code in `/opt/fincontrol`. Deploy with `deploy/deploy.sh` (run as root).
 - Desktop distribution: signed Tauri bundles (macOS `aarch64-apple-darwin` `.dmg` + `.app.tar.gz`; Windows `.msi`/NSIS) published to the GitHub repo `devrafaelbrauner/fincontrol-releases` by `.github/workflows/release.yml` on `v*` tags.
 - Android: APK flavors `nuvem` (arm64-v8a, talks to the VPS, release-signed with a local keystore) and `local` (embedded Python backend, `applicationIdSuffix ".local"`, debug-signed); iOS via Xcode from Capacitor. App id: `com.rafaelbrauner.fincontrol`.
@@ -134,7 +134,7 @@ App pessoal de finanças (single-user, UI e domínio em pt-BR): contas fixas, va
 
 - `snake_case.py`, Portuguese nouns: `lembretes.py`, `regras.py`, `desktop_guard.py`, `webauthn_routes.py`.
 - One router per resource in `backend/app/routers/<recurso>.py` (plural, kebab-case in URL, snake_case in filename): `contas_fixas.py` → `/contas-fixas`.
-- Migrations: `backend/app/migrations/NNN_descricao_em_snake_case.sql` (3-digit zero-padded, monotonically increasing; last is `023_importacoes.sql`).
+- Migrations: `backend/app/migrations/NNN_descricao_em_snake_case.sql` (3-digit zero-padded, monotonically increasing; last is `024_totp_cifrado.sql`).
 - Functions/variables: `snake_case`, Portuguese verbs/nouns: `criar`, `listar`, `editar`, `excluir`, `conferir_versao`, `aplicar_regras`, `somar_meses`.
 - Router handlers use bare verbs for CRUD (`listar`, `criar`, `editar`, `excluir`), not `get_x`/`post_x`.
 - Private helpers: leading underscore (`_validar_senha`, `_config_set`, `_e_data_real`).
@@ -356,7 +356,7 @@ App pessoal de finanças (single-user, UI e domínio em pt-BR): contas fixas, va
 ## Architectural Constraints
 
 - **Threading:** Backend handlers are sync `def` (FastAPI thread pool), one SQLite connection per request, `check_same_thread=False`. The only asyncio task is the reminder scheduler (`backend/app/lembretes.py:590`), which runs work isolated via `_rodar_isolado`. The Android backend runs uvicorn in a daemon thread. Frontend is single-threaded; offline replay is single-flight (`sincronizacaoEmVoo` in `frontend/src/api.ts`).
-- **Global state:** `backend/app/auth.py` (`limiter`, `ENV`, `MODO_DESKTOP`, `COOKIE_SECURE`) read at import; `auth.SECRET_KEY` and `cripto._MASTER_KEY` no longer exist (accessors read the secrets snapshot in `backend/app/segredos.py`); `backend/app/db.py` (`DATA_DIR`, `DB_PATH`) read at import from `FINCONTROL_DATA`. `app.main` import is side-effect free: `inicializar()` (`backend/app/inicializacao.py`) validates env → snapshots secrets → `migrate()` → warns if no account, and is called by `lifespan` (VPS), `desktop.main()` and `android.iniciar()` after the pre-migration backup and before scrubbing `os.environ`. `DesktopGuard` is built lazily on the first http scope (`GuardaDesktopTardia` in `backend/app/main.py`). Frontend module-level singletons: `accessToken`/`refreshToken` (`frontend/src/sessao.ts`), `salva` API base (`frontend/src/servidor.ts`), local backend `{base, token}` (`frontend/src/backendLocal.ts`), `sincronizacaoEmVoo` (`frontend/src/api.ts`).
+- **Global state:** `backend/app/auth.py` (`limiter`, `ENV`, `MODO_DESKTOP`, `COOKIE_SECURE`) read at import (a missing `FINCONTROL_ENV` is refused by `inicializar()`; the TOTP seed lives in `config` encrypted as `totp_secret_enc`, module `backend/app/totp_segredo.py`); `auth.SECRET_KEY` and `cripto._MASTER_KEY` no longer exist (accessors read the secrets snapshot in `backend/app/segredos.py`); `backend/app/db.py` (`DATA_DIR`, `DB_PATH`) read at import from `FINCONTROL_DATA`. `app.main` import is side-effect free: `inicializar()` (`backend/app/inicializacao.py`) validates env → snapshots secrets → `migrate()` → warns if no account, and is called by `lifespan` (VPS), `desktop.main()` and `android.iniciar()` after the pre-migration backup and before scrubbing `os.environ`. `DesktopGuard` is built lazily on the first http scope (`GuardaDesktopTardia` in `backend/app/main.py`). Frontend module-level singletons: `accessToken`/`refreshToken` (`frontend/src/sessao.ts`), `salva` API base (`frontend/src/servidor.ts`), local backend `{base, token}` (`frontend/src/backendLocal.ts`), `sincronizacaoEmVoo` (`frontend/src/api.ts`).
 - **Circular imports:** Avoided on the frontend by keeping `plataforma.ts` free of `api.ts` imports (documented in its header). Backend: `android.py` imports `desktop.py`; `routers/anexos.py` imports from `auth` and `desktop_guard`; no known cycles.
 - **Secrets by mode:** server reads `FINCONTROL_SECRET_KEY`/`FINCONTROL_FERNET_KEY` from env (`backend/.env`); desktop/android receive them via stdin/vault and scrub `os.environ` after `inicializar()` (`backend/app/desktop.py`).
 - **Server-only routes:** `calendario` and `push` routers, `webauthn_routes`, and the public `.ics` feed are not mounted when `MODO_DESKTOP` (`ROTAS_SO_SERVIDOR` in `backend/app/main.py`).

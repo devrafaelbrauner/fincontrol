@@ -138,6 +138,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDe
         // Mesma origem extra do script de terminal: permite que o app do iPhone use este backend.
         var ambiente = ProcessInfo.processInfo.environment
         ambiente["FINCONTROL_CORS_ORIGINS"] = "capacitor://localhost"
+        // O backend recusa subir sem FINCONTROL_ENV; mantém o definido e usa "dev" como padrão.
+        ambiente["FINCONTROL_ENV"] = ambiente["FINCONTROL_ENV"] ?? "dev"
         processo.environment = ambiente
         do {
             try processo.run()

@@ -266,9 +266,9 @@ Achados que ficaram fora do raio dos PRs. Cada um tem dono provável (fatia) em 
 - [ ] **Passkeys nativas** — dependem de domínio real, AASA/`assetlinks` com Team ID/fingerprint e da origin real do WKWebView; hoje o login local é senha.
 
 ### Segurança / acesso
-- [ ] **Cifra em repouso** — SQLite e anexos ficam em claro em `app_data_dir`; o `totp_secret` está em claro em `config`. Decidir BitLocker/FileVault × SQLCipher; política de privacidade/LGPD do que vai ao OpenRouter.
+- [ ] **Cifra em repouso** — SQLite e anexos ficam em claro em `app_data_dir`; o `totp_secret` em claro em `config` está **feito** (migration 024, `totp_secret_enc`; backups e `pre-migracao-*.db` anteriores à 024 ainda guardam o texto plano). Decidir BitLocker/FileVault × SQLCipher; política de privacidade/LGPD do que vai ao OpenRouter.
 - [ ] **Biometria só trava a UI** — o cofre não tem controle de acesso biométrico.
-- [ ] **Teto global de login `30/minute`** com chave única: um atacante esgota a cota e tranca o dono. Mantido (anti-brute-force distribuído); reavaliar teto por IP + global.
+- [x] **Teto global de login `30/minute`** com chave única: um atacante esgotava a cota e trancava o dono. Fase 5 do plano de endurecimento: o balde global saiu e o teto é só por IP (5/min); risco residual aceito: IPs rotativos.
 - [x] **`comAuth` renova em 401 nas rotas webauthn autenticadas** (PR #101) **e a troca de 2FA reemite a sessão do aparelho atual** (PR #104, só com o refresh da sessão). Resta: `mfaAlterar` relê o refresh na repetição quando o access já venceu (hoje cai no login) e o `lembrar` se perde na reemissão (já era assim no `/refresh`).
 - [x] **`PRAGMA foreign_key_check` restrito às tabelas reconstruídas** (PR #102; resta: órfão antigo numa tabela mexida ou filha que aponta para ela ainda bloqueia, `/*` dentro de literal não é tratado). (hoje o banco inteiro; um órfão antigo derruba o boot quando há migration FK-OFF pendente) e mensagem legível no boot.
 - [x] **429 em português** (PR #101; o `Retry-After` é a janela inteira, não o tempo restante). — o handler padrão do slowapi devolve `{"error": …}` e o front mostra "Too Many Requests".
@@ -283,8 +283,8 @@ Achados que ficaram fora do raio dos PRs. Cada um tem dono provável (fatia) em 
 ### Onda 3 (PRs #99–#104): o que ficou
 #87–#95 e #98–#104 estão mesclados; #92, #96 e #97 são drafts fora da `main`.
 - [ ] **Fila offline com dono** — os itens não guardam o usuário; com "Criar conta" aberta, outro usuário no mesmo servidor poderia reenviar a fila de quem expirou. Gravar o id do usuário no item ao enfileirar e só reenviar quando bater. Itens `permanente` (4xx) só aparecem dentro do diálogo de saída: mostrá-los na `OfflineBar` com ação de descartar; e "Sair mantendo a fila" no diálogo de sessão expirada (PR #99).
-- [ ] **Passkey: `login/begin` e `status`** — o `GET /auth/webauthn/status` é público e devolve `cadastrado`; esconder o estado exige tirar o campo e mudar a tela de login (decisão do dono, PR #103).
-- [ ] **Teste de 429 no login** — o teste do handler cobre só a rota de IA (10/min); falta `/auth/login` (5/min por IP e 30/min global) assertando `Retry-After`; `Retry-After` poderia ser o tempo restante (`get_window_stats`) (PR #101).
-- [ ] **`mfa_desativar` sem senha** — basta um TOTP válido (já era assim); pedir senha ou o fator vigente, e um teto global para `/auth/mfa/*` como o do login (PR #104).
+- [x] **Passkey: `login/begin` e `status`** — feito na fase 5 do plano de endurecimento: `GET /auth/webauthn/status` é constante e `login/begin` responde igual com e sem passkey. O status público da conta também é constante, mas só com `FINCONTROL_ENV=production`; em dev, desktop, Android e staging segue honesto.
+- [x] **Teste de 429 no login** — feito na fase 5 do plano de endurecimento: `test_login_429.py` cobre `/auth/login` (5/min por IP, `Retry-After`).
+- [x] **`mfa_desativar` sem senha** — feito na fase 5 do plano de endurecimento: desativar o MFA exige a senha atual além do código. Fica aberto só um teto global para `/auth/mfa/*` (hoje 5/min por IP).
 - [ ] **`cargo update -p cookie -p url`** tira 2 das 8 exceções do `audit.toml`; `zip` depende do `tauri-plugin-updater` subir; o deploy da VPS ainda instala `requirements.txt` sem pin/hash (PR #100).
 - [ ] **PR #97, antes de expor na UI (S4b)** — o 503 de escrita durante a troca inclui `/api/auth/refresh`, e o front trata qualquer não-ok do refresh como fim de sessão (`irParaLogin`): o front deve tratar 5xx como transitório respeitando `Retry-After`. `exportar` sem checagem de espaço; envio lento autenticado segura a trava por até 30 min; importar uma cópia real do banco em ambiente descartável.
