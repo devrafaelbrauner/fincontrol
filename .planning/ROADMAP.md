@@ -16,7 +16,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 2: Rede de Testes** - Testes de boot, fluxos críticos de UI, rate limit, módulos sem teste direto e importador real antes de qualquer refactor (completed 2026-12-19)
 - [ ] **Phase 3: Bugs Conhecidos do Cliente** - Fila offline sem colisão de IDs e sem itens presos, texto da Visão geral coerente com valores zerados
 - [x] **Phase 4: Refatoração do Backend** - Import de `app.main` sem efeitos colaterais, `UPDATE` com colunas permitidas e `If-Match` garantido por teste (completed 2026-12-20)
-- [ ] **Phase 5: Endurecimento de Autenticação e API** - MFA, teto de login, ambiente de produção, `totp_secret` cifrado, erros da IA e rotas públicas
+- [x] **Phase 5: Endurecimento de Autenticação e API** - MFA, teto de login, ambiente de produção, `totp_secret` cifrado, erros da IA e rotas públicas (completed 2026-12-20)
 - [ ] **Phase 6: Cadeia de Deploy, Release e Sidecar** - Preflight, dependências com hash, Dependabot, chaves do updater, tag × versão e porta exclusiva do sidecar
 
 ## Phase Details
@@ -107,17 +107,17 @@ Plans:
   4. Após a migration aditiva `024`, `totp_secret` fica cifrado em repouso, o login com MFA de uma conta existente continua funcionando e o teste de migração usa cópia de banco
   5. Erros do provedor de IA chegam ao cliente como mensagens fixas e o detalhe aparece só no log do servidor
   6. `/api/auth/status` e `/api/auth/webauthn/status` não revelam se há conta ou passkey, e o feed `/calendar/{token}.ics` devolve 429 acima do limite
-**Plans**: 8 plans
+**Plans**: 8/8 plans complete
 
 Plans:
-- [ ] 05-01-PLAN.md — `FINCONTROL_ENV` obrigatório: `segredos.ambiente()`, recusa no boot, conftest/README/.env.example/apk-teste em `dev` explícito (SEC-03)
-- [ ] 05-02-PLAN.md — Erros da IA com mensagem fixa e detalhe sanitizado só no log (12 rotas) + feed `.ics` limitado a 10/min (SEC-06, SEC-07)
-- [ ] 05-03-PLAN.md — `totp_secret` cifrado em repouso: `totp_segredo.py`, backfill no boot, `setup_user`, falha fechada com chave trocada e 503 com recuperação por modo (SEC-04)
-- [ ] 05-04-PLAN.md — Passkey opaca: `login/begin` uniforme com id-isca, `webauthn/status` constante e Login sem `temPasskey` (SEC-07)
-- [ ] 05-05-PLAN.md — Teto de login só por IP, desativar MFA com senha + TOTP (backend) e status/login opacos em produção (SEC-01, SEC-02, SEC-07)
-- [ ] 05-06-PLAN.md — Migration `024` com gatilhos que impedem recriar o TOTP em texto plano (SEC-04)
-- [ ] 05-07-PLAN.md — Config pede a senha atual ao desativar o MFA e `mfaAlterar` a envia (SEC-01)
-- [ ] 05-08-PLAN.md — Documentação (pré-deploy da chave Fernet, rollback, recuperação do 2FA por modo, CHANGELOG) e bateria final da fase (SEC-01..04, 06, 07)
+- [x] 05-01-PLAN.md — `FINCONTROL_ENV` obrigatório: `segredos.ambiente()`, recusa no boot, conftest/README/.env.example/apk-teste em `dev` explícito (SEC-03)
+- [x] 05-02-PLAN.md — Erros da IA com mensagem fixa e detalhe sanitizado só no log (12 rotas) + feed `.ics` limitado a 10/min (SEC-06, SEC-07)
+- [x] 05-03-PLAN.md — `totp_secret` cifrado em repouso: `totp_segredo.py`, backfill no boot, `setup_user`, falha fechada com chave trocada e 503 com recuperação por modo (SEC-04)
+- [x] 05-04-PLAN.md — Passkey opaca: `login/begin` uniforme com id-isca, `webauthn/status` constante e Login sem `temPasskey` (SEC-07)
+- [x] 05-05-PLAN.md — Teto de login só por IP, desativar MFA com senha + TOTP (backend) e status/login opacos em produção (SEC-01, SEC-02, SEC-07)
+- [x] 05-06-PLAN.md — Migration `024` com gatilhos que impedem recriar o TOTP em texto plano (SEC-04)
+- [x] 05-07-PLAN.md — Config pede a senha atual ao desativar o MFA e `mfaAlterar` a envia (SEC-01)
+- [x] 05-08-PLAN.md — Documentação (pré-deploy da chave Fernet, rollback, recuperação do 2FA por modo, CHANGELOG) e bateria final da fase (SEC-01..04, 06, 07)
 
 ### Phase 6: Cadeia de Deploy, Release e Sidecar
 **Goal**: Nenhum deploy, build de release ou sidecar desktop consegue sair inseguro, adulterado ou com versão inconsistente
@@ -142,5 +142,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 (3 e 4 são ind
 | 2. Rede de Testes | 8/8 | Complete    | 2026-12-19 |
 | 3. Bugs Conhecidos do Cliente | 0/0 | Not started | - |
 | 4. Refatoração do Backend | 6/6 | Complete    | 2026-12-20 |
-| 5. Endurecimento de Autenticação e API | 0/0 | Not started | - |
+| 5. Endurecimento de Autenticação e API | 8/8 | Complete    | 2026-12-20 |
 | 6. Cadeia de Deploy, Release e Sidecar | 0/0 | Not started | - |

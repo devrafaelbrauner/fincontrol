@@ -14,13 +14,13 @@ Marco "Endurecimento": sem features novas. Cada item vem do `CONCERNS.md` ou do 
 
 ### Security
 
-- [ ] **SEC-01**: Desativar o MFA exige a senha ou um fator vigente além do TOTP, e `/auth/mfa/*` tem teste do fluxo
-- [ ] **SEC-02**: O teto de login separa limite por IP do limite global, de modo que um atacante não tranque o dono, e há teste do 429 com `Retry-After`
-- [ ] **SEC-03**: O backend recusa subir inseguro quando `FINCONTROL_ENV` está ausente em ambiente de produção (o padrão "dev" implícito deixa de existir ou ganha checagem equivalente)
-- [ ] **SEC-04**: `totp_secret` é cifrado em repouso com a chave Fernet, com migração dos valores existentes sem perda
+- [x] **SEC-01**: Desativar o MFA exige a senha ou um fator vigente além do TOTP, e `/auth/mfa/*` tem teste do fluxo
+- [x] **SEC-02**: O teto de login separa limite por IP do limite global, de modo que um atacante não tranque o dono, e há teste do 429 com `Retry-After`
+- [x] **SEC-03**: O backend recusa subir inseguro quando `FINCONTROL_ENV` está ausente em ambiente de produção (o padrão "dev" implícito deixa de existir ou ganha checagem equivalente)
+- [x] **SEC-04**: `totp_secret` é cifrado em repouso com a chave Fernet, com migração dos valores existentes sem perda
 - [ ] **SEC-05**: `deploy/preflight.sh` falha sem `FINCONTROL_BACKUP_PUBKEY`
-- [ ] **SEC-06**: Erros do provedor de IA chegam ao cliente como mensagens fixas; o detalhe vai só para o log do servidor
-- [ ] **SEC-07**: `GET /api/auth/status` e `GET /api/auth/webauthn/status` não revelam se há conta ou passkey cadastrada, e o feed `/calendar/{token}.ics` tem rate limit
+- [x] **SEC-06**: Erros do provedor de IA chegam ao cliente como mensagens fixas; o detalhe vai só para o log do servidor
+- [x] **SEC-07**: `GET /api/auth/status` e `GET /api/auth/webauthn/status` não revelam se há conta ou passkey cadastrada, e o feed `/calendar/{token}.ics` tem rate limit
 - [ ] **SEC-08**: `deploy/deploy.sh` instala as dependências com `pip install --require-hashes -r requirements.lock`
 - [ ] **SEC-09**: A CI tem `dependabot.yml` para actions, cargo, npm e pip
 - [ ] **SEC-10**: `TAURI_SIGNING_PRIVATE_KEY` existe só no passo do `tauri build`, e `pip install`/PyInstaller do sidecar rodam sem a chave no ambiente
@@ -97,12 +97,12 @@ Fora deste marco; fica registrado no backlog.
 | DEBT-03 | Phase 4 | Complete |
 | DEBT-04 | Phase 4 | Complete |
 | TEST-05 | Phase 4 | Complete |
-| SEC-01 | Phase 5 | Pending |
-| SEC-02 | Phase 5 | Pending |
-| SEC-03 | Phase 5 | Pending |
-| SEC-04 | Phase 5 | Pending |
-| SEC-06 | Phase 5 | Pending |
-| SEC-07 | Phase 5 | Pending |
+| SEC-01 | Phase 5 | Complete |
+| SEC-02 | Phase 5 | Complete |
+| SEC-03 | Phase 5 | Complete |
+| SEC-04 | Phase 5 | Complete |
+| SEC-06 | Phase 5 | Complete |
+| SEC-07 | Phase 5 | Complete |
 | SEC-05 | Phase 6 | Pending |
 | SEC-08 | Phase 6 | Pending |
 | SEC-09 | Phase 6 | Pending |
