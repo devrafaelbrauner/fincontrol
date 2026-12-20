@@ -12,9 +12,14 @@ from __future__ import annotations
 import hashlib
 import hmac
 import re
+import shlex
+import socket
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 from app.desktop_guard import prova_de
 
@@ -98,3 +103,106 @@ def test_kotlin_documenta_a_mensagem_canonica() -> None:
     assert fonte.count("$porta:$nonce") >= 2  # o cálculo e a documentação
     # vetor de referência no comentário, igual ao que o Python calcula
     assert prova_de(TOKEN, NONCE, 52431) in fonte
+
+
+RELEASE_YML = RAIZ_REPO / ".github" / "workflows" / "release.yml"
+PORTA_SMOKE = 52431
+
+
+def _passos_do_build() -> list[dict]:
+    # `yaml.safe_load` lê a chave `on` como True (YAML 1.1): aqui só se usa `jobs`.
+    return yaml.safe_load(RELEASE_YML.read_text(encoding="utf-8"))["jobs"]["build"]["steps"]
+
+
+def _passo_do_smoke() -> dict:
+    achados = [p for p in _passos_do_build() if p.get("name", "").startswith("Smoke do backend")]
+    assert len(achados) == 1
+    return achados[0]
+
+
+def _payload_da_prova(run: str) -> str:
+    """O `python -c "..."` do smoke que confere a prova, como código Python."""
+    linhas = [linha for linha in run.splitlines() if "hmac.new(sys.argv[1]" in linha]
+    assert len(linhas) == 1, "esperava uma única linha de conferência da prova"
+    partes = shlex.split(linhas[0])
+    assert partes[:2] == ["python", "-c"]
+    # argumentos que o shell passaria: token, nonce, arquivo do corpo, porta
+    assert partes[3:] == ["$token", "$nonce", "$dados/prova", "$porta"]
+    return partes[2]
+
+
+def _payload_do_bind(run: str) -> str:
+    achado = re.search(r"<<'PY_BIND'[^\n]*\n(.*?)\n\s*PY_BIND\n", run, re.S)
+    assert achado, "heredoc PY_BIND ausente"
+    return achado.group(1)
+
+
+def _confere_prova(tmp_path: Path, corpo: str) -> subprocess.CompletedProcess[str]:
+    arquivo = tmp_path / "prova"
+    arquivo.write_text(corpo, encoding="utf-8")
+    codigo = _payload_da_prova(_passo_do_smoke()["run"])
+    return subprocess.run(
+        [sys.executable, "-c", codigo, TOKEN, NONCE, str(arquivo), str(PORTA_SMOKE)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_smoke_aceita_a_prova_com_porta(tmp_path: Path) -> None:
+    corpo = f'{{"ok": true, "prova": "{prova_de(TOKEN, NONCE, PORTA_SMOKE)}"}}'
+    assert _confere_prova(tmp_path, corpo).returncode == 0
+
+
+@pytest.mark.parametrize(
+    "prova",
+    [
+        hmac.new(TOKEN.encode(), NONCE.encode(), hashlib.sha256).hexdigest(),  # protocolo antigo
+        prova_de(TOKEN, NONCE, 49152),  # prova de outra porta
+        "",
+    ],
+    ids=["antiga", "outra_porta", "vazia"],
+)
+def test_smoke_recusa_prova_errada(tmp_path: Path, prova: str) -> None:
+    resultado = _confere_prova(tmp_path, f'{{"ok": true, "prova": "{prova}"}}')
+    assert resultado.returncode != 0
+    assert "prova" in resultado.stderr
+
+
+def test_smoke_recusa_corpo_sem_prova(tmp_path: Path) -> None:
+    assert _confere_prova(tmp_path, '{"ok": true}').returncode != 0
+
+
+def _roda_bind(porta: int) -> subprocess.CompletedProcess[str]:
+    codigo = _payload_do_bind(_passo_do_smoke()["run"])
+    return subprocess.run([sys.executable, "-", str(porta)], input=codigo, capture_output=True, text=True, check=False)
+
+
+def test_smoke_2o_bind_falhando_com_a_porta_escutando_passa() -> None:
+    with socket.socket() as sidecar:
+        sidecar.bind(("127.0.0.1", 0))
+        sidecar.listen()
+        assert _roda_bind(sidecar.getsockname()[1]).returncode == 0
+
+
+def test_smoke_2o_bind_com_sucesso_reprova() -> None:
+    with socket.socket() as livre:
+        livre.bind(("127.0.0.1", 0))
+        porta = livre.getsockname()[1]
+    resultado = _roda_bind(porta)  # ninguém escutando: o 2º bind tem sucesso
+    assert resultado.returncode != 0
+    assert "2º bind" in resultado.stderr
+
+
+def test_smoke_continua_sem_env_e_antes_do_build_do_tauri() -> None:
+    passos = _passos_do_build()
+    smoke = _passo_do_smoke()
+    assert "env" not in smoke  # sem segredos no passo
+    nomes = [p.get("name", "") for p in passos]
+    indice = passos.index(smoke)
+    for i, nome in enumerate(nomes):
+        if nome.startswith("Build ("):
+            assert indice < i, f"o smoke tem de vir antes de `{nome}`"
+    assert any(n.startswith("Build (") for n in nomes)
+    # bind exclusivo: heredoc aberto e fechado uma vez cada
+    assert smoke["run"].count("PY_BIND") == 2
