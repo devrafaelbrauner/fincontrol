@@ -5,13 +5,18 @@ modelo) só pode aparecer no log do servidor. O provedor é falsificado com uma
 sentinela: se ela surgir em `r.text`, a rota repassou a exceção.
 """
 
+import ast
 import logging
+import secrets
+from datetime import timedelta
+from pathlib import Path
 
 import pytest
 
 from app import openrouter
 from app.db import connect
-from app.routers import ia
+from app.routers import anexos, ia
+from app.util import hoje
 
 SENTINELA = "SENTINELA-INTERNA detalhe do provedor"
 
@@ -49,3 +54,103 @@ def test_categorizar_502_tem_mensagem_fixa_e_detalhe_so_no_log(autenticado, cate
     assert "SENTINELA-INTERNA" not in r.text
     assert "SENTINELA-INTERNA" in caplog.text
     assert "DESCRICAO-PRIVADA-XYZ" not in caplog.text
+
+
+# ---------- as 12 rotas, por HTTP ----------
+
+COMPETENCIA = "2026-07"
+
+
+def _em(dias: int) -> str:
+    return (hoje() + timedelta(days=dias)).isoformat()
+
+
+@pytest.fixture
+def semeado():
+    """Linhas reais para cada rota alcançar a chamada ao provedor (404/400 não contam)."""
+    db = connect()
+    anexos.UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    arquivo = anexos.UPLOADS_DIR / f"{secrets.token_hex(8)}.pdf"
+    arquivo.write_bytes(b"%PDF-1.4")
+    anexo_id = db.execute(
+        "INSERT INTO anexos (tipo, caminho_arquivo, nome_original, tamanho_bytes) VALUES ('pdf', ?, 'nota.pdf', 8)",
+        (arquivo.name,),
+    ).lastrowid
+    cat_id = db.execute("INSERT INTO categorias (nome, tipo) VALUES ('Erros IA', 'variavel')").lastrowid
+    db.execute("INSERT INTO lancamentos_variaveis (descricao, valor_cents, data) VALUES ('sem categoria', 1000, ?)",
+               (_em(0),))
+    meta_id = db.execute(
+        "INSERT INTO metas (nome, valor_total_cents, prazo) VALUES ('Viagem', 500000, ?)", (_em(365),)
+    ).lastrowid
+    comps = [
+        db.execute(
+            "INSERT INTO compromissos (nome, valor_total_cents, data_limite) VALUES (?, 120000, ?)",
+            (nome, _em(dias)),
+        ).lastrowid
+        for nome, dias in (("IPVA", 30), ("Seguro", 60))
+    ]
+    db.commit()
+    yield {"anexo": anexo_id, "meta": meta_id, "comp": comps[0]}
+    db.execute("DELETE FROM compromissos")
+    db.execute("DELETE FROM metas WHERE id = ?", (meta_id,))
+    db.execute("DELETE FROM lancamentos_variaveis WHERE descricao = 'sem categoria'")
+    db.execute("DELETE FROM categorias WHERE id = ?", (cat_id,))
+    db.execute("DELETE FROM anexos WHERE id = ?", (anexo_id,))
+    db.commit()
+    db.close()
+    arquivo.unlink(missing_ok=True)
+
+
+# chave -> (método, caminho a partir dos ids semeados, corpo)
+ROTAS = {
+    "extrair": ("post", lambda s: f"/api/ia/extrair/{s['anexo']}", None),
+    "extrair_itens": ("post", lambda s: f"/api/ia/extrair-itens/{s['anexo']}", None),
+    "insights": ("post", lambda s: f"/api/ia/insights/{COMPETENCIA}", None),
+    "categorizar": ("post", lambda s: "/api/ia/categorizar", {"descricao": "padaria"}),
+    "categorizar_lote": ("post", lambda s: "/api/ia/categorizar-lote", None),
+    "estrategia_meta": ("post", lambda s: f"/api/ia/estrategia-meta/{s['meta']}", None),
+    "planejar_meta": ("post", lambda s: f"/api/ia/planejar-meta/{s['meta']}", None),
+    "interpretar": ("post", lambda s: "/api/ia/interpretar", {"texto": "gastei 10 na padaria"}),
+    "perguntar": ("post", lambda s: "/api/ia/perguntar", {"pergunta": "Quanto gastei?"}),
+    "orientacao_compromisso": ("post", lambda s: f"/api/ia/orientacao-compromisso/{s['comp']}", None),
+    "priorizar_compromissos": ("post", lambda s: "/api/ia/priorizar-compromissos", None),
+    "plano_compromisso": ("post", lambda s: f"/api/ia/plano-compromisso/{s['comp']}", None),
+}
+
+
+def test_a_tabela_de_rotas_cobre_todas_as_mensagens():
+    assert set(ROTAS) == set(ia._MENSAGENS_IA)
+
+
+@pytest.mark.parametrize("rota", sorted(ROTAS))
+def test_502_de_cada_rota_tem_mensagem_fixa_e_detalhe_so_no_log(autenticado, semeado, provedor_falho, caplog, rota):
+    metodo, caminho, corpo = ROTAS[rota]
+    with caplog.at_level(logging.WARNING, logger="uvicorn.error"):
+        r = getattr(autenticado, metodo)(caminho(semeado), json=corpo)
+
+    assert r.status_code == 502, r.text
+    assert r.json()["detail"] == ia._MENSAGENS_IA[rota]
+    assert "SENTINELA-INTERNA" not in r.text
+    assert "SENTINELA-INTERNA" in caplog.text
+
+
+def test_todo_handler_de_openrouter_error_usa_falha_ia_com_chave_existente():
+    arvore = ast.parse(Path(ia.__file__).read_text(encoding="utf-8"))
+    handlers = [
+        n for n in ast.walk(arvore)
+        if isinstance(n, ast.ExceptHandler) and isinstance(n.type, ast.Name) and n.type.id == "OpenRouterError"
+    ]
+    assert len(handlers) == 12  # sem isso, uma rota nova sem teste passaria batida
+
+    for h in handlers:
+        levantadas = [n for n in ast.walk(h) if isinstance(n, ast.Raise)]
+        assert levantadas, f"handler da linha {h.lineno} não levanta nada"
+        for r in levantadas:
+            chamada = r.exc
+            assert (
+                isinstance(chamada, ast.Call)
+                and isinstance(chamada.func, ast.Name)
+                and chamada.func.id == "_falha_ia"
+            ), f"handler da linha {h.lineno} não usa _falha_ia"
+            chave = chamada.args[0]
+            assert isinstance(chave, ast.Constant) and chave.value in ia._MENSAGENS_IA
