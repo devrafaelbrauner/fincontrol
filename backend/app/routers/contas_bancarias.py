@@ -22,7 +22,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, model_validator
 
 from ..db import get_db
-from ..util import agora_iso, conferir_versao, somar_meses, validar_competencia, vencimento
+from ..util import agora_iso, conferir_versao, montar_set, somar_meses, validar_competencia, vencimento
 
 router = APIRouter(prefix="/contas-bancarias", tags=["contas-bancarias"])
 
@@ -418,6 +418,13 @@ def criar(body: ContaIn, db: sqlite3.Connection = Depends(get_db, scope="functio
     return {"id": conta_id}
 
 
+# O SET do UPDATE é interpolado: o nome da coluna nunca pode vir de fora. A lista
+# fecha isso na origem e montar_set recusa (em vez de ignorar) qualquer outra chave.
+COLUNAS_EDITAVEIS = frozenset({
+    "banco", "nome", "ativa", "tipo", "fechamento_dia", "vencimento_dia",
+})
+
+
 @router.patch("/{conta_id}")
 def editar(conta_id: int, body: ContaPatch, db: sqlite3.Connection = Depends(get_db, scope="function"),
            if_match: str | None = Header(default=None, alias="If-Match")):
@@ -473,12 +480,12 @@ def editar(conta_id: int, body: ContaPatch, db: sqlite3.Connection = Depends(get
             if fech_final is not None or venc_final is not None:
                 campos["fechamento_dia"] = None
                 campos["vencimento_dia"] = None
-    sets = ", ".join(f"{c} = ?" for c in campos)  # chaves são as do ContaPatch, nunca externas
+    sets, valores = montar_set(campos, COLUNAS_EDITAVEIS)
     try:
-        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — colunas = campos do ContaPatch (o Pydantic descarta extras); valores via "?"
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — colunas via montar_set + COLUNAS_EDITAVEIS; valores via "?"
         cur = db.execute(
             f"UPDATE contas_bancarias SET {sets}, versao = versao + 1, atualizado_em = CURRENT_TIMESTAMP WHERE id = ?",
-            (*campos.values(), conta_id),
+            (*valores, conta_id),
         )
     except sqlite3.IntegrityError:
         raise HTTPException(409, "Já existe uma conta com esse banco e nome")

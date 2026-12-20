@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from ..db import get_db
 from ..regras import aplicar_regras, validar_acoes, validar_quando
-from ..util import DataFiltro
+from ..util import DataFiltro, montar_set
 
 router = APIRouter(prefix="/regras", tags=["regras"])
 
@@ -92,6 +92,11 @@ def criar(body: RegraIn, db: sqlite3.Connection = Depends(get_db, scope="functio
     return _regra_dict(r)
 
 
+# O SET do UPDATE é interpolado: o nome da coluna nunca pode vir de fora. A lista
+# fecha isso na origem e montar_set recusa (em vez de ignorar) qualquer outra chave.
+COLUNAS_EDITAVEIS = frozenset({"nome", "ativa", "ordem", "quando", "acoes"})
+
+
 @router.patch("/{regra_id}")
 def editar(regra_id: int, body: RegraPatch, db: sqlite3.Connection = Depends(get_db, scope="function")):
     if not db.execute("SELECT 1 FROM regras WHERE id = ?", (regra_id,)).fetchone():
@@ -110,9 +115,9 @@ def editar(regra_id: int, body: RegraPatch, db: sqlite3.Connection = Depends(get
         campos["acoes"] = json.dumps(acoes)
     if "ativa" in campos:
         campos["ativa"] = 1 if campos["ativa"] else 0
-    sets = ", ".join(f"{c} = ?" for c in campos)
-    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — colunas = campos do RegraPatch (o Pydantic descarta extras); valores via "?"
-    db.execute(f"UPDATE regras SET {sets}, atualizado_em = CURRENT_TIMESTAMP WHERE id = ?", (*campos.values(), regra_id))
+    sets, valores = montar_set(campos, COLUNAS_EDITAVEIS)
+    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — colunas via montar_set + COLUNAS_EDITAVEIS; valores via "?"
+    db.execute(f"UPDATE regras SET {sets}, atualizado_em = CURRENT_TIMESTAMP WHERE id = ?", (*valores, regra_id))
     r = db.execute("SELECT * FROM regras WHERE id = ?", (regra_id,)).fetchone()
     return _regra_dict(r)
 
