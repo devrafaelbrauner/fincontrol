@@ -17,7 +17,7 @@ from .. import openrouter
 from ..auth import limiter
 from ..cripto import criptografar
 from ..db import get_db
-from ..openrouter import OpenRouterError
+from ..openrouter import OpenRouterError, OpenRouterNaoConfigurado
 from ..routers.anexos import EXTENSAO_PARA_CONTENT_TYPE, UPLOADS_DIR
 from ..util import hoje, validar_competencia, validar_data, gerar_lancamentos_fixos
 
@@ -40,11 +40,14 @@ _MENSAGENS_IA = {
     "priorizar_compromissos": "Não foi possível priorizar os compromissos com a IA agora. Tente de novo em instantes.",
     "plano_compromisso": "Não foi possível montar o plano de quitação com a IA agora. Tente de novo em instantes.",
 }
+_MENSAGEM_SEM_CHAVE = "Configure a chave de IA em Configurações."
 
 
 def _falha_ia(rota: str, erro: OpenRouterError) -> HTTPException:
     """502 com texto fixo; o detalhe (já sanitizado na origem) fica só no log."""
     _log.warning("IA (%s) falhou: %s", rota, erro)
+    if isinstance(erro, OpenRouterNaoConfigurado):
+        return HTTPException(502, _MENSAGEM_SEM_CHAVE)
     return HTTPException(502, _MENSAGENS_IA[rota])
 
 

@@ -27,6 +27,36 @@ class OpenRouterError(Exception):
     pass
 
 
+class OpenRouterNaoConfigurado(OpenRouterError):
+    """Sem chave de IA salva: a rota responde com um texto acionável, não genérico."""
+
+
+_FRAGMENTO_CHAVE = re.compile(r"sk-[A-Za-z0-9_\-*]+")
+
+
+def _sanitizar(texto: str, chave: str | None = None) -> str:
+    """Tira de um texto de erro a chave exata e qualquer fragmento `sk-...`.
+
+    O detalhe do erro vai para o log do servidor; provedores (e o eco do modelo)
+    podem repetir a chave ou parte dela no corpo da resposta.
+    """
+    if chave:
+        texto = texto.replace(chave, "***")
+    return _FRAGMENTO_CHAVE.sub("sk-***", texto)
+
+
+def _resumo_resposta(dados) -> str:
+    """Resumo mínimo de uma resposta 200 sem `choices`: a mensagem de erro do
+    provedor, se houver; senão só as chaves de topo. Nunca o conteúdo."""
+    if isinstance(dados, dict):
+        erro = dados.get("error")
+        mensagem = erro.get("message") if isinstance(erro, dict) else erro
+        if isinstance(mensagem, str) and mensagem:
+            return mensagem[:300]
+        return f"campos: {', '.join(sorted(str(k) for k in dados))[:300]}"
+    return f"tipo {type(dados).__name__}"
+
+
 def _config(db: sqlite3.Connection, chave: str) -> str | None:
     row = db.execute("SELECT valor FROM config WHERE chave = ?", (chave,)).fetchone()
     return row["valor"] if row else None
@@ -59,14 +89,14 @@ def extrair_json(texto: str) -> dict:
             return json.loads(limpo[ini:fim + 1])
         except json.JSONDecodeError:
             pass
-    raise OpenRouterError(f"Modelo não retornou JSON válido: {texto[:300]}")
+    raise OpenRouterError(f"Modelo não retornou JSON válido: {_sanitizar(texto)[:300]}")
 
 
 def chamar(db: sqlite3.Connection, mensagens: list[dict], espera_json: bool = True, max_tokens: int = 1500) -> str:
     """Chamada única ao OpenRouter, com retry/backoff em falhas transitórias."""
     chave = api_key(db)
     if not chave:
-        raise OpenRouterError("Chave de IA não configurada (OpenRouter ou OpenAI)")
+        raise OpenRouterNaoConfigurado("Chave de IA não configurada (OpenRouter ou OpenAI)")
     # Detecção por prefixo: sk-or-… é OpenRouter; qualquer outra sk-… é tratada como
     # chave da OpenAI (mesma API chat/completions, endpoint e nomes de modelo próprios).
     if chave.startswith("sk-or-"):
@@ -85,15 +115,16 @@ def chamar(db: sqlite3.Connection, mensagens: list[dict], espera_json: bool = Tr
         try:
             resp = httpx.post(url, headers=headers, json=corpo, timeout=TIMEOUT)
         except httpx.HTTPError as e:
-            ultimo_erro = f"Falha de rede ao chamar {provedor}: {e}"
+            ultimo_erro = f"Falha de rede ao chamar {provedor}: {_sanitizar(str(e), chave)}"
         else:
             if resp.status_code == 200:
                 dados = resp.json()
                 try:
                     return dados["choices"][0]["message"]["content"]
                 except (KeyError, IndexError) as e:
-                    raise OpenRouterError(f"Resposta inesperada do {provedor}: {dados}") from e
-            ultimo_erro = f"{provedor} retornou {resp.status_code}: {resp.text[:300]}"
+                    resumo = _sanitizar(_resumo_resposta(dados), chave)
+                    raise OpenRouterError(f"Resposta inesperada do {provedor}: {resumo}") from e
+            ultimo_erro = f"{provedor} retornou {resp.status_code}: {_sanitizar(resp.text, chave)[:300]}"
             if resp.status_code not in STATUS_RETENTAVEL:
                 break  # 401/400 etc. não adianta repetir
         if tentativa < TENTATIVAS - 1:

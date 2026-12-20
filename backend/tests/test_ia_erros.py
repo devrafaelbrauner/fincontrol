@@ -154,3 +154,108 @@ def test_todo_handler_de_openrouter_error_usa_falha_ia_com_chave_existente():
             ), f"handler da linha {h.lineno} não usa _falha_ia"
             chave = chamada.args[0]
             assert isinstance(chave, ast.Constant) and chave.value in ia._MENSAGENS_IA
+
+
+# ---------- sanitização na origem (openrouter.py) ----------
+
+CHAVE = "sk-or-v1-SEGREDOCHAVE123"
+
+
+class _Resposta:
+    def __init__(self, status, corpo=None, texto=""):
+        self.status_code = status
+        self._corpo = corpo
+        self.text = texto
+
+    def json(self):
+        return self._corpo
+
+
+@pytest.fixture
+def com_chave(monkeypatch):
+    monkeypatch.setattr(openrouter, "api_key", lambda _db: CHAVE)
+    monkeypatch.setattr(openrouter.time, "sleep", lambda *_: None)
+
+
+def _chamar_com(monkeypatch, post):
+    monkeypatch.setattr(openrouter.httpx, "post", post)
+    db = connect()
+    try:
+        with pytest.raises(openrouter.OpenRouterError) as erro:
+            openrouter.chamar(db, [{"role": "user", "content": "oi"}])
+    finally:
+        db.close()
+    return str(erro.value)
+
+
+def test_corpo_de_erro_do_provedor_perde_a_chave_e_mantem_o_detalhe(com_chave, monkeypatch):
+    texto = f"invalid key {CHAVE} SENTINELA-CORPO"
+    msg = _chamar_com(monkeypatch, lambda *_a, **_k: _Resposta(401, texto=texto))
+
+    assert "SEGREDOCHAVE123" not in msg
+    assert "SENTINELA-CORPO" in msg
+
+
+def test_erro_de_rede_perde_a_chave(com_chave, monkeypatch):
+    def cai(*_a, **_k):
+        raise openrouter.httpx.ConnectError(f"falhou com {CHAVE}")
+
+    msg = _chamar_com(monkeypatch, cai)
+
+    assert "SEGREDOCHAVE123" not in msg
+    assert "***" in msg
+
+
+def test_chave_exata_fora_do_formato_sk_tambem_e_redigida(monkeypatch):
+    monkeypatch.setattr(openrouter, "api_key", lambda _db: "token-sem-prefixo-ABCDEF")
+    monkeypatch.setattr(openrouter.time, "sleep", lambda *_: None)
+
+    msg = _chamar_com(monkeypatch, lambda *_a, **_k: _Resposta(400, texto="eco token-sem-prefixo-ABCDEF fim"))
+
+    assert "ABCDEF" not in msg
+    assert "***" in msg
+
+
+def test_resposta_200_sem_choices_nao_carrega_o_dicionario_inteiro(com_chave, monkeypatch):
+    dados = {"id": "x", "conteudo_privado": "DICIONARIO-SENTINELA", "error": {"message": "cota esgotada"}}
+    msg = _chamar_com(monkeypatch, lambda *_a, **_k: _Resposta(200, corpo=dados))
+
+    assert "DICIONARIO-SENTINELA" not in msg
+    assert "cota esgotada" in msg
+
+
+def test_resposta_200_sem_choices_nem_erro_resume_so_as_chaves_de_topo(com_chave, monkeypatch):
+    dados = {"outro": [{"message": {"content": "CONTEUDO-PRIVADO"}}]}
+    msg = _chamar_com(monkeypatch, lambda *_a, **_k: _Resposta(200, corpo=dados))
+
+    assert "CONTEUDO-PRIVADO" not in msg
+    assert "outro" in msg
+
+
+def test_extrair_json_nao_devolve_fragmento_de_chave_do_texto_do_modelo():
+    with pytest.raises(openrouter.OpenRouterError) as erro:
+        openrouter.extrair_json("nao e json sk-or-v1-OUTRACHAVE9 fim")
+
+    assert "OUTRACHAVE9" not in str(erro.value)
+
+
+def test_sem_chave_a_rota_devolve_texto_acionavel_e_loga(autenticado, monkeypatch, caplog):
+    monkeypatch.setattr(openrouter, "api_key", lambda _db: None)
+
+    with caplog.at_level(logging.WARNING, logger="uvicorn.error"):
+        r = autenticado.post("/api/ia/interpretar", json={"texto": "gastei 10 na padaria"})
+
+    assert r.status_code == 502
+    assert r.json()["detail"] == "Configure a chave de IA em Configurações."
+    assert "Chave de IA não configurada" in caplog.text
+
+
+def test_chave_nao_aparece_no_log_da_rota(autenticado, com_chave, monkeypatch, caplog):
+    monkeypatch.setattr(openrouter.httpx, "post", lambda *_a, **_k: _Resposta(401, texto=f"erro {CHAVE}"))
+
+    with caplog.at_level(logging.WARNING, logger="uvicorn.error"):
+        r = autenticado.post("/api/ia/interpretar", json={"texto": "gastei 10 na padaria"})
+
+    assert r.status_code == 502
+    assert "SEGREDOCHAVE123" not in r.text + caplog.text
+    assert "401" in caplog.text
