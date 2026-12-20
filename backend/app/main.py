@@ -14,8 +14,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from slowapi.errors import RateLimitExceeded
 
-from . import lembretes
-from .auth import COOKIE_SECURE, IS_PROD, MODO_DESKTOP, SECRET_KEY, SECRET_KEY_DEFAULT, limiter, require_auth
+from . import lembretes, segredos
+from .auth import COOKIE_SECURE, IS_PROD, MODO_DESKTOP, limiter, require_auth
 from .auth import router as auth_router
 from .db import connect, migrate
 from .desktop_guard import DesktopGuard, origens_desktop
@@ -29,14 +29,15 @@ _HEX64 = re.compile(r"[0-9a-fA-F]{64}")
 
 def _validar_desktop() -> None:
     """Modo desktop: sem segredos próprios e token de sessão, não sobe (fail closed)."""
+    snap = segredos.atual()
     problemas = []
-    if SECRET_KEY == SECRET_KEY_DEFAULT or len(SECRET_KEY) < 32:
+    if snap.secret_key == segredos.SECRET_KEY_DEFAULT or len(snap.secret_key) < 32:
         problemas.append("FINCONTROL_SECRET_KEY ausente, curta (<32) ou igual ao default")
-    if not os.environ.get("FINCONTROL_FERNET_KEY"):
+    if not snap.chave_fernet:
         problemas.append("FINCONTROL_FERNET_KEY ausente")
-    if not _HEX64.fullmatch(os.environ.get("FINCONTROL_DESKTOP_TOKEN", "")):
+    if not _HEX64.fullmatch(snap.token_desktop or ""):
         problemas.append("FINCONTROL_DESKTOP_TOKEN ausente ou fora de 64 hex")
-    porta = os.environ.get("FINCONTROL_PORTA", "")
+    porta = snap.porta_desktop or ""
     if not porta.isdigit() or not 1 <= int(porta) <= 65535:
         problemas.append("FINCONTROL_PORTA ausente ou fora de 1–65535")
     if problemas:
@@ -49,12 +50,13 @@ def _validar_ambiente() -> None:
     Sem isto, um .env incompleto sobe o app com um SECRET_KEY público (do repo),
     permitindo forjar JWTs válidos e burlar senha+2FA. Ver deploy/README.md.
     """
-    tem_fernet = bool(os.environ.get("FINCONTROL_FERNET_KEY"))
+    snap = segredos.atual()
+    tem_fernet = bool(snap.chave_fernet)
     if MODO_DESKTOP:
         _validar_desktop()
     if IS_PROD:
         problemas = []
-        if SECRET_KEY == SECRET_KEY_DEFAULT or len(SECRET_KEY) < 32:
+        if snap.secret_key == segredos.SECRET_KEY_DEFAULT or len(snap.secret_key) < 32:
             problemas.append("FINCONTROL_SECRET_KEY ausente, curta (<32) ou igual ao default")
         if not tem_fernet:
             problemas.append("FINCONTROL_FERNET_KEY ausente (obrigatória em produção)")
@@ -65,13 +67,14 @@ def _validar_ambiente() -> None:
                 "Configuração de produção inválida — corrija o backend/.env: "
                 + "; ".join(problemas)
             )
-    elif SECRET_KEY == SECRET_KEY_DEFAULT and not tem_fernet:
+    elif snap.secret_key == segredos.SECRET_KEY_DEFAULT and not tem_fernet:
         _log.warning(
             "Rodando com SECRET_KEY de desenvolvimento (público). OK para dev local; "
             "em produção defina FINCONTROL_ENV=production, FINCONTROL_SECRET_KEY e FINCONTROL_FERNET_KEY."
         )
 
 
+segredos.carregar()  # retrato dos segredos: sobrevive à limpeza do ambiente do desktop
 _validar_ambiente()  # valida os segredos ANTES de tocar no banco
 migrate()
 
