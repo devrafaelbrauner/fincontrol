@@ -13,6 +13,8 @@ usuário de sistema **`fincontrol`**, e todo git/pip/npm roda como ele (`sudo -u
   ESLint 10 exige 22.13 ou mais recente na linha 22), `git`,
   `sqlite3` (CLI, para backup),
   e **Caddy** instalado (https://caddyserver.com/docs/install).
+- **`age`** (obrigatório): `apt install age`. O backup é sempre cifrado e o
+  `deploy/preflight.sh check` recusa o deploy sem o binário e sem a chave pública (passo 4).
 - `rclone` se quiser backup offsite (recomendado): `apt install rclone` + `rclone config`.
 - Um subdomínio (ex. `fincontrol.seudominio.com`) com **registro A** apontando para o IP da VPS.
 - **Firewall**: `ufw allow OpenSSH && ufw allow 80,443/tcp && ufw enable`.
@@ -51,7 +53,13 @@ sudo -u fincontrol cp ../deploy/.env.example .env
 chmod 600 .env                            # contém SECRET_KEY e FERNET_KEY
 # Gere segredos fortes prontos para colar (SECRET_KEY + FERNET_KEY):
 /opt/fincontrol/deploy/preflight.sh gen
-nano .env    # FINCONTROL_ENV=production, SECRET_KEY, FERNET_KEY, COOKIE_SECURE=1
+# Chave do backup (age) — OBRIGATÓRIA. O preflight roda ANTES do `git pull` (deploy.sh) e
+# recusa o deploy sem FINCONTROL_BACKUP_PUBKEY válida no backend/.env da VPS. Gere o par
+# NUMA MÁQUINA SUA (não na VPS) e leve só a linha pública:
+#   age-keygen -o ~/.fincontrol-keys/backup.age     # imprime "Public key: age1..."
+# Cole essa linha em .env como FINCONTROL_BACKUP_PUBKEY=age1... (SEM aspas) e guarde a
+# chave PRIVADA fora da VPS: só a pública cifra, e restaurar exige a privada.
+nano .env    # FINCONTROL_ENV=production, SECRET_KEY, FERNET_KEY, COOKIE_SECURE=1, BACKUP_PUBKEY
 # PRÉ-DEPLOY desta versão (migration 024, `totp_secret_enc`):
 #  - FINCONTROL_ENV precisa estar definido (production): sem ele o backend recusa subir.
 #  - A semente do TOTP passa a ficar CIFRADA com a FINCONTROL_FERNET_KEY e o texto
@@ -65,7 +73,7 @@ nano .env    # FINCONTROL_ENV=production, SECRET_KEY, FERNET_KEY, COOKIE_SECURE=
 #  - Backups e `pre-migracao-*.db` anteriores a esta versão ainda guardam a semente do
 #    2FA em texto plano: guarde-os como sensíveis e apague os que não precisar.
 sudo -u fincontrol python3 -m venv .venv
-sudo -u fincontrol .venv/bin/pip install -r requirements.txt
+sudo -u fincontrol .venv/bin/pip install --require-hashes -r requirements.lock
 # Valide o .env antes de prosseguir (produção recusa subir com defaults):
 /opt/fincontrol/deploy/preflight.sh check
 
@@ -128,9 +136,24 @@ cp /opt/fincontrol/deploy/fincontrol-backup.{service,timer} /etc/systemd/system/
 systemctl daemon-reload && systemctl enable --now fincontrol-backup.timer
 # Offsite: configure o rclone (rclone config) e defina no backend/.env:
 #   FINCONTROL_BACKUP_REMOTE=b2:seu-bucket/fincontrol
-#   FINCONTROL_BACKUP_PUBKEY=age1...   # obrigatória com remoto: gere com age-keygen
+# (FINCONTROL_BACKUP_PUBKEY já foi definida no passo 4: é obrigatória em todo deploy.)
 /opt/fincontrol/deploy/backup.sh          # primeiro backup manual, valida o fluxo
+
+# TESTE OBRIGATÓRIO de backup + restore, ANTES do primeiro deploy.sh: um backup que nunca
+# foi restaurado não é backup. A chave PRIVADA nunca vai para a VPS: copie o `.age` mais
+# recente para a SUA máquina (onde está a privada) e restaure numa pasta temporária:
+ls -1d /var/backups/fincontrol/*/ | tail -1          # na VPS: pasta do último backup
+#   scp root@vps:/var/backups/fincontrol/<pasta>/fincontrol.db.age .
+age -d -i ~/.fincontrol-keys/backup.age -o /tmp/restore-teste.db fincontrol.db.age
+sqlite3 /tmp/restore-teste.db "PRAGMA integrity_check"    # precisa imprimir: ok
+rm -f /tmp/restore-teste.db
 ```
+
+> **Atenção — primeira atualização depois desta mudança:** o `preflight.sh check` roda
+> **antes** do `git pull` dentro do `deploy.sh`. Quem já tem uma VPS no ar precisa colocar
+> `FINCONTROL_BACKUP_PUBKEY` no `backend/.env` e instalar o `age` **antes** de rodar o
+> próximo `./deploy/deploy.sh`; sem isso o deploy aborta logo no início (sem `git pull`,
+> sem build, sem reiniciar nada), listando o que falta.
 
 Acesse `https://fincontrol.seudominio.com` — o Caddy emite o certificado automaticamente.
 
@@ -140,7 +163,9 @@ Acesse `https://fincontrol.seudominio.com` — o Caddy emite o certificado autom
 cd /opt/fincontrol && ./deploy/deploy.sh
 ```
 
-Valida o `.env`, faz `git pull` (como `fincontrol`), atualiza dependências, builda o
+Valida o `.env` (inclui a chave `age` do backup), faz `git pull` (como `fincontrol`),
+instala as dependências do backend **só com hashes verificados**
+(`pip install --require-hashes -r requirements.lock`, Python 3.12), builda o
 frontend, faz **backup do banco**, reinicia o backend (migrations rodam no startup),
 valida e recarrega o Caddy e testa o `/api/health`.
 
@@ -149,9 +174,11 @@ valida e recarrega o Caddy e testa o `/api/health`.
 - **Diário automático**: `fincontrol-backup.timer` (03h30) → `deploy/backup.sh`:
   `sqlite3 .backup` com timestamp + `integrity_check` + `uploads.tar.gz`, retenção
   local de 14 dias em `/var/backups/fincontrol`, e `rclone copy` para o offsite se
-  `FINCONTROL_BACKUP_REMOTE` estiver no `.env`. Com remoto, `FINCONTROL_BACKUP_PUBKEY`
-  (chave pública `age`) é **obrigatória**: só o snapshot cifrado (`.age`) sobe; sem a
-  chave o script faz o backup local, recusa o envio e sai com erro (nunca envia em claro).
+  `FINCONTROL_BACKUP_REMOTE` estiver no `.env`. `FINCONTROL_BACKUP_PUBKEY` (chave pública
+  `age`) é **obrigatória** em todo deploy (o `preflight.sh check` a exige): só o snapshot
+  cifrado (`.age`) sobe; sem a chave o script faz o backup local, recusa o envio e sai com
+  erro (nunca envia em claro). A chave se gera com `age-keygen` (só a pública fica na
+  VPS). Para restaurar, `age -d -i <chave-privada> -o <saida> <arquivo>.age`.
 - **Restauração** (testar 1x/trimestre): `systemctl stop fincontrol`, copiar o
   `fincontrol.db` do backup para `$FINCONTROL_DATA`, extrair `uploads.tar.gz` no
   mesmo lugar, `systemctl start fincontrol`. Restaurar o banco restaura o TOTP

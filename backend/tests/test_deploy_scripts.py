@@ -244,6 +244,21 @@ def test_preflight_sem_age_e_pubkey_invalida_mostra_as_duas_mensagens(tmp_path):
     assert re.search(r"binário `?age`?|\bage\b não", r.stderr), r.stderr
 
 
+def test_env_example_traz_a_pubkey_como_placeholder_invalido():
+    """A linha obrigatória existe e ativa, mas o exemplo nunca vira chave válida."""
+    ativas = [
+        linha
+        for linha in ENV_EXAMPLE.read_text().splitlines()
+        if linha.startswith(f"{LINHA_PUBKEY}=")
+    ]
+    assert len(ativas) == 1, "deploy/.env.example precisa de uma linha ativa FINCONTROL_BACKUP_PUBKEY="
+    valor = ativas[0].split("=", 1)[1]
+    assert not re.fullmatch(r"age1[0-9a-z]+", valor), (
+        "o exemplo de FINCONTROL_BACKUP_PUBKEY não pode ser uma chave válida: "
+        "quem copiar o .env.example sem trocar a chave passaria no preflight"
+    )
+
+
 # ── SEC-08: a VPS só instala dependências verificadas por hash ───────────────
 
 
