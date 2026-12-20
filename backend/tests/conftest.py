@@ -6,8 +6,10 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ))
 
-# O ambiente precisa estar pronto ANTES de importar app.main: ele valida os
-# segredos e roda as migrations no import.
+# O ambiente precisa estar pronto ANTES de importar app.main (ele lê FINCONTROL_DATA,
+# FINCONTROL_ENV e FINCONTROL_MODO no import). O import é puro: quem valida os
+# segredos e roda as migrations é inicializar(), chamado logo abaixo uma vez; o
+# lifespan de cada TestClient o chama de novo e ele não repete o trabalho.
 os.environ["FINCONTROL_DATA"] = tempfile.mkdtemp(prefix="fincontrol-testes-")
 os.environ["FINCONTROL_SECRET_KEY"] = "chave-de-teste-" + "0" * 40
 os.environ.pop("FINCONTROL_ENV", None)  # os testes rodam no modo dev
@@ -18,7 +20,10 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app import auth  # noqa: E402
 from app.db import connect  # noqa: E402
+from app.inicializacao import inicializar  # noqa: E402
 from app.main import app  # noqa: E402
+
+inicializar()  # escopo de módulo: banco_limpo (autouse) e helpers usam connect() antes de qualquer TestClient
 
 SENHA = "segredo-de-teste-123"
 

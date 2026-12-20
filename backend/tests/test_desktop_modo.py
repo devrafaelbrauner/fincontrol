@@ -167,7 +167,8 @@ def test_modo_desktop_sem_segredos_nao_sobe(tmp_path, chave, valor):
         del env[chave]
     else:
         env[chave] = valor
-    r = subprocess.run([sys.executable, "-c", "import app.main"], cwd=BACKEND, env=env, capture_output=True, timeout=60)
+    comando = "from app.main import app; from app.inicializacao import inicializar; inicializar()"
+    r = subprocess.run([sys.executable, "-c", comando], cwd=BACKEND, env=env, capture_output=True, timeout=60)
     assert r.returncode != 0
     assert b"modo desktop" in r.stderr and chave.encode() in r.stderr
     assert not (tmp_path / "app-data" / "fincontrol.db").exists()  # falhou antes do migrate()
