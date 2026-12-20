@@ -148,8 +148,9 @@ antes da 5, H6 na 6.
     rate limit;
   - [x] segredos fora do `os.environ` depois do import do app (`cripto.py` lê a
     chave Fernet uma vez);
-  - [x] prontidão por nonce/HMAC: `/api/health` devolve `HMAC-SHA256(token, nonce)`
-    e a casca (`sidecar.rs`) confere a prova sem mandar o token;
+  - [x] prontidão por nonce/HMAC: `/api/health` devolve a prova e a casca
+    (`sidecar.rs`) a confere sem mandar o token (hoje `HMAC-SHA256(token, "{porta}:{nonce}")`;
+    a forma inicial, só do nonce, foi substituída na fase 6);
   - [x] smoke da CI e `test_desktop_boot` com token (200), sem token (401) e prova;
   - [x] app-data, logs e credenciais `backend_*` dos smokes das etapas 2 e 3a apagados no PC
     (`%APPDATA%`/`%LOCALAPPDATA%\com.rafaelbrauner.fincontrol`, `cmdkey /delete`).
@@ -299,3 +300,10 @@ Cada PR abaixo foi aberto por um implementador, revisado por revisor novo (appse
 - [ ] **IF-MATCH-428** tornar o header `If-Match` obrigatório (428 quando ausente), tela a tela; hoje é opcional por contrato (`backend/tests/test_concorrencia.py::test_sem_cabecalho_continua_passando`).
 - [ ] **FASE2-ACHADOS** seguem no backlog da fase 2: analisar sem `MAX_LINHAS`, `DTSTAMP`, OFX.
 - [ ] **ROTAS-COLECAO** a varredura de `test_if_match_rotas.py` só classifica POST com parâmetro de caminho; um POST de coleção que atualize linha versionada (como `lote` e `categorizar-lote`) precisa ser listado à mão em `EXCECOES` ou ganhar `If-Match`.
+
+# TAREFAS — fase 6 (cadeia de deploy, release e sidecar)
+
+- [ ] **NPM-MIN-RELEASE-AGE** o `min-release-age=7` de `frontend/.npmrc` é ignorado pelo npm 10 da CI (Node 22); lá só o lockfile segura a cadeia. Fora do escopo da fase 6; resolver subindo o npm da CI (≥ 11.10) ou aceitando que a chave só vale no ambiente do dono.
+- [ ] **DEPENDABOT-PIP-LOCKS** um PR do Dependabot em pip só atualiza `backend/requirements*.txt`; é preciso regenerar `requirements.lock` e `requirements-dev.lock` com `uv pip compile --universal --python-version 3.12 --generate-hashes` (o passo "Locks em dia" de `testes.yml` reprova o PR até lá).
+- [ ] **ACTIONLINT-WHEELS-ANDROID** exceção conhecida de lint: `actionlint` acusa `.github/workflows/wheels-android.yml:93` SC2035 (info). Achado pré-existente (vermelho em HEAD) e fora do escopo da fase 6; por isso a bateria da fase roda `actionlint` só em `release.yml`, `testes.yml` e `security.yml`.
+- [ ] **SEC-12-VALIDACAO-HUMANA** (humano) o handshake `{porta}:{nonce}` e o bind exclusivo no Windows só se provam numa tag: empurrar uma pré-release `vX.Y.Z-rc.N` e conferir o job `build` (windows-latest). O APK `local` precisa ser regerado (`bash frontend/scripts/apk-local.sh debug`), instalado e aberto: o estado deve chegar a `pronto`. Desktop e APK `local` saem juntos.

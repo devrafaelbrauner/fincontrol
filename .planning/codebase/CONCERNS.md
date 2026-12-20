@@ -158,10 +158,11 @@ Itens "Pendentes conhecidos" repetem o que já está registrado em `MELHORIAS.md
 - Risk: todo pedido vem de `127.0.0.1`, então os tetos por IP (`slowapi`, `get_remote_address` em `backend/app/auth.py`) valem para o app inteiro. `proxy_headers=False` em `backend/app/desktop.py` evita spoof por `X-Forwarded-For`.
 - Recommendations: aceitável hoje (um usuário); rever se algum teto atrapalhar o uso normal.
 
-**Windows: porta do sidecar sem `SO_EXCLUSIVEADDRUSE`:**
-- Risk: um processo do mesmo usuário poderia sequestrar a porta com `SO_REUSEADDR`; a prova HMAC do `/api/health` não amarra a porta; o health sem nonce responde 200 sem token.
-- Files: `backend/app/desktop.py` (`uvicorn.run`), `backend/app/desktop_guard.py`, `frontend/src-tauri/src/sidecar.rs`
-- Recommendations: socket pré-ligado e exclusivo passado a `Server.run(sockets=[s])`; mensagem da prova = `"{porta}:{nonce}"`.
+**Windows: porta do sidecar sem `SO_EXCLUSIVEADDRUSE` — Mitigado na fase 6:**
+- Risk (original): um processo do mesmo usuário poderia sequestrar a porta com `SO_REUSEADDR`; a prova HMAC do `/api/health` não amarrava a porta; o health sem nonce responde 200 sem token.
+- Mitigado na fase 6: `criar_socket` (`backend/app/desktop.py`) liga a porta com `SO_EXCLUSIVEADDRUSE` no Windows e entrega o socket ao `Server.run(sockets=[...])`; a prova passou a ser `HMAC-SHA256(token, "{porta}:{nonce}")`, verificada por `sidecar.rs`, `RuntimeBackend.kt` e o smoke do `release.yml`. A prova do bind exclusivo real no Windows só roda numa tag `vX.Y.Z-rc.N`.
+- Risco residual: a janela entre a escolha da porta (Rust) e o bind do Python (outro processo pode ocupar a porta e o sidecar sai com código 4; a casca tenta de novo com porta nova); transferir o socket já ligado do Rust para o sidecar fica como decisão deferida.
+- Files: `backend/app/desktop.py` (`criar_socket`), `backend/app/desktop_guard.py`, `frontend/src-tauri/src/sidecar.rs`
 
 ## Performance Bottlenecks
 

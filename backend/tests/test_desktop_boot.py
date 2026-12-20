@@ -1,7 +1,7 @@
 """Boot do backend embutido no app desktop (`python -m app.desktop`, do código-fonte).
 
 Exercita o contrato com a casca Rust: segredos numa linha JSON no stdin, bind só em
-127.0.0.1, `/api/health` pronto (e a prova HMAC do nonce), 401 sem o token local e 200
+127.0.0.1, `/api/health` pronto (e a prova HMAC de `{porta}:{nonce}`), 401 sem o token local e 200
 com ele, EOF no stdin encerrando o processo, segredos fora da saída e do app-data, e a
 cópia do banco antes de migração pendente (guarda 5).
 O executável congelado (PyInstaller) passa pelo mesmo smoke na CI (release.yml).

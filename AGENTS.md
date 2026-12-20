@@ -42,7 +42,8 @@ App pessoal de finanças (single-user, UI e domínio em pt-BR): contas fixas, va
 - iOS: deployment target iOS 15 (`frontend/ios/App/CapApp-SPM/Package.swift`).
 - pip (backend) - direct deps in `backend/requirements.txt`; fully pinned + hashed locks `backend/requirements.lock` and `backend/requirements-dev.lock` (generated with `uv pip compile --universal --python-version 3.12 --generate-hashes`; CI installs with `pip install --require-hashes`). Android lock: `backend/requirements-android.txt` (`==` pins, Python 3.13).
 - npm (frontend) - `frontend/package-lock.json` present; CI runs `npm ci --ignore-scripts`. `frontend/.npmrc` sets `min-release-age=7` (supply-chain delay).
-- Cargo (Tauri shell) - `frontend/src-tauri/Cargo.lock` present; CI runs `cargo test --locked`.
+- Cargo (Tauri shell) - `frontend/src-tauri/Cargo.lock` present; CI runs `cargo test --locked` and `release.yml` runs `tauri build ... -- --locked`, so the lock must carry the current version (mirrored by `scripts/versao.sh`).
+- Dependabot (`.github/dependabot.yml`) opens weekly grouped PRs for GitHub Actions, cargo, npm and pip. A pip PR only touches `requirements*.txt`: regenerate both `.lock` files before it can pass CI.
 - Gradle wrapper (`frontend/android/gradlew`), Swift Package Manager (`frontend/ios/App/CapApp-SPM/Package.swift`), XcodeGen for the legacy macOS wrapper (`macos/project.yml`).
 
 ## Frameworks
@@ -95,6 +96,7 @@ App pessoal de finanças (single-user, UI e domínio em pt-BR): contas fixas, va
 - Storage: `DATA` (SQLite + `uploads/`, default `backend/data/`).
 - Optional: `CORS_ORIGINS`, `WEBAUTHN_RP_ID`, `WEBAUTHN_ORIGIN`, `VAPID_PUBLIC`, `VAPID_PRIVATE`, `VAPID_SUBJECT`, `LEMBRETE_HORA`, `AGENDADOR`.
 - Desktop/Android embedded modes: `MODO` (`desktop`|`android`), `PORTA`, `DESKTOP_TOKEN`, `DESKTOP_DEV` (secrets arrive via stdin/JSON, then are stripped from `os.environ`; `backend/app/desktop.py`, `backend/app/android.py`).
+- VPS backup/deploy: `FINCONTROL_BACKUP_PUBKEY` (age public key, unquoted, in `backend/.env`) is required by `deploy/preflight.sh check` before every deploy; see `deploy/README.md`.
 - Backup: `BACKUP_DIR`, `BACKUP_REMOTE`, `BACKUP_DIAS`, `BACKUP_PUBKEY`.
 - Caddy variables live in `/etc/fincontrol/caddy.env` (`FINCONTROL_DOMAIN`, `FINCONTROL_FRONTEND_DIST`, `FINCONTROL_ACME_EMAIL`), not in the backend `.env`.
 - `VITE_API_BASE` - API origin baked into native builds (`frontend/.env.native.example`, validated by `frontend/scripts/checar-api-base.mjs`). Empty for web (same-origin).
@@ -104,7 +106,7 @@ App pessoal de finanças (single-user, UI e domínio em pt-BR): contas fixas, va
 - `frontend/vite.config.ts`, `frontend/tsconfig.json`, `frontend/capacitor.config.ts`, `frontend/src-tauri/tauri.conf.json`, `frontend/src-tauri/Cargo.toml`, `frontend/src-tauri/capabilities/default.json`
 - `frontend/android/build.gradle`, `frontend/android/app/build.gradle`, `frontend/android/gradle.properties` (`fincontrolVersionCode=6`, bumped per distributed APK)
 - `backend/desktop.spec`, `macos/project.yml`
-- Version mirrors kept in sync by `scripts/versao.sh` and asserted by `backend/tests/test_versao.py`: `VERSION`, `frontend/package.json`, `frontend/src-tauri/Cargo.toml`, Xcode `MARKETING_VERSION`.
+- Version mirrors kept in sync by `scripts/versao.sh` and asserted by `backend/tests/test_versao.py`: `VERSION`, `frontend/package.json`, `frontend/src-tauri/Cargo.toml`, `frontend/src-tauri/Cargo.lock` (its absence breaks `tauri build --locked`), Xcode `MARKETING_VERSION`.
 - Security headers/CSP: `deploy/Caddyfile` mirrored in `frontend/src-tauri/tauri.conf.json`; inline-script hash maintained by `deploy/csp-hash.sh`.
 - Secret scanning config: `.gitleaks.toml` (allowlists only the public Tauri updater minisign key ID).
 
@@ -114,7 +116,7 @@ App pessoal de finanças (single-user, UI e domínio em pt-BR): contas fixas, va
 - Node ^20.19, ^22.13 or >=24 (`cd frontend && npm install && npm run dev`, port 5173, proxy to uvicorn on 8000).
 - Rust stable + Tauri prerequisites for desktop; Xcode for iOS; Android Studio / JDK 21 + `python3.13` on PATH for the Android `local` flavor.
 - Initial user bootstrap: `python -m app.setup_user` (password + TOTP; with `FINCONTROL_ENV=dev` in development).
-- Linux VPS (Debian/Ubuntu): Caddy → uvicorn on `127.0.0.1:8000` → SQLite + uploads on disk, systemd service user `fincontrol`, code in `/opt/fincontrol`. Deploy with `deploy/deploy.sh` (run as root).
+- Linux VPS (Debian/Ubuntu): Caddy → uvicorn on `127.0.0.1:8000` → SQLite + uploads on disk, systemd service user `fincontrol`, code in `/opt/fincontrol`. Deploy with `deploy/deploy.sh` (run as root): `deploy/preflight.sh check` runs before `git pull` and refuses to continue without a valid `FINCONTROL_BACKUP_PUBKEY` and the `age` binary; dependencies install with `pip install --require-hashes -r requirements.lock`.
 - Desktop distribution: signed Tauri bundles (macOS `aarch64-apple-darwin` `.dmg` + `.app.tar.gz`; Windows `.msi`/NSIS) published to the GitHub repo `devrafaelbrauner/fincontrol-releases` by `.github/workflows/release.yml` on `v*` tags.
 - Android: APK flavors `nuvem` (arm64-v8a, talks to the VPS, release-signed with a local keystore) and `local` (embedded Python backend, `applicationIdSuffix ".local"`, debug-signed); iOS via Xcode from Capacitor. App id: `com.rafaelbrauner.fincontrol`.
 
@@ -193,6 +195,8 @@ App pessoal de finanças (single-user, UI e domínio em pt-BR): contas fixas, va
 - Backend: standard `logging` with the `"uvicorn.error"` logger (`_log.warning/info/exception`), `%`-style lazy args (`_log.warning("... (%r); usando 8h.", bruto)`). `print` only in CLI scripts (`backend/app/setup_user.py`, `gerar_vapid.py`).
 - Frontend: no logging framework; `console.warn` only for non-fatal cleanup failures (`frontend/src/sessao.ts`). Do not add `console.log`.
 - Never log secrets, tokens, passwords or Fernet keys. Desktop/Android sidecar secrets travel over stdin only and are asserted absent from output/`os.environ` in `backend/tests/test_desktop_boot.py` and `test_android_boot.py`.
+- Local-mode readiness proof is `HMAC-SHA256(token, "{porta}:{nonce}")` on `/api/health`. The same message is built in four places that must change together: `backend/app/desktop_guard.py` (`prova_de`), `frontend/src-tauri/src/sidecar.rs`, `RuntimeBackend.kt` (APK `local`) and the smoke in `.github/workflows/release.yml`; `backend/tests/test_prova_porta_nonce.py` cross-checks them. Desktop and the `local` APK must be rebuilt together.
+- Desktop sidecar socket: `criar_socket` in `backend/app/desktop.py` pre-binds 127.0.0.1 (`SO_EXCLUSIVEADDRUSE` on Windows, `SO_REUSEADDR` elsewhere) and hands it to `Server.run(sockets=[...])`; a busy port exits with code 4 before any database or secret is touched.
 
 ## Comments
 
@@ -225,8 +229,9 @@ App pessoal de finanças (single-user, UI e domínio em pt-BR): contas fixas, va
 
 ## Versioning & Release Hygiene
 
-- Single source of truth: `VERSION` at the repo root. Mirrors (`frontend/package.json`, Xcode `MARKETING_VERSION`, `frontend/src-tauri/Cargo.toml`, `CHANGELOG.md`) are checked by `backend/tests/test_versao.py`. Bump only with `scripts/versao.sh` (`patch|minor|major|X.Y.Z|sincronizar`).
+- Single source of truth: `VERSION` at the repo root. Mirrors (`frontend/package.json`, Xcode `MARKETING_VERSION`, `frontend/src-tauri/Cargo.toml`, `frontend/src-tauri/Cargo.lock`, `CHANGELOG.md`) are checked by `backend/tests/test_versao.py`. Bump only with `scripts/versao.sh` (`patch|minor|major|X.Y.Z|sincronizar`).
 - `CHANGELOG.md` is updated by hand before tagging; the script does not commit or tag.
+- Release/deploy chain tests: `backend/tests/test_deploy_scripts.py` (preflight, deploy lock), `test_cadeia_release.py` (dependabot, signing-key scope), `test_release_versao.py` (`--locked`, tag guard, `versao.sh` with `Cargo.lock`), `test_prova_porta_nonce.py` (proof across Python/Rust/Kotlin/smoke) and `frontend/scripts/latest-json.test.mjs` (`latest.json`: duplicated platform fails, MSI preferred over NSIS).
 - Dependency pins: `backend/requirements.txt` / `requirements-dev.txt` hold minimum ranges; `requirements.lock` / `requirements-dev.lock` are hash-pinned (`uv pip compile --universal --python-version 3.12 --generate-hashes`). CI fails if locks are stale. CI installs with `pip install --require-hashes -r requirements-dev.lock`.
 - GitHub Actions are pinned by commit SHA with a version comment (`.github/workflows/*.yml`); keep that pattern.
 
@@ -261,7 +266,7 @@ App pessoal de finanças (single-user, UI e domínio em pt-BR): contas fixas, va
 | Calendar feed | `.ics` generation | `backend/app/ics.py` |
 | Desktop sidecar entry | Reads secrets from stdin, pre-migration backup, uvicorn on 127.0.0.1 | `backend/app/desktop.py` |
 | Android embedded entry | Chaquopy entry, free-port bind, quick_check, pre-migration backup | `backend/app/android.py` |
-| Local-mode guard | Host/Origin/token (HMAC health proof) ASGI guard | `backend/app/desktop_guard.py` |
+| Local-mode guard | Host/Origin/token (HMAC `{porta}:{nonce}` health proof) ASGI guard | `backend/app/desktop_guard.py` |
 | Frontend shell | Boot sequencing per platform, lock screen, router mount | `frontend/src/main.tsx` |
 | Frontend layout/routes | Hub layout, route table, error boundary | `frontend/src/App.tsx` |
 | API client | Fetch wrapper, auth refresh, offline cache + queue, money helpers | `frontend/src/api.ts` |

@@ -148,8 +148,9 @@ cd frontend && npm test                   # vitest
 
 O número vive em [`VERSION`](VERSION), na raiz, e é a **única fonte**. Todo o
 resto é espelho: `frontend/package.json` (de onde o Gradle tira o `versionName`
-do APK), o `MARKETING_VERSION` do projeto Xcode e o `FastAPI(version=...)`, que
-lê o arquivo em tempo de execução. `backend/tests/test_versao.py` falha se algum
+do APK), o `MARKETING_VERSION` do projeto Xcode, o `Cargo.toml` **e o `Cargo.lock`** da
+casca Tauri (o `tauri build --locked` quebra se o lock ficar na versão antiga) e o
+`FastAPI(version=...)`, que lê o arquivo em tempo de execução. `backend/tests/test_versao.py` falha se algum
 deles divergir — foi assim que se descobriu que o iOS dizia `1.0` enquanto o
 resto dizia `0.1.0`.
 
@@ -190,6 +191,19 @@ git push && git push origin v1.1.0
 
 A tag é anotada (`-a`), não leve: ela carrega autor e data, aparece em
 `git describe` e é o que o GitHub usa para montar a release.
+
+#### Validar o release antes de uma tag pública (`-rc`)
+
+O smoke do executável do backend no Windows (prova HMAC de `{porta}:{nonce}`, 401/200
+e o 2º bind recusado na porta do sidecar) e o handshake novo só rodam numa tag, no
+`release.yml`. Para validá-los antes de uma versão pública, empurre uma tag de
+pré-release `vX.Y.Z-rc.N` (por exemplo `v1.2.3-rc.1`): o job `guarda` compara só o
+número base (`X.Y.Z`) com o `VERSION`, e a release sai marcada como pré-release.
+Confira o job `build` do `windows-latest` antes de tagar a versão final.
+
+Desktop e APK `local` falam o mesmo protocolo de prontidão: regere os dois juntos
+(`bash frontend/scripts/apk-local.sh debug` para o APK) e abra o APK num aparelho; o
+estado deve chegar a `pronto`.
 
 ## Fases
 
