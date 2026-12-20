@@ -283,3 +283,19 @@ def test_regenerar_invalida_o_token_antigo(autenticado, publico):
     assert novo != antigo
     assert publico.get(antigo).status_code == 404
     assert publico.get(novo).status_code == 200
+
+
+MENSAGEM_429 = "Muitas tentativas. Aguarde um minuto e tente de novo."
+
+
+def test_feed_publico_acima_do_limite_vira_429(publico, limiter_ligado):
+    """10/minuto por IP; o 404 de token errado também conta (é o que um chute de token produz)."""
+    for i in range(10):
+        r = publico.get("/calendar/token-inexistente.ics")
+        assert r.status_code == 404, f"chamada {i + 1}: {r.status_code}"
+
+    r = publico.get("/calendar/token-inexistente.ics")
+
+    assert r.status_code == 429
+    assert r.json() == {"detail": MENSAGEM_429}
+    assert r.headers["Retry-After"] == "60"
