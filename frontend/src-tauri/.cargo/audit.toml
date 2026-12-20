@@ -6,16 +6,6 @@
 
 [advisories]
 ignore = [
-    # cookie 0.18.2: nonces de cookies *private* podem se repetir após fork. É dependência
-    # transitiva do tauri/wry; o app não usa cookies privados nem faz fork. Corrigido em
-    # cookie >= 0.18.3: `cargo update -p cookie` remove esta exceção.
-    "RUSTSEC-2026-0594",
-
-    # url 2.5.8: estouro de pilha em `Url::origin()` com `blob:` aninhado. O código do app
-    # (src/) não usa a crate url; ela chega pelo reqwest do updater e pelo tauri, com URLs
-    # fixas do próprio app. Corrigido em url >= 2.5.9: `cargo update -p url` remove a exceção.
-    "RUSTSEC-2026-0592",
-
     # zip 4.6.1 (vem só do tauri-plugin-updater 2.11.0, sem versão do plugin que suba a
     # crate): falhas de `ZipArchive::extract`/`ZipStreamReader` com zips maliciosos (bits
     # SUID/SGID, symlinks, AES sem autenticação, nomes locais diferentes do diretório
