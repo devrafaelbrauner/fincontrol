@@ -33,8 +33,12 @@ import kotlin.system.exitProcess
  * Uma vez por processo (o `FinControlApp` chama num executor, antes do WebView): sorteia o
  * token (64 hex), lê os segredos do `CofreBackend`, sobe o Python e chama
  * `app.android.iniciar`, que faz o bind em 127.0.0.1:0 e devolve a porta. Só fica `pronto`
- * depois de o `/api/health` devolver a prova HMAC do nonce com esse token, por socket cru
- * (`sidecar.rs:555-590`): quem responde na porta conhece o token sem ele trafegar. Estados e
+ * depois de o `/api/health` devolver a prova HMAC-SHA256(token, `$porta:$nonce`) com esse token,
+ * por socket cru (mesma mensagem do `sidecar.rs`, de `desktop_guard.py` e do smoke do
+ * `release.yml`; a porta amarra a prova a esta instância, SEC-12): quem responde na porta
+ * conhece o token sem ele trafegar. Vetor de referência (porta 52431, token `0123456789abcdef`
+ * repetido 4x, nonce `00112233445566778899aabbccddeeff`):
+ * `be025e558651c4f9c94463ee9b219f1a056f6756fbd65d32889c8af80dfb9a5e`. Estados e
  * payload são os do Tauri (`sidecar.rs:42-50`) para a `TelaBackend` servir igual:
  * `iniciando`, `pronto` e `falhou` com um motivo legível. Token e porta valem o processo;
  * reiniciar é relançar o processo (o `app.main` não se importa duas vezes), o que também traz
@@ -195,7 +199,10 @@ internal object RuntimeBackend {
         }
     }
 
-    /** `GET /api/health` com nonce novo: pronto só com 200, `ok` e prova = HMAC-SHA256(token, nonce). */
+    /**
+     * `GET /api/health` com nonce novo: pronto só com 200, `ok` e prova = HMAC-SHA256(token,
+     * `$porta:$nonce`). Sem a porta na mensagem a guarda atual (SEC-12) nunca bateria.
+     */
     private fun saudavel(porta: Int): Boolean {
         val nonce = hex(ByteArray(16).also(aleatorio::nextBytes))
         // nosemgrep: kotlin.lang.security.unencrypted-socket.unencrypted-socket — loopback (127.0.0.1); trafegam só o nonce e a prova HMAC, nunca o token
@@ -217,7 +224,7 @@ internal object RuntimeBackend {
         if (!corpo.optBoolean("ok", false)) return false
         val mac = Mac.getInstance("HmacSHA256")
         mac.init(SecretKeySpec(token.toByteArray(Charsets.UTF_8), "HmacSHA256"))
-        val esperada = hex(mac.doFinal(nonce.toByteArray(Charsets.UTF_8)))
+        val esperada = hex(mac.doFinal("$porta:$nonce".toByteArray(Charsets.UTF_8)))
         return MessageDigest.isEqual(
             corpo.optString("prova", "").toByteArray(Charsets.UTF_8),
             esperada.toByteArray(Charsets.UTF_8),

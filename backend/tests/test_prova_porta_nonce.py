@@ -67,3 +67,34 @@ def test_rust_assinatura_leva_a_porta() -> None:
     assert re.search(r"fn prova_valida\(token: &str, porta: u16, nonce: &str, prova: &str\)", fonte)
     assert re.search(r"fn resposta_valida\(corpo: &str, token: &str, porta: u16, nonce: &str\)", fonte)
     assert "resposta_valida(corpo, token, porta, &nonce)" in fonte
+
+
+KOTLIN_LOCAL = (
+    RAIZ_REPO
+    / "frontend"
+    / "android"
+    / "app"
+    / "src"
+    / "local"
+    / "java"
+    / "com"
+    / "rafaelbrauner"
+    / "fincontrol"
+    / "RuntimeBackend.kt"
+)
+
+
+def test_kotlin_calcula_a_prova_sobre_porta_dois_pontos_nonce() -> None:
+    fonte = KOTLIN_LOCAL.read_text(encoding="utf-8")
+    assert fonte.count('mac.doFinal("$porta:$nonce".toByteArray(Charsets.UTF_8))') == 1
+    # a fórmula antiga (HMAC só do nonce) não pode sobrar
+    assert "doFinal(nonce.toByteArray" not in fonte
+
+
+def test_kotlin_documenta_a_mensagem_canonica() -> None:
+    fonte = KOTLIN_LOCAL.read_text(encoding="utf-8")
+    assert "HMAC-SHA256(token, nonce)" not in fonte
+    assert "prova HMAC do nonce" not in fonte
+    assert fonte.count("$porta:$nonce") >= 2  # o cálculo e a documentação
+    # vetor de referência no comentário, igual ao que o Python calcula
+    assert prova_de(TOKEN, NONCE, 52431) in fonte
