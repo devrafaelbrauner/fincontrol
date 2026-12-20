@@ -87,6 +87,29 @@ describe("fila de escritas sobre IndexedDB", () => {
   });
 });
 
+// Cada operação de ArmazemIndexedDB abre a PRÓPRIA conexão: 10 chamadas
+// concorrentes são 10 conexões independentes disputando o id, como várias abas.
+describe("fila sobre IndexedDB: id atômico (BUG-01)", () => {
+  it("enfileiras concorrentes nunca devolvem o mesmo id nem perdem escrita", async () => {
+    const paths = Array.from({ length: 10 }, (_, i) => `/variaveis/${i}`);
+    const itens = await Promise.all(paths.map((path) => enfileirar({ method: "PATCH", path })));
+    expect(new Set(itens.map((i) => i.id)).size).toBe(10);
+    const fila = await listarFila();
+    expect(fila).toHaveLength(10);
+    expect(fila.map((i) => i.path).sort()).toEqual([...paths].sort());
+    const ids = fila.map((i) => i.id);
+    expect(ids).toEqual([...ids].sort((a, b) => a - b));
+  });
+
+  it("id de item removido nunca é reaproveitado", async () => {
+    const a = await enfileirar({ method: "PATCH", path: "/variaveis/1" });
+    const b = await enfileirar({ method: "PATCH", path: "/variaveis/2" });
+    await removerItem(Math.max(a.id, b.id));
+    const c = await enfileirar({ method: "PATCH", path: "/variaveis/3" });
+    expect(c.id).toBeGreaterThan(Math.max(a.id, b.id));
+  });
+});
+
 /** Cria o banco exatamente como a v1 (a de produção até aqui) criava. */
 function abrirV1(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {

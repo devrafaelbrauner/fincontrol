@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { _definirArmazemParaTeste, armazemMemoria } from "./banco";
 import { guardarGet, lerGet, limparCache } from "./cache";
 import {
-  aProcessar, conflitos, enfileirar, listarFila, marcarConflito, pendentes, reativarSemIfMatch,
+  aProcessar, conflitos, enfileirar, limparFila, listarFila, marcarConflito, pendentes, reativarSemIfMatch,
+  removerItem,
 } from "./fila";
 import { drenarFila, type RespostaFila } from "./sincronizador";
 import { aplicarEmSnapshot, aplicarOtimista, localizarRecurso } from "./otimista";
@@ -31,6 +32,35 @@ describe("fila de escritas", () => {
     const [depois] = await listarFila();
     expect(depois.status).toBe("pendente");
     expect(depois.ifMatch).toBeNull();
+  });
+});
+
+describe("fila: id atômico (BUG-01)", () => {
+  it("enfileiras concorrentes nunca devolvem o mesmo id nem perdem escrita", async () => {
+    const paths = Array.from({ length: 10 }, (_, i) => `/variaveis/${i}`);
+    const itens = await Promise.all(paths.map((path) => enfileirar({ method: "PATCH", path })));
+    expect(new Set(itens.map((i) => i.id)).size).toBe(10);
+    const fila = await listarFila();
+    expect(fila).toHaveLength(10);
+    expect(fila.map((i) => i.path).sort()).toEqual([...paths].sort());
+    const ids = fila.map((i) => i.id);
+    expect(ids).toEqual([...ids].sort((a, b) => a - b));
+  });
+
+  it("id de item removido nunca é reaproveitado", async () => {
+    const a = await enfileirar({ method: "PATCH", path: "/variaveis/1" });
+    const b = await enfileirar({ method: "PATCH", path: "/variaveis/2" });
+    await removerItem(Math.max(a.id, b.id));
+    const c = await enfileirar({ method: "PATCH", path: "/variaveis/3" });
+    expect(c.id).toBeGreaterThan(Math.max(a.id, b.id));
+  });
+
+  it("limparFila não reinicia o gerador de ids", async () => {
+    await enfileirar({ method: "PATCH", path: "/variaveis/1" });
+    await enfileirar({ method: "PATCH", path: "/variaveis/2" });
+    await limparFila();
+    const c = await enfileirar({ method: "PATCH", path: "/variaveis/3" });
+    expect(c.id).toBeGreaterThan(2);
   });
 });
 
