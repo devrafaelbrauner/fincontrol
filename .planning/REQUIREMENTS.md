@@ -35,10 +35,10 @@ Marco "Endurecimento": sem features novas. Cada item vem do `CONCERNS.md` ou do 
 
 ### Tech Debt
 
-- [ ] **DEBT-01**: `import app.main` não migra o banco nem lê segredos; `migrate()` e a validação de ambiente rodam em `lifespan` ou `criar_app()`, e `desktop.py` e `android.py` chamam essa função explicitamente
-- [ ] **DEBT-02**: `test_desktop_modo.py` testa comportamento em vez de `inspect.getsource`
-- [ ] **DEBT-03**: Todos os PATCH que montam `UPDATE ... SET` usam lista de colunas permitidas ou um helper único, com teste de chave injetada
-- [ ] **DEBT-04**: Toda rota mutável de tabela versionada exige `If-Match`, garantido por um teste que varre `app.routes`
+- [x] **DEBT-01**: `import app.main` não migra o banco nem lê segredos; `migrate()` e a validação de ambiente rodam em `lifespan` ou `criar_app()`, e `desktop.py` e `android.py` chamam essa função explicitamente
+- [x] **DEBT-02**: `test_desktop_modo.py` testa comportamento em vez de `inspect.getsource`
+- [x] **DEBT-03**: Todos os PATCH que montam `UPDATE ... SET` usam lista de colunas permitidas ou um helper único, com teste de chave injetada
+- [x] **DEBT-04**: Toda rota mutável de tabela versionada exige `If-Match`, garantido por um teste que varre `app.routes`
 - [x] **DEBT-05**: `ruff` (backend) e um linter/formatter do frontend rodam na CI `testes.yml` e passam
 - [x] **DEBT-06**: `main.py` não tem imports duplicados dentro de handlers
 
@@ -48,7 +48,7 @@ Marco "Endurecimento": sem features novas. Cada item vem do `CONCERNS.md` ou do 
 - [x] **TEST-02**: Há testes das páginas principais e do `AddTransacaoModal` para os fluxos críticos (criar, editar, excluir)
 - [x] **TEST-03**: O rate limit de `/auth/login` é exercitado com o limiter ligado, e `conftest.py` deixa claro quais testes o desligam
 - [x] **TEST-04**: `cripto.py`, `setup_user.py`, `gerar_vapid.py`, `dashboard.py` e `ics.py` têm teste direto
-- [ ] **TEST-05**: Nenhum teste do backend depende da ordem dos testes (`test_desktop_modo.py`, `test_desktop_boot.py`), conferido rodando com `-p no:randomly`/`-k` isolado e em ordem aleatória
+- [x] **TEST-05**: Nenhum teste do backend depende da ordem dos testes (`test_desktop_modo.py`, `test_desktop_boot.py`), conferido rodando com `-p no:randomly`/`-k` isolado e em ordem aleatória
 - [x] **TEST-06**: O importador é testado com OFX/CSV realistas e com os limites `MAX_LINHAS` e `LIMITE_ARQUIVO_BYTES`, e rejeita binário renomeado
 
 ## v2 Requirements
@@ -92,11 +92,11 @@ Fora deste marco; fica registrado no backlog.
 | BUG-01 | Phase 3 | Pending |
 | BUG-02 | Phase 3 | Pending |
 | BUG-03 | Phase 3 | Pending |
-| DEBT-01 | Phase 4 | Pending |
-| DEBT-02 | Phase 4 | Pending |
-| DEBT-03 | Phase 4 | Pending |
-| DEBT-04 | Phase 4 | Pending |
-| TEST-05 | Phase 4 | Pending |
+| DEBT-01 | Phase 4 | Complete |
+| DEBT-02 | Phase 4 | Complete |
+| DEBT-03 | Phase 4 | Complete |
+| DEBT-04 | Phase 4 | Complete |
+| TEST-05 | Phase 4 | Complete |
 | SEC-01 | Phase 5 | Pending |
 | SEC-02 | Phase 5 | Pending |
 | SEC-03 | Phase 5 | Pending |

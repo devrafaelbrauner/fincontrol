@@ -15,7 +15,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 1: Higiene de Planejamento e Gates de Qualidade** - Docs de planejamento batem com o `git log` e a CI passa a rodar lint/formatter (completed 2026-12-19)
 - [x] **Phase 2: Rede de Testes** - Testes de boot, fluxos críticos de UI, rate limit, módulos sem teste direto e importador real antes de qualquer refactor (completed 2026-12-19)
 - [ ] **Phase 3: Bugs Conhecidos do Cliente** - Fila offline sem colisão de IDs e sem itens presos, texto da Visão geral coerente com valores zerados
-- [ ] **Phase 4: Refatoração do Backend** - Import de `app.main` sem efeitos colaterais, `UPDATE` com colunas permitidas e `If-Match` garantido por teste
+- [x] **Phase 4: Refatoração do Backend** - Import de `app.main` sem efeitos colaterais, `UPDATE` com colunas permitidas e `If-Match` garantido por teste (completed 2026-12-20)
 - [ ] **Phase 5: Endurecimento de Autenticação e API** - MFA, teto de login, ambiente de produção, `totp_secret` cifrado, erros da IA e rotas públicas
 - [ ] **Phase 6: Cadeia de Deploy, Release e Sidecar** - Preflight, dependências com hash, Dependabot, chaves do updater, tag × versão e porta exclusiva do sidecar
 
@@ -86,15 +86,15 @@ Plans:
   3. A suíte do backend passa em ordem aleatória, com `-p no:randomly` e com `-k` isolando os testes de desktop
   4. Todo PATCH que monta `UPDATE ... SET` usa lista de colunas permitidas ou o helper único, e um teste com chave injetada falha se uma coluna não permitida for aceita
   5. Um teste varre `app.routes` e falha se uma rota mutável de tabela versionada não exigir `If-Match`
-**Plans**: 6 plans
+**Plans**: 6/6 plans complete
 
 Plans:
-- [ ] 04-01-PLAN.md — Helper `montar_set` + `ColunaNaoPermitida` e os PATCH de categorias, compromissos, metas e itens com teste de chave injetada (DEBT-03)
-- [ ] 04-02-PLAN.md — Teste closed-world que varre as rotas (`iter_route_contexts`) e exige `If-Match` nas 26 rotas registradas, com exceções documentadas e backlog (DEBT-04, TEST-05)
-- [ ] 04-03-PLAN.md — Retrato de segredos lazy e fail-closed (`segredos.py`); `auth` e `cripto` deixam de resolver segredos no import (DEBT-01)
-- [ ] 04-04-PLAN.md — Os 6 sítios restantes de `UPDATE ... SET` (lote, contas, regras, transferências, variáveis), schema e guarda por AST (DEBT-03)
-- [ ] 04-05-PLAN.md — `inicializar()` explícito: `import app.main` sem efeitos, `lifespan`/`desktop.py`/`android.py` chamam o boot, guarda do desktop tardia e VAPID lazy (DEBT-01)
-- [ ] 04-06-PLAN.md — Testes de desktop independentes de ordem e comportamentais, `pytest-randomly` pinado com hash e CI em três passos (DEBT-02, TEST-05)
+- [x] 04-01-PLAN.md — Helper `montar_set` + `ColunaNaoPermitida` e os PATCH de categorias, compromissos, metas e itens com teste de chave injetada (DEBT-03)
+- [x] 04-02-PLAN.md — Teste closed-world que varre as rotas (`iter_route_contexts`) e exige `If-Match` nas 26 rotas registradas, com exceções documentadas e backlog (DEBT-04, TEST-05)
+- [x] 04-03-PLAN.md — Retrato de segredos lazy e fail-closed (`segredos.py`); `auth` e `cripto` deixam de resolver segredos no import (DEBT-01)
+- [x] 04-04-PLAN.md — Os 6 sítios restantes de `UPDATE ... SET` (lote, contas, regras, transferências, variáveis), schema e guarda por AST (DEBT-03)
+- [x] 04-05-PLAN.md — `inicializar()` explícito: `import app.main` sem efeitos, `lifespan`/`desktop.py`/`android.py` chamam o boot, guarda do desktop tardia e VAPID lazy (DEBT-01)
+- [x] 04-06-PLAN.md — Testes de desktop independentes de ordem e comportamentais, `pytest-randomly` pinado com hash e CI em três passos (DEBT-02, TEST-05)
 
 ### Phase 5: Endurecimento de Autenticação e API
 **Goal**: Contas, segredos e respostas do backend não permitem que um token roubado, um atacante ou o provedor de IA exponham ou tranquem os dados do dono
@@ -131,6 +131,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 (3 e 4 são ind
 | 1. Higiene de Planejamento e Gates de Qualidade | 3/3 | Complete    | 2026-12-19 |
 | 2. Rede de Testes | 8/8 | Complete    | 2026-12-19 |
 | 3. Bugs Conhecidos do Cliente | 0/0 | Not started | - |
-| 4. Refatoração do Backend | 0/0 | Not started | - |
+| 4. Refatoração do Backend | 6/6 | Complete    | 2026-12-20 |
 | 5. Endurecimento de Autenticação e API | 0/0 | Not started | - |
 | 6. Cadeia de Deploy, Release e Sidecar | 0/0 | Not started | - |
