@@ -288,3 +288,7 @@ Cada PR abaixo foi aberto por um implementador, revisado por revisor novo (appse
 - [x] **#103** (mesclado, 9991d4e) `fix(seguranca)` claims do refresh, CORS sem credenciais para apps, tetos do importador, `nosemgrep`. Ordem de publicação: apps primeiro, VPS depois.
 - [x] **#104** (mesclado, f91d2db) `fix(auth)` reemissão de sessão no aparelho atual ao trocar/desativar o 2FA (só com o refresh da sessão).
 - [ ] Fora desta onda por exigir ambiente: biometria no cofre (Android Keystore com autenticação; Mac/Windows precisam de código nativo), `file_paths.xml` e `minifyEnabled` do Android (precisam de SDK), S3a restante, S3b, UI do backup (Open Design), sync (canal C), release (RELEASES_PAT, VITE_API_BASE).
+
+# TAREFAS — fase 3 (bugs conhecidos do cliente)
+
+- [ ] **BUG-02 backend** `backend/app/main.py` constrói o `CORSMiddleware` sem `expose_headers=["Retry-After"]`; sem isso o `Retry-After` do 429 não é legível cross-origin em apps nativos (Capacitor) e no modo local, e o cliente usa o padrão de 60 s (`esperaDoRetryAfter`). Corrigir no backend e cobrir com teste de CORS (`backend/tests/test_cors_nativo.py` é o molde).

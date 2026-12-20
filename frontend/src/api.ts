@@ -2,7 +2,7 @@ import { guardarGet, lerGet } from "./offline/cache";
 import { atualizarContadores, definirOffline, registrarCacheEm } from "./offline/estadoOffline";
 import { type ItemFila, enfileirar } from "./offline/fila";
 import { aplicarOtimista } from "./offline/otimista";
-import { drenarFila, type Resultado } from "./offline/sincronizador";
+import { drenarFila, type RespostaFila, type Resultado } from "./offline/sincronizador";
 import { baseLocal, relerInfo, tokenLocal } from "./backendLocal";
 import { abrirAnexoNaCasca } from "./nativo/cascaAndroid";
 import { isAndroidLocal, isBackendLocal, isNativo } from "./plataforma";
@@ -359,7 +359,7 @@ async function buscarComCache<T>(path: string, options: RequestInit): Promise<T>
 
 /** Reenvia um item da fila direto no fetch (sem passar por `api`, para não
  *  reenfileirar em loop). O 409 sobe como status para o sincronizador marcar. */
-async function executarDaFila(item: ItemFila): Promise<{ status: number; detail?: string }> {
+async function executarDaFila(item: ItemFila): Promise<RespostaFila> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (item.ifMatch) headers["If-Match"] = item.ifMatch;
   const token = getToken();
@@ -372,24 +372,67 @@ async function executarDaFila(item: ItemFila): Promise<{ status: number; detail?
   });
   if (!res.ok) {
     const corpo = await res.json().catch(() => null);
-    return { status: res.status, detail: mensagemDeErro(corpo?.detail, res.statusText) };
+    return {
+      status: res.status,
+      detail: mensagemDeErro(corpo?.detail, res.statusText),
+      retryAfter: res.headers.get("Retry-After"),
+    };
   }
   return { status: res.status };
+}
+
+let sincronizacaoEmVoo: Promise<Resultado> | null = null;
+/** Instante (ms) antes do qual o servidor pediu para não tentar de novo (429). */
+let naoAntesDe = 0;
+/** Cancela o único timer de retry pendente (nunca periódico); `undefined` sem timer. */
+let cancelarRetry: (() => void) | undefined;
+
+/** Só para testes: cancela o timer de retry e zera o estado de módulo da sincronização. */
+export function _reiniciarSincronizacaoParaTeste(): void {
+  cancelarRetry?.();
+  cancelarRetry = undefined;
+  naoAntesDe = 0;
+  sincronizacaoEmVoo = null;
+}
+
+/** Depois de um drain: com 429 (`ms` definido) arma o guarda e UM timer de
+ *  retry; sem 429 libera o guarda e cancela qualquer timer pendente. */
+function agendarRetry(ms: number | undefined): void {
+  cancelarRetry?.();
+  cancelarRetry = undefined;
+  if (ms === undefined) {
+    naoAntesDe = 0;
+    return;
+  }
+  naoAntesDe = Date.now() + ms;
+  const timer = setTimeout(() => {
+    // O timer é a autoridade do prazo: zera o guarda para que um disparo
+    // adiantado em 1 ms não seja recusado pelo próprio guarda.
+    cancelarRetry = undefined;
+    naoAntesDe = 0;
+    void sincronizar();
+  }, ms);
+  cancelarRetry = () => clearTimeout(timer);
 }
 
 /** Repete a fila offline. Chamado quando a conexão volta, no foreground e no
  *  boot. Single-flight: dois drains concorrentes leriam os MESMOS itens e os
  *  enviariam em dobro. Devolve o resultado do replay (quem aguarda, como o aviso
- *  do "Sair", precisa saber POR QUE a fila não zerou). */
-let sincronizacaoEmVoo: Promise<Resultado> | null = null;
-
+ *  do "Sair", precisa saber POR QUE a fila não zerou). Depois de um 429, novos
+ *  disparos antes do `Retry-After` são recusados sem tocar o servidor. */
 export function sincronizar(): Promise<Resultado> {
-  if (!sincronizacaoEmVoo) {
-    // 401 no meio do replay tenta renovar UMA vez (mesmo single-flight das
-    // chamadas normais) antes de desistir e mandar para o login.
-    sincronizacaoEmVoo = drenarFila(executarDaFila, async () => Boolean(await renovar()))
-      .finally(() => { sincronizacaoEmVoo = null; });
+  if (sincronizacaoEmVoo) return sincronizacaoEmVoo;
+  const restante = naoAntesDe - Date.now();
+  if (restante > 0) {
+    return Promise.resolve({
+      aplicados: 0, conflitos: 0, erros: 0, parouPorRede: false, precisaLogin: false, retryAfterMs: restante,
+    });
   }
+  // 401 no meio do replay tenta renovar UMA vez (mesmo single-flight das
+  // chamadas normais) antes de desistir e mandar para o login.
+  sincronizacaoEmVoo = drenarFila(executarDaFila, async () => Boolean(await renovar()))
+    .then((r) => { agendarRetry(r.retryAfterMs); return r; })
+    .finally(() => { sincronizacaoEmVoo = null; });
   return sincronizacaoEmVoo;
 }
 
