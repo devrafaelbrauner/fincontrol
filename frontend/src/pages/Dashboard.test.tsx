@@ -135,8 +135,61 @@ describe("Dashboard (Visão geral)", () => {
     const texto = container.textContent ?? "";
     expect(texto).not.toMatch(/NaN|undefined|Infinity/);
     expect(heroValor()).toMatch(/^R\$\s*0,00$/);
-    // Rótulo e frase de leitura do mês zerado ficam de fora de propósito: o
-    // texto atual está sob revisão (BUG-03) e fixá-lo viraria re-pin.
+  });
+
+  describe("Dashboard: mês zerado (BUG-03)", () => {
+    const leitura = () => document.querySelector(".leitura")?.textContent ?? "";
+
+    it("entradas, fixas e variáveis em zero: hero neutro, sem afirmar economia nem vermelho", async () => {
+      dashes = Object.fromEntries(COMPETENCIAS.map((c) => [c, zerado(c)]));
+      const { container } = abrir();
+      await screen.findByText(/Resumo de/);
+
+      expect(rotulo()).toBe("Saldo do mês");
+      expect(heroValor()).toMatch(/^R\$\s*0,00$/);
+      expect(document.querySelector(".hero-valor")?.getAttribute("style") ?? "").toContain("var(--content)");
+      expect(leitura()).toBe("Nenhuma entrada nem gasto registrado neste mês. Quando houver lançamentos, o resumo aparece aqui.");
+      expect(container.textContent ?? "").not.toMatch(/economia|vermelho/i);
+      expect(document.querySelector(".fio")).toBeNull();
+    });
+
+    it("regressão: só entradas (despesa 0) mantém 'Economia mensal'", async () => {
+      comAgosto({ entradas_cents: 500000, fixas_cents: 0, variaveis_cents: 0, saldo_cents: 500000 });
+      abrir();
+      await screen.findByText(/Resumo de/);
+
+      expect(rotulo()).toBe("Economia mensal");
+      expect(leitura()).toContain("fecha o mês com economia");
+    });
+
+    it("regressão: sem entradas e com variáveis mantém 'Faltando no mês' e a nota do Fio", async () => {
+      comAgosto({ entradas_cents: 0, fixas_cents: 0, variaveis_cents: 150000, saldo_cents: -150000 });
+      abrir();
+      await screen.findByText(/Resumo de/);
+
+      expect(rotulo()).toBe("Faltando no mês");
+      expect(leitura()).toContain("o mês fecha no vermelho");
+      expect(screen.getByText(/Sem entradas neste mês/)).toBeTruthy();
+    });
+
+    it("regressão: entradas iguais às despesas (saldo 0) mantém 'Economia mensal'", async () => {
+      comAgosto({ entradas_cents: 100000, fixas_cents: 40000, variaveis_cents: 60000, saldo_cents: 0 });
+      abrir();
+      await screen.findByText(/Resumo de/);
+
+      expect(rotulo()).toBe("Economia mensal");
+      expect(leitura()).toContain("fecha o mês com economia");
+    });
+
+    it("mês anterior com saldo e mês atual zerado: chip de variação segue e o rótulo é neutro", async () => {
+      dashes["2026-07"] = mes("2026-07", { saldo_cents: 250000 });
+      dashes["2026-08"] = zerado("2026-08");
+      abrir();
+      await screen.findByText(/Resumo de/);
+
+      expect(document.querySelector(".chip-var")).not.toBeNull();
+      expect(rotulo()).toBe("Saldo do mês");
+    });
   });
 
   it("próximos vencimentos: compromisso sem valor mostra 'sem valor' e nunca R$ 0,00", async () => {
