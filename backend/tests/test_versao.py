@@ -28,6 +28,7 @@ ARQUIVO_VERSION = RAIZ_REPO / "VERSION"
 PACKAGE_JSON = RAIZ_REPO / "frontend" / "package.json"
 PBXPROJ = RAIZ_REPO / "frontend" / "ios" / "App" / "App.xcodeproj" / "project.pbxproj"
 CARGO_TOML = RAIZ_REPO / "frontend" / "src-tauri" / "Cargo.toml"
+CARGO_LOCK = RAIZ_REPO / "frontend" / "src-tauri" / "Cargo.lock"
 CHANGELOG = RAIZ_REPO / "CHANGELOG.md"
 
 # MAJOR.MINOR.PATCH, sem sufixo. O projeto não usa pré-lançamento nem metadado de
@@ -79,6 +80,18 @@ def test_tauri_espelha_o_version():
     assert m, "version não encontrado no Cargo.toml do Tauri"
     assert m.group(1) == VERSAO, (
         f"src-tauri/Cargo.toml diz {m.group(1)!r} e VERSION diz {VERSAO!r} — "
+        "rodar ./scripts/versao.sh sincronizar"
+    )
+
+
+def test_cargo_lock_espelha_o_version():
+    """`tauri build -- --locked` recusa um Cargo.lock cuja entrada `fincontrol` difere do Cargo.toml."""
+    if not CARGO_LOCK.is_file():  # pragma: no cover - checkout sem o alvo Tauri
+        pytest.skip("Cargo.lock do Tauri ausente")
+    m = re.search(r'name = "fincontrol"\nversion = "([^"]*)"', CARGO_LOCK.read_text(encoding="utf-8"))
+    assert m, "entrada fincontrol não encontrada no Cargo.lock do Tauri"
+    assert m.group(1) == VERSAO, (
+        f"src-tauri/Cargo.lock diz {m.group(1)!r} e VERSION diz {VERSAO!r} — "
         "rodar ./scripts/versao.sh sincronizar"
     )
 
