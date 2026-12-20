@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 from app.main import app
-from app.versao import FALLBACK, VERSAO, ler_versao
+from app.versao import FALLBACK, VERSAO
 
 RAIZ_REPO = Path(__file__).resolve().parents[2]
 

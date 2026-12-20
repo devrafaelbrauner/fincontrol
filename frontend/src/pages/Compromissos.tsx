@@ -122,6 +122,8 @@ export default function Compromissos() {
     } finally {
       setCarregando(false);
     }
+    // `versao` (de useAtualizacao) só serve de gatilho para recarregar; o corpo não a lê.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [verArquivados, versao]);
 
   useEffect(() => { carregar(); }, [carregar]);

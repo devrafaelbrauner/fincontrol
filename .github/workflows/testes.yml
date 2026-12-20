@@ -1,7 +1,7 @@
 name: Testes
 
 # Suítes de teste em todo push na main e em todo PR: backend (pytest), frontend
-# (tsc + vitest + build) e a casca Tauri (cargo test). Não publica nada.
+# (eslint + tsc + vitest + build) e a casca Tauri (cargo test). Não publica nada.
 # Auditoria de dependências, SAST e segredos ficam no security.yml.
 on:
   push:
@@ -56,6 +56,11 @@ jobs:
       # requirements*.txt? Regenere o lock (cabeçalho de backend/requirements.lock).
       - run: pip install --require-hashes -r requirements-dev.lock
 
+      # Falha rápida de estilo e imports mortos antes da suíte; o ruff vem da mesma instalação
+      # com hash do lock de dev (ruff.toml explícita em backend/).
+      - name: ruff
+        run: ruff check . --output-format=github
+
       - name: pytest
         run: python -m pytest tests -q
 
@@ -75,6 +80,11 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - run: npm ci --ignore-scripts
+
+      # Lint barato antes do typecheck. `--max-warnings 0` torna os avisos bloqueantes;
+      # só rules-of-hooks e exhaustive-deps ficam ligadas (frontend/eslint.config.js).
+      - name: eslint
+        run: npm run lint
 
       - name: tsc
         run: npx tsc --noEmit

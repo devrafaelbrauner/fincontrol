@@ -30,6 +30,8 @@ export default function Calendario() {
       .then(setLancamentos)
       .catch((e) => setErro(e.message))
       .finally(() => setCarregando(false));
+    // `versao` (de useAtualizacao) só serve de gatilho para recarregar; o corpo não a lê.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mes, versao]);
 
   useEffect(carregar, [carregar]);

@@ -6,3 +6,6 @@
 #   uv pip compile --universal --python-version 3.12 --generate-hashes requirements-dev.txt -o requirements-dev.lock
 -r requirements.txt
 pytest>=8.0
+# Pin exato: o projeto só aceita versões com >= 7 dias de idade (cadeia de suprimentos) e o ruff
+# muda o conjunto de regras entre versões (um lint novo quebraria a CI sem mexer no código).
+ruff==0.17.7
