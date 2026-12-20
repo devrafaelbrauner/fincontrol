@@ -129,7 +129,15 @@ Plans:
   3. `TAURI_SIGNING_PRIVATE_KEY` só está no ambiente do passo do `tauri build`; `pip install` e PyInstaller do sidecar rodam sem a chave
   4. `tauri build` usa `--locked`, o job `release` falha quando a tag difere de `VERSION` ou `Cargo.toml`, e `latest-json.mjs` falha quando uma plataforma se repete
   5. O sidecar no Windows liga a porta com `SO_EXCLUSIVEADDRUSE` e a prova de `/api/health` amarra a porta ao nonce
-**Plans**: TBD
+**Plans**: 6 plans
+
+Plans:
+- [ ] 06-01-PLAN.md — Preflight exige a chave `age` e deploy instala o lock com `--require-hashes`; README/.env.example com backup+restore antes do deploy (SEC-05, SEC-08)
+- [ ] 06-02-PLAN.md — `dependabot.yml` nos 4 ecossistemas e trava por teste do escopo da chave de assinatura no `release.yml` (SEC-09, SEC-10)
+- [ ] 06-03-PLAN.md — `tauri build --locked`, `versao.sh` sincronizando o `Cargo.lock`, portão tag×VERSION travado e `latest-json.mjs` falhando em plataforma repetida (SEC-11)
+- [ ] 06-04-PLAN.md — Sidecar Python: `criar_socket` com bind exclusivo no Windows, `Server.run(sockets=[...])` e prova HMAC com `{porta}:{nonce}` (SEC-12)
+- [ ] 06-05-PLAN.md — Verificadores Rust/Kotlin/smoke da prova com porta, recusa do protocolo antigo e 2º bind falhando; verificação humana do APK `local` (SEC-12)
+- [ ] 06-06-PLAN.md — CHANGELOG/AGENTS/README/TAREFAS e bateria final da fase com `06-VALIDATION.md` (SEC-05, SEC-08..SEC-12)
 
 ## Progress
 
