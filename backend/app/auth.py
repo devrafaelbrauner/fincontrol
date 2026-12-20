@@ -1,3 +1,4 @@
+import functools
 import json
 import logging
 import os
@@ -306,6 +307,20 @@ def _totp_ja_usado(db: sqlite3.Connection, codigo: str) -> bool:
     return repetido
 
 
+@functools.lru_cache(maxsize=1)
+def _hash_isca() -> str:
+    """Hash Argon2 descartável (criado sob demanda, uma vez por processo) para o login
+    sem conta gastar o mesmo CPU que uma senha errada."""
+    return ph.hash(secrets.token_urlsafe(24))
+
+
+def _verificar_isca(senha: str) -> None:
+    try:
+        ph.verify(_hash_isca(), senha)
+    except VerificationError:
+        pass
+
+
 def _cliente_nativo(request: Request) -> bool:
     """App Capacitor/Tauri. O WebView é cross-origin, então o cookie de refresh
     não trafega: o app recebe o token no JSON e o reenvia em X-Refresh-Token.
@@ -341,7 +356,13 @@ def _cookie_refresh(request: Request) -> str | None:
 
 @router.get("/status")
 def status(db: sqlite3.Connection = Depends(get_db, scope="function")):
-    """Público: o frontend decide entre tela de login e de cadastro (primeiro uso)."""
+    """Público: o frontend decide entre tela de login e de cadastro (primeiro uso).
+
+    Em produção é constante (`true`): não revela a anônimos se o servidor tem dono,
+    e o primeiro acesso é por `python -m app.setup_user`. Em dev, desktop e Android o
+    valor é honesto: é a base do fluxo de criar a conta."""
+    if IS_PROD:
+        return {"configurado": True}
     return {"configurado": config_get(db, "senha_hash") is not None}
 
 
@@ -391,6 +412,11 @@ def cadastro(request: Request, response: Response, body: CadastroBody, db: sqlit
 def login(request: Request, response: Response, body: LoginBody, db: sqlite3.Connection = Depends(get_db, scope="function")):
     senha_hash = config_get(db, "senha_hash")
     if not senha_hash:
+        if IS_PROD:
+            # Sem conta, igual a senha errada: o 503 revelaria a ausência de dono, e a
+            # verificação de isca iguala o custo de CPU ao do caminho com conta.
+            _verificar_isca(body.senha)
+            raise HTTPException(401, "E-mail ou senha incorretos")
         raise HTTPException(503, "Usuário não configurado — rode: python -m app.setup_user")
     try:
         ph.verify(senha_hash, body.senha)
