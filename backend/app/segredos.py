@@ -6,10 +6,11 @@ chama `carregar()`. Depois disso os módulos leem só o retrato: o app desktop/A
 apaga essas variáveis do ambiente antes de servir (para nenhum processo filho
 herdá-las) e o retrato sobrevive a essa limpeza.
 
-Falha fechada: em produção ou modo embutido (desktop/android), pedir um segredo
-sem retrato carregado levanta `RuntimeError` em vez de recair na chave pública de
-desenvolvimento — recair nela permitiria forjar JWTs válidos. Em dev, o retrato é
-carregado sob demanda para scripts e REPL funcionarem sem configuração.
+Falha fechada: em produção, modo embutido (desktop/android) ou com `FINCONTROL_ENV`
+ausente, pedir um segredo sem retrato carregado levanta `RuntimeError` em vez de
+recair na chave pública de desenvolvimento — recair nela permitiria forjar JWTs
+válidos. Só com `FINCONTROL_ENV=dev` explícito o retrato é carregado sob demanda,
+para scripts e REPL funcionarem sem configuração.
 
 Módulo folha: não importa nada de `app`, para `auth` e `cripto` poderem usá-lo
 sem ciclo. As mensagens de erro nomeiam as variáveis, nunca os valores.
@@ -38,11 +39,18 @@ _cache: Segredos | None = None
 _trava = threading.Lock()
 
 
+def ambiente() -> str | None:
+    """`FINCONTROL_ENV` normalizado (minúsculo, sem espaços); `None` se ausente ou em branco.
+
+    Lê o ambiente na hora da chamada: é seletor de modo, não segredo."""
+    return os.environ.get("FINCONTROL_ENV", "").strip().lower() or None
+
+
 def modo_estrito() -> bool:
-    """Produção ou modo embutido. Lê o ambiente na hora: são seletores de modo, não segredos."""
-    env = os.environ.get("FINCONTROL_ENV", "dev").strip().lower()
+    """Ambiente ausente, produção ou modo embutido. Só `FINCONTROL_ENV=dev` (ou outro valor explícito) é frouxo."""
+    env = ambiente()
     modo = os.environ.get("FINCONTROL_MODO", "").strip().lower()
-    return env in ENV_PRODUCAO or modo in MODOS_EMBUTIDOS
+    return env is None or env in ENV_PRODUCAO or modo in MODOS_EMBUTIDOS
 
 
 def carregar() -> Segredos:

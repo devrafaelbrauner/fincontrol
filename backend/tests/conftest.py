@@ -12,7 +12,7 @@ sys.path.insert(0, str(RAIZ))
 # lifespan de cada TestClient o chama de novo e ele não repete o trabalho.
 os.environ["FINCONTROL_DATA"] = tempfile.mkdtemp(prefix="fincontrol-testes-")
 os.environ["FINCONTROL_SECRET_KEY"] = "chave-de-teste-" + "0" * 40
-os.environ.pop("FINCONTROL_ENV", None)  # os testes rodam no modo dev
+os.environ["FINCONTROL_ENV"] = "dev"  # dev explícito: sem a variável o boot recusa subir
 os.environ.pop("FINCONTROL_MODO", None)  # e fora do modo desktop (test_desktop_modo sobe o seu)
 
 import pytest  # noqa: E402

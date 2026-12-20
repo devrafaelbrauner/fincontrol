@@ -17,10 +17,11 @@ from slowapi.util import get_remote_address
 from . import segredos
 from .db import get_db
 
-# Ambiente: "dev" (padrão, permite rodar sem configuração) ou "production".
-# Em produção, o boot exige segredos próprios e recusa subir com os defaults;
-# a chave de assinatura vem do retrato de `segredos`, nunca de constante de módulo.
-ENV = os.environ.get("FINCONTROL_ENV", "dev").strip().lower()
+# Ambiente: "dev" (explícito, permite rodar sem segredos próprios) ou "production".
+# Ausente, o boot recusa subir (fora dos modos embutidos). Em produção, o boot exige
+# segredos próprios e recusa os defaults; a chave de assinatura vem do retrato de
+# `segredos`, nunca de constante de módulo.
+ENV = segredos.ambiente() or ""
 IS_PROD = ENV in segredos.ENV_PRODUCAO
 # Backend embutido (sidecar do Tauri no desktop; Chaquopy no APK Android, sabor `local`):
 # guarda de token/Host/Origin, sem cookie e sem as rotas de servidor. O modo `android` só

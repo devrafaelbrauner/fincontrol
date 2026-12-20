@@ -85,7 +85,7 @@ print(json.dumps({
 
 
 def _ambiente_dev(tmp_path):
-    return _env_limpo(tmp_path)
+    return _env_limpo(tmp_path, FINCONTROL_ENV="dev")
 
 
 def _ambiente_producao(tmp_path):
@@ -185,6 +185,35 @@ def test_inicializar_em_producao_sem_segredos_falha_antes_de_tocar_no_banco(tmp_
     assert saida["depois"] == "levantou"  # retrato descartado: os acessores estritos recusam
 
 
+def test_inicializar_com_ambiente_ausente_falha_antes_de_tocar_no_banco(tmp_path):
+    env = _env_limpo(tmp_path, FINCONTROL_SECRET_KEY=CHAVE_VPS)
+
+    r = _rodar("from app.main import app\nfrom app.inicializacao import inicializar\ninicializar()\n", env)
+
+    assert r.returncode != 0
+    assert b"FINCONTROL_ENV ausente" in r.stderr
+    assert CHAVE_VPS.encode() not in r.stderr
+    assert not (tmp_path / "dados").exists()  # recusou ANTES de criar diretório ou banco
+
+
+def test_ambiente_em_branco_conta_como_ausente(tmp_path):
+    env = _env_limpo(tmp_path, FINCONTROL_ENV="   ", FINCONTROL_SECRET_KEY=CHAVE_VPS)
+
+    r = _rodar("from app.main import app\nfrom app.inicializacao import inicializar\ninicializar()\n", env)
+
+    assert r.returncode != 0
+    assert b"FINCONTROL_ENV ausente" in r.stderr
+    assert not (tmp_path / "dados").exists()
+
+
+def test_modo_embutido_sem_ambiente_sobe(tmp_path):
+    r = _rodar("from app.main import app\nfrom app.inicializacao import inicializar\ninicializar()\n",
+               _ambiente_desktop(tmp_path))
+
+    assert r.returncode == 0, r.stderr.decode("utf-8", "replace")
+    assert (tmp_path / "dados").exists()
+
+
 def test_inicializar_com_segredos_validos_migra_ate_a_ultima_migration(tmp_path):
     s = _segredos()
     env = _env_limpo(tmp_path, FINCONTROL_ENV="production", FINCONTROL_SECRET_KEY=CHAVE_VPS,
@@ -217,7 +246,7 @@ def _uvicorn(tmp_path, env: dict[str, str], porta: int):
 
 def test_boot_real_do_vps_migra_no_lifespan_antes_de_servir(tmp_path):
     porta = _porta_livre()
-    env = _env_limpo(tmp_path, FINCONTROL_SECRET_KEY=CHAVE_VPS, FINCONTROL_AGENDADOR="0")
+    env = _env_limpo(tmp_path, FINCONTROL_ENV="dev", FINCONTROL_SECRET_KEY=CHAVE_VPS, FINCONTROL_AGENDADOR="0")
     proc, arquivo, saida = _uvicorn(tmp_path, env, porta)
     try:
         inicio = time.monotonic()
@@ -239,6 +268,24 @@ def test_boot_real_do_vps_migra_no_lifespan_antes_de_servir(tmp_path):
             proc.kill()
             proc.wait(timeout=10)
         arquivo.close()
+
+
+def test_boot_real_com_ambiente_ausente_sai_com_3_e_sem_banco(tmp_path):
+    env = _env_limpo(tmp_path, FINCONTROL_SECRET_KEY=CHAVE_VPS, FINCONTROL_AGENDADOR="0")
+    proc, arquivo, saida = _uvicorn(tmp_path, env, _porta_livre())
+    try:
+        codigo = proc.wait(timeout=PRAZO_BOOT)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=10)
+        arquivo.close()
+
+    texto = saida.read_text("utf-8", "replace")
+    assert codigo == 3, texto
+    assert "Application startup failed" in texto
+    assert "FINCONTROL_ENV ausente" in texto and CHAVE_VPS not in texto
+    assert not (tmp_path / "dados").exists()
 
 
 def test_boot_real_em_producao_sem_segredos_sai_com_3_e_sem_banco(tmp_path):

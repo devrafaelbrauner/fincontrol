@@ -48,6 +48,11 @@ def _validar_ambiente(snap: Segredos) -> None:
     Sem isto, um .env incompleto sobe o app com um SECRET_KEY público (do repo),
     permitindo forjar JWTs válidos e burlar senha+2FA. Ver deploy/README.md.
     """
+    if not MODO_DESKTOP and segredos.ambiente() is None:
+        raise RuntimeError(
+            "FINCONTROL_ENV ausente: defina FINCONTROL_ENV=production no servidor (backend/.env) "
+            "ou FINCONTROL_ENV=dev para desenvolvimento local. Recusando subir sem saber o ambiente."
+        )
     tem_fernet = bool(snap.chave_fernet)
     if MODO_DESKTOP:
         _validar_desktop(snap)
@@ -66,8 +71,9 @@ def _validar_ambiente(snap: Segredos) -> None:
             )
     elif snap.secret_key == segredos.SECRET_KEY_DEFAULT and not tem_fernet:
         _log.warning(
-            "Rodando com SECRET_KEY de desenvolvimento (público). OK para dev local; "
-            "em produção defina FINCONTROL_ENV=production, FINCONTROL_SECRET_KEY e FINCONTROL_FERNET_KEY."
+            "Rodando com SECRET_KEY de desenvolvimento (público). OK para dev local "
+            "(exige FINCONTROL_ENV=dev explícito); em produção defina FINCONTROL_ENV=production, "
+            "FINCONTROL_SECRET_KEY e FINCONTROL_FERNET_KEY."
         )
 
 
