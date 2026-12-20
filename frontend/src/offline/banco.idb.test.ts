@@ -17,7 +17,8 @@ beforeEach(() => {
   _definirArmazemParaTeste(null);
 });
 
-describe.each([LOJA_CACHE, LOJA_FILA])("armazém IndexedDB — loja %s", (loja) => {
+describe("armazém IndexedDB — loja cache", () => {
+  const loja = LOJA_CACHE;
   it("grava, lê, lista, apaga e limpa", async () => {
     const a = armazem();
     expect(await a.ler(loja, "x")).toBeUndefined();
@@ -40,10 +41,11 @@ describe.each([LOJA_CACHE, LOJA_FILA])("armazém IndexedDB — loja %s", (loja) 
   });
 
   it("não mistura as lojas", async () => {
-    const outra = loja === LOJA_CACHE ? LOJA_FILA : LOJA_CACHE;
-    await armazem().gravar(loja, "k", { v: 1 });
-    expect(await armazem().ler(outra, "k")).toBeUndefined();
-    expect(await armazem().listar(outra)).toEqual([]);
+    await armazem().gravar(LOJA_CACHE, "k", { v: 1 });
+    const item = await enfileirar({ method: "PATCH", path: "/metas/1" });
+    expect(await armazem().ler(LOJA_FILA, "999")).toBeUndefined();
+    expect(await armazem().listar(LOJA_FILA)).toEqual([item]);
+    expect(await armazem().ler(LOJA_CACHE, "k")).toEqual({ v: 1 });
   });
 });
 
@@ -130,8 +132,8 @@ function terminar(tx: IDBTransaction): Promise<void> {
   });
 }
 
-describe("migração do banco v1 → v2", () => {
-  it("v1 recusava a fila (comprova o bug) e a v2 passa a aceitar, sem perder o cache", async () => {
+describe("migração do banco v1 → v3", () => {
+  it("v1 recusava a fila (comprova o bug) e a v3 passa a aceitar, sem perder o cache", async () => {
     const v1 = await abrirV1();
     // O put que o código antigo fazia na fila: registro sem o campo `id`.
     expect(() => v1.transaction("fila", "readwrite").objectStore("fila").put({ chave: "1", valor: { id: 1 } })).toThrow(
@@ -142,7 +144,7 @@ describe("migração do banco v1 → v2", () => {
     await terminar(tx);
     v1.close();
 
-    // Abre pela aplicação: dispara o upgrade para a v2.
+    // Abre pela aplicação: dispara o upgrade para a v3.
     expect((await lerGet<number[]>("/metas"))?.dados).toEqual([1]);
     const item = await enfileirar({ method: "PATCH", path: "/metas/1", body: "{}", ifMatch: "1" });
     expect(item.id).toBe(1);
