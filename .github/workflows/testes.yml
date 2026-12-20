@@ -61,8 +61,16 @@ jobs:
       - name: ruff
         run: ruff check . --output-format=github
 
+      # Sem `-q`: a linha `Using --randomly-seed=N` precisa aparecer no log, senão uma falha de
+      # ordem não se reproduz. Replay local: python -m pytest tests -p randomly --randomly-seed=N
       - name: pytest
-        run: python -m pytest tests -q
+        run: python -m pytest tests
+
+      - name: pytest (ordem fixa)
+        run: python -m pytest tests -p no:randomly
+
+      - name: pytest (testes de desktop isolados)
+        run: python -m pytest tests -k desktop
 
   frontend:
     runs-on: ubuntu-latest

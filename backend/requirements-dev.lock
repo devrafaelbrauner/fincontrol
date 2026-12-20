@@ -1466,6 +1466,12 @@ pyotp==2.12.2 \
 pytest==9.2.0 \
     --hash=sha256:07acdcf88ec174f907dc01af70bf52d49b014bbab03faeeade31c96b18c2e588 \
     --hash=sha256:97c4f3b1f3c7414aa36465e09b8220f1d03627993bd51b1282e193753c80557b
+    # via
+    #   -r requirements-dev.txt
+    #   pytest-randomly
+pytest-randomly==5.1.0 \
+    --hash=sha256:cdf8af20419969d273b97c8e7c8d688200807e815bdc733cf2a6af183080ad58 \
+    --hash=sha256:fb9004e6821422291087d0294fd62f45ff304094db11fbdff8f2fe1ed20764d8
     # via -r requirements-dev.txt
 python-dotenv==1.2.4 \
     --hash=sha256:42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc \
