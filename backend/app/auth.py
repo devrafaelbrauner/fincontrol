@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import re
 import secrets
@@ -14,7 +15,7 @@ from pydantic import BaseModel
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 
-from . import segredos
+from . import segredos, totp_segredo
 from .db import get_db
 
 # Ambiente: "dev" (explícito, permite rodar sem segredos próprios) ou "production".
@@ -27,6 +28,8 @@ IS_PROD = ENV in segredos.ENV_PRODUCAO
 # guarda de token/Host/Origin, sem cookie e sem as rotas de servidor. O modo `android` só
 # muda a Origin aceita pela guarda. Ver desktop_guard.py e main.py.
 MODO_DESKTOP = os.environ.get("FINCONTROL_MODO", "").strip().lower() in segredos.MODOS_EMBUTIDOS
+
+_log = logging.getLogger("uvicorn.error")
 
 ACCESS_TTL_SEGUNDOS = 30 * 60           # JWT de acesso, curto
 REFRESH_TTL_SEGUNDOS = 30 * 24 * 60 * 60  # refresh token, longo (cookie httpOnly)
@@ -395,8 +398,9 @@ def login(request: Request, response: Response, body: LoginBody, db: sqlite3.Con
     email_perfil = config_get(db, "perfil_email")
     if email_perfil and (body.email or "").strip().lower() != email_perfil.lower():
         raise HTTPException(401, "E-mail ou senha incorretos")
-    totp_secret = config_get(db, "totp_secret")
-    if totp_secret:
+    if totp_segredo.existe(db):
+        # Só depois de senha e e-mail conferidos: o 503 de MFA ilegível nunca é sinal pré-auth.
+        totp_secret = _ler_totp(db)
         if not body.codigo_totp:
             # Senha ok, falta o segundo fator: o frontend troca para a tela do código.
             raise HTTPException(401, "codigo_totp_necessario")
@@ -537,7 +541,30 @@ def require_auth(authorization: str | None = Header(default=None),
 
 @router.get("/mfa", dependencies=[Depends(require_auth)])
 def mfa_status(db: sqlite3.Connection = Depends(get_db, scope="function")):
-    return {"ativo": config_get(db, "totp_secret") is not None}
+    return {"ativo": totp_segredo.existe(db)}
+
+
+def _mfa_indisponivel_detalhe() -> str:
+    """Texto do 503 de MFA ilegível, conforme o modo (lido na chamada).
+
+    O servidor tem a CLI `setup_user`; os apps embutidos (desktop e Android) não têm
+    CLI, e a única recuperação deles é a cópia `pre-migracao-*.db`."""
+    if MODO_DESKTOP:
+        return (
+            "MFA indisponível: a chave de criptografia guardada neste aparelho não confere com a do "
+            "cadastro do 2FA. Restaure a cópia 'pre-migracao-*.db' da pasta de dados do app com o app "
+            "fechado (veja 'Recuperação do 2FA' no README do projeto)."
+        )
+    return "MFA indisponível: a chave de criptografia do servidor não confere. Redefina com: python -m app.setup_user"
+
+
+def _ler_totp(db: sqlite3.Connection, pendente: bool = False) -> str | None:
+    """Semente decifrada (None se o slot não existe); slot ilegível vira 503, nunca 'sem MFA'."""
+    try:
+        return totp_segredo.ler(db, pendente)
+    except totp_segredo.TotpIndisponivel:
+        _log.error("TOTP cifrado ilegível: a FINCONTROL_FERNET_KEY não confere com a do cadastro do 2FA.")
+        raise HTTPException(503, _mfa_indisponivel_detalhe()) from None
 
 
 def _exigir_fator_vigente(db: sqlite3.Connection, senha: str | None, codigo_totp: str | None) -> None:
@@ -545,9 +572,9 @@ def _exigir_fator_vigente(db: sqlite3.Connection, senha: str | None, codigo_totp
 
     Sem isto, uma sessão roubada troca o autenticador sem o código vigente.
     """
-    secret = config_get(db, "totp_secret")
-    if not secret:
+    if not totp_segredo.existe(db):
         return
+    secret = _ler_totp(db)
     if codigo_totp and codigo_totp.strip():
         codigo = codigo_totp.strip()
         if not pyotp.TOTP(secret).verify(codigo, valid_window=1):
@@ -576,7 +603,7 @@ def mfa_iniciar(request: Request, body: MfaProvaBody | None = None,
     prova = body or MfaProvaBody()
     _exigir_fator_vigente(db, prova.senha, prova.codigo_totp)
     secret = pyotp.random_base32()
-    _config_set(db, "totp_secret_pendente", secret)
+    totp_segredo.gravar(db, secret, pendente=True)
     email = config_get(db, "perfil_email") or "dono"
     uri = pyotp.totp.TOTP(secret).provisioning_uri(name=email, issuer_name="FinControl")
     return {"secret": secret, "otpauth_uri": uri}
@@ -620,7 +647,7 @@ def mfa_confirmar(request: Request, response: Response, body: CodigoBody,
                   db: sqlite3.Connection = Depends(get_db, scope="function"),
                   x_refresh_token: str | None = Header(default=None)):
     _exigir_fator_vigente(db, body.senha, body.codigo_totp)
-    secret = config_get(db, "totp_secret_pendente")
+    secret = _ler_totp(db, pendente=True)
     if not secret:
         raise HTTPException(400, "Nenhuma ativação de MFA em andamento")
     codigo = body.codigo.strip()
@@ -628,10 +655,9 @@ def mfa_confirmar(request: Request, response: Response, body: CodigoBody,
         raise HTTPException(400, "Código incorreto — confira o app autenticador")
     if _totp_ja_usado(db, codigo):
         raise HTTPException(400, "Código incorreto — confira o app autenticador")
-    troca = config_get(db, "totp_secret") is not None
+    troca = totp_segredo.existe(db)
     mantem = troca and _sessao_atual_vigente(request, db, x_refresh_token)
-    _config_set(db, "totp_secret", secret)
-    db.execute("DELETE FROM config WHERE chave = 'totp_secret_pendente'")
+    totp_segredo.promover_pendente(db)
     if troca:
         # Troca de autenticador (o anterior pode estar comprometido): encerra as
         # sessões abertas, access tokens incluídos. A primeira ativação não derruba ninguém.
@@ -644,16 +670,16 @@ def mfa_confirmar(request: Request, response: Response, body: CodigoBody,
 def mfa_desativar(request: Request, response: Response, body: CodigoBody,
                   db: sqlite3.Connection = Depends(get_db, scope="function"),
                   x_refresh_token: str | None = Header(default=None)):
-    secret = config_get(db, "totp_secret")
-    if not secret:
+    if not totp_segredo.existe(db):
         return {"ativo": False}
+    secret = _ler_totp(db)
     codigo = body.codigo.strip()
     if not pyotp.TOTP(secret).verify(codigo, valid_window=1):
         raise HTTPException(400, "Código incorreto")
     if _totp_ja_usado(db, codigo):  # o mesmo anti-replay do login
         raise HTTPException(400, "Código incorreto")
     mantem = _sessao_atual_vigente(request, db, x_refresh_token)
-    db.execute("DELETE FROM config WHERE chave = 'totp_secret'")
+    totp_segredo.apagar(db)
     # Desativar + reativar é a troca de autenticador pela interface: encerra as
     # sessões abertas (access incluídos), como a troca direta em mfa_confirmar.
     return _revogar_e_reemitir(request, response, db, {"ativo": False}, mantem)

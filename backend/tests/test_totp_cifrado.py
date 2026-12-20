@@ -1,0 +1,209 @@
+"""SEC-04: a semente do TOTP só existe cifrada em repouso e o MFA falha fechado.
+
+Cobre o slot cifrado pela API, o backfill do boot sobre uma CÓPIA de banco antigo
+(com o TOTP em texto plano), o login real depois da migração, a chave Fernet trocada
+(503, nunca "sem MFA", com texto por modo), a recuperação pelo `setup_user` e a chave
+malformada (o boot falha alto sem apagar nada).
+"""
+
+import logging
+import sqlite3
+import time
+
+import pyotp
+import pytest
+from cryptography.fernet import Fernet
+from fastapi.testclient import TestClient
+
+from app import auth, cripto, inicializacao, segredos, totp_segredo
+from app import db as db_mod
+from app.db import connect
+from app.main import app
+
+from .conftest import SENHA
+
+SEGREDO = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+PENDENTE = "KRSXG5CTMVRXEZLUKRSXG5CTMVRXEZLU"
+
+
+def _linhas_totp(caminho) -> dict[str, str]:
+    conn = sqlite3.connect(caminho)
+    try:
+        return dict(conn.execute("SELECT chave, valor FROM config WHERE chave LIKE 'totp_secret%'"))
+    finally:
+        conn.close()
+
+
+@pytest.fixture
+def banco_antigo(tmp_path, monkeypatch):
+    """Banco de ANTES do SEC-04 (migrations < 024, TOTP e pendente em texto plano).
+
+    Constrói o banco antigo em `origem/` com só as migrations anteriores à 024, copia com
+    a API de backup do sqlite para `copia/` e aponta o app para a cópia, com as migrations
+    REAIS da árvore. O original fica à mão para provar que ninguém o toca."""
+    reais_dir = db_mod.MIGRATIONS_DIR
+    migrations = tmp_path / "migrations_antigas"
+    migrations.mkdir()
+    for p in sorted(reais_dir.glob("*.sql")):
+        if p.name < "024":
+            (migrations / p.name).write_text(p.read_text(encoding="utf-8"), encoding="utf-8")
+    origem = tmp_path / "origem"
+    copia = tmp_path / "copia"
+    origem.mkdir()
+    copia.mkdir()
+
+    monkeypatch.setattr(db_mod, "DATA_DIR", origem)
+    monkeypatch.setattr(db_mod, "DB_PATH", origem / "fincontrol.db")
+    monkeypatch.setattr(db_mod, "MIGRATIONS_DIR", migrations)
+    db_mod.migrate()
+    conn = db_mod.connect()
+    try:
+        for chave, valor in (("senha_hash", auth.ph.hash(SENHA)), ("totp_secret", SEGREDO),
+                             ("totp_secret_pendente", PENDENTE)):
+            conn.execute("INSERT INTO config (chave, valor) VALUES (?, ?)", (chave, valor))
+        conn.commit()
+        destino = sqlite3.connect(copia / "fincontrol.db")
+        try:
+            conn.backup(destino)
+        finally:
+            destino.close()
+    finally:
+        conn.close()
+
+    monkeypatch.setattr(db_mod, "DATA_DIR", copia)
+    monkeypatch.setattr(db_mod, "DB_PATH", copia / "fincontrol.db")
+    monkeypatch.setattr(db_mod, "MIGRATIONS_DIR", reais_dir)
+    # O boot descarta o retrato se falhar e marca `_feito`: ambos voltam ao estado da suíte.
+    monkeypatch.setattr(inicializacao, "_feito", False)
+    monkeypatch.setattr(segredos, "_cache", segredos._cache)
+    return origem / "fincontrol.db", copia / "fincontrol.db"
+
+
+def _ativar_mfa_no_banco() -> pyotp.TOTP:
+    segredo = pyotp.random_base32()
+    db = connect()
+    totp_segredo.gravar(db, segredo)
+    db.commit()
+    db.close()
+    return pyotp.TOTP(segredo)
+
+
+def test_ativar_mfa_pela_api_grava_so_ciphertext(autenticado):
+    r = autenticado.post("/api/auth/mfa/iniciar", json={})
+    assert r.status_code == 200, r.text
+    segredo = r.json()["secret"]
+    r = autenticado.post("/api/auth/mfa/confirmar", json={"codigo": pyotp.TOTP(segredo).now()})
+    assert r.status_code == 200, r.text
+
+    db = connect()
+    try:
+        valores = {x["chave"]: x["valor"] for x in db.execute("SELECT chave, valor FROM config")}
+    finally:
+        db.close()
+    assert valores["totp_secret_enc"].startswith("gAAAA")
+    assert segredo not in valores["totp_secret_enc"]
+    assert not {"totp_secret", "totp_secret_pendente", "totp_secret_pendente_enc"} & valores.keys()
+    assert all(segredo not in v for v in valores.values())
+
+    with TestClient(app) as outro:
+        r = outro.post("/api/auth/login", json={"senha": SENHA})
+        assert (r.status_code, r.json()["detail"]) == (401, "codigo_totp_necessario")
+        # O código da confirmação já foi gasto (anti-replay): usa o do próximo passo, dentro da janela.
+        proximo = pyotp.TOTP(segredo).at(time.time() + 30)
+        r = outro.post("/api/auth/login", json={"senha": SENHA, "codigo_totp": proximo})
+        assert r.status_code == 200, r.text
+
+
+def test_backfill_sobre_copia_de_banco_antigo(banco_antigo):
+    origem, copia = banco_antigo
+
+    inicializacao.inicializar()
+    inicializacao._feito = False  # segunda passada: idempotente, sem tocar em nada
+    inicializacao.inicializar()
+
+    linhas = _linhas_totp(copia)
+    assert set(linhas) == {"totp_secret_enc", "totp_secret_pendente_enc"}
+    db = connect()
+    try:
+        assert totp_segredo.ler(db) == SEGREDO
+        assert totp_segredo.ler(db, pendente=True) == PENDENTE
+    finally:
+        db.close()
+    assert SEGREDO not in "".join(linhas.values())
+    # O original nunca foi tocado: continua em texto plano.
+    assert _linhas_totp(origem) == {"totp_secret": SEGREDO, "totp_secret_pendente": PENDENTE}
+
+    with TestClient(app) as c:
+        r = c.post("/api/auth/login", json={"senha": SENHA})
+        assert (r.status_code, r.json()["detail"]) == (401, "codigo_totp_necessario")
+        r = c.post("/api/auth/login", json={"senha": SENHA, "codigo_totp": pyotp.TOTP(SEGREDO).now()})
+        assert r.status_code == 200, r.text
+
+
+def test_backfill_nao_deixa_o_plano_nas_paginas_do_arquivo(banco_antigo):
+    _, copia = banco_antigo
+
+    inicializacao.inicializar()
+
+    bruto = b"".join(p.read_bytes() for p in copia.parent.glob("fincontrol.db*"))
+    assert SEGREDO.encode() not in bruto
+    assert PENDENTE.encode() not in bruto
+
+
+def test_503_e_ciente_do_modo(monkeypatch, cliente):
+    monkeypatch.setattr(auth, "MODO_DESKTOP", False)
+    assert "python -m app.setup_user" in auth._mfa_indisponivel_detalhe()
+    monkeypatch.setattr(auth, "MODO_DESKTOP", True)
+    embutido = auth._mfa_indisponivel_detalhe()
+    assert "pre-migracao" in embutido
+    assert "setup_user" not in embutido
+
+    monkeypatch.setattr(auth, "MODO_DESKTOP", False)
+    _ativar_mfa_no_banco()
+    monkeypatch.setattr(cripto, "chave_mestra", lambda: Fernet.generate_key())
+    r = cliente.post("/api/auth/login", json={"senha": SENHA})
+    assert r.status_code == 503
+    assert "python -m app.setup_user" in r.json()["detail"]
+
+
+def test_login_com_chave_trocada_falha_fechado(autenticado, monkeypatch, caplog):
+    totp = _ativar_mfa_no_banco()
+    monkeypatch.setattr(cripto, "chave_mestra", lambda: Fernet.generate_key())
+
+    with TestClient(app) as novo, caplog.at_level(logging.ERROR, logger="uvicorn.error"):
+        r = novo.post("/api/auth/login", json={"senha": SENHA})
+        assert r.status_code == 503, r.text
+        r = novo.post("/api/auth/login", json={"senha": SENHA, "codigo_totp": totp.now()})
+        assert r.status_code == 503, r.text
+        # Senha errada: 401 comum, sem sinal de que existe MFA (nem de que ele está ilegível).
+        r = novo.post("/api/auth/login", json={"senha": "senha-errada-123!"})
+        assert r.status_code == 401
+        assert r.json()["detail"] == "E-mail ou senha incorretos"
+
+    r = autenticado.get("/api/auth/mfa")
+    assert r.status_code == 200 and r.json() == {"ativo": True}
+    assert "ilegível" in caplog.text
+    assert totp.secret not in caplog.text
+
+
+def test_chave_fernet_malformada_falha_alto_e_preserva_o_plano(banco_antigo, monkeypatch):
+    _, copia = banco_antigo
+    monkeypatch.setattr(cripto, "chave_mestra", lambda: b"nao-e-uma-chave-fernet")
+
+    with pytest.raises(RuntimeError) as exc:
+        inicializacao.inicializar()
+
+    assert "FINCONTROL_FERNET_KEY" in str(exc.value)
+    assert SEGREDO not in str(exc.value) and PENDENTE not in str(exc.value)
+    assert _linhas_totp(copia) == {"totp_secret": SEGREDO, "totp_secret_pendente": PENDENTE}
+
+
+def test_chave_que_nao_confere_na_releitura_preserva_o_plano(banco_antigo, monkeypatch):
+    """A conferência pós-gravação é o que autoriza o DELETE: se o round trip não fecha, nada é apagado."""
+    _, copia = banco_antigo
+    monkeypatch.setattr(cripto, "descriptografar", lambda token: "outro-valor")
+
+    with pytest.raises(RuntimeError):
+        inicializacao.inicializar()
+
+    assert _linhas_totp(copia) == {"totp_secret": SEGREDO, "totp_secret_pendente": PENDENTE}

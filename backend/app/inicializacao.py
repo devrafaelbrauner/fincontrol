@@ -14,7 +14,7 @@ import logging
 import re
 import threading
 
-from . import segredos
+from . import segredos, totp_segredo
 from .auth import COOKIE_SECURE, IS_PROD, MODO_DESKTOP
 from .db import connect, migrate
 from .segredos import Segredos
@@ -77,6 +77,18 @@ def _validar_ambiente(snap: Segredos) -> None:
         )
 
 
+def _cifrar_totp_legado() -> None:
+    """Cifra no banco a semente do TOTP que ainda esteja em texto plano (banco antigo).
+
+    Falha alto (RuntimeError) se a chave Fernet for inválida ou a conferência falhar, e
+    nesse caso nada é apagado: o plano continua no banco e o boot não conclui."""
+    db = connect()
+    try:
+        totp_segredo.cifrar_legado(db)
+    finally:
+        db.close()
+
+
 def _avisar_se_sem_conta() -> None:
     """Banco sem conta em produção = instância sem dono: crie via setup_user.
 
@@ -100,9 +112,10 @@ def inicializar() -> None:
     """Prepara o processo para servir: retrata os segredos, valida, migra e avisa.
 
     Ordem: tirar o retrato dos segredos -> validar o ambiente (antes de tocar no banco:
-    configuração recusada não cria nem migra nada) -> `migrate()` -> avisar se não há
-    conta em produção. Idempotente: a trava e a flag (marcada só depois do sucesso)
-    fazem `migrate` rodar uma vez mesmo com várias chamadas e vários `lifespan`. Se algo
+    configuração recusada não cria nem migra nada) -> `migrate()` -> cifrar o TOTP que
+    ainda esteja em texto plano -> avisar se não há conta em produção. Idempotente: a trava
+    e a flag (marcada só depois do sucesso) fazem `migrate` rodar uma vez mesmo com várias
+    chamadas e vários `lifespan`. Se algo
     falhar, o retrato é descartado — os acessores estritos passam a levantar em vez de
     usar a configuração recusada — e uma nova tentativa é permitida.
 
@@ -117,6 +130,7 @@ def inicializar() -> None:
         try:
             _validar_ambiente(snap)
             migrate()
+            _cifrar_totp_legado()
             _avisar_se_sem_conta()
         except BaseException:
             segredos.descartar()

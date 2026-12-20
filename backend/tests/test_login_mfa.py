@@ -1,7 +1,7 @@
 """Login em duas etapas: a senha é conferida antes de pedir o código do MFA."""
 import pyotp
 
-from app import auth
+from app import totp_segredo
 from app.db import connect
 
 from .conftest import SENHA
@@ -10,7 +10,7 @@ from .conftest import SENHA
 def _com_mfa() -> pyotp.TOTP:
     segredo = pyotp.random_base32()
     db = connect()
-    auth._config_set(db, "totp_secret", segredo)
+    totp_segredo.gravar(db, segredo)
     db.commit()
     db.close()
     return pyotp.TOTP(segredo)

@@ -8,7 +8,7 @@ import time
 
 import pyotp
 
-from app import auth, segredos
+from app import auth, segredos, totp_segredo
 from app.db import connect
 
 from .conftest import SENHA
@@ -284,7 +284,7 @@ def test_codigo_totp_nao_vale_duas_vezes_mesmo_com_login_intercalado(cliente):
     seguinte para liberar o replay do anterior dentro da janela de validade."""
     segredo = pyotp.random_base32()
     db = connect()
-    auth._config_set(db, "totp_secret", segredo)
+    totp_segredo.gravar(db, segredo)
     db.commit()
     db.close()
 
