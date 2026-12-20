@@ -232,6 +232,36 @@ def test_stdin_invalido_sai_com_erro_rapido(tmp_path, linha):
         s.encerrar()
 
 
+def test_porta_ocupada_sai_com_codigo_4(tmp_path):
+    segredos = _segredos()
+    # O `listen()` é o que faz o 2º bind falhar com EADDRINUSE em macOS/Linux.
+    with socket.socket() as ocupante:
+        ocupante.bind(("127.0.0.1", 0))
+        ocupante.listen()
+        porta = ocupante.getsockname()[1]
+        s = Sidecar(tmp_path / "app-data", _linha(segredos), porta=porta)
+        try:
+            inicio = time.monotonic()
+            s.proc.wait(timeout=15)
+            assert time.monotonic() - inicio < 15
+            assert s.proc.returncode == 4
+            saida = s.texto_saida()
+            assert "fincontrol-backend:" in saida
+            assert "indisponível" in saida
+            for v in segredos.values():
+                assert v not in saida
+            assert not (tmp_path / "app-data" / "fincontrol.db").exists()  # bind antes do banco
+        finally:
+            s.encerrar()
+
+
+def test_segundo_bind_na_porta_do_sidecar_falha(no_ar):
+    with socket.socket() as outro:
+        outro.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        with pytest.raises(OSError):
+            outro.bind(("127.0.0.1", no_ar.porta))
+
+
 def _banco_antigo(db_path: Path, aplicar: int) -> None:
     """Banco como um app de versão anterior deixaria: as `aplicar` primeiras migrações."""
     db_path.parent.mkdir(parents=True)
