@@ -32,9 +32,12 @@ AppKit antigo em `macos/` ficou como fallback experimental — ver
 cd backend
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-.venv/bin/python -m app.setup_user     # define senha e 2FA (primeira vez)
-.venv/bin/uvicorn app.main:app --reload
+FINCONTROL_ENV=dev .venv/bin/python -m app.setup_user     # define senha e 2FA (primeira vez)
+FINCONTROL_ENV=dev .venv/bin/uvicorn app.main:app --reload
 ```
+
+Em desenvolvimento `FINCONTROL_ENV=dev` é obrigatório: sem a variável, o backend recusa subir
+(só o app desktop/Android, que são modos embutidos, dispensam).
 
 ### Frontend (porta 5173, com proxy para /api)
 

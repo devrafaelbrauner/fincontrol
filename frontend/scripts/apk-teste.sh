@@ -130,7 +130,7 @@ APK pronto: $DESTINO   (aponta para $BASE)
 Antes de abrir no celular, suba o backend ACESSÍVEL NA REDE — o comando de
 sempre usa 127.0.0.1 e o celular não enxerga:
 
-  cd backend && FINCONTROL_SECRET_KEY=$CHAVE ${FERNET_ENV}\\
+  cd backend && FINCONTROL_ENV=dev FINCONTROL_SECRET_KEY=$CHAVE ${FERNET_ENV}\\
     .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port $PORTA
 
 A chave acima foi sorteada agora. NÃO rode sem ela: em modo dev o SECRET_KEY

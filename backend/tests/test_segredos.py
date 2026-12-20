@@ -71,7 +71,7 @@ def test_retrato_sobrevive_a_limpeza_do_ambiente(monkeypatch):
 
 
 def test_dev_sem_retrato_carrega_sob_demanda(monkeypatch):
-    monkeypatch.delenv("FINCONTROL_ENV", raising=False)
+    monkeypatch.setenv("FINCONTROL_ENV", "dev")
     monkeypatch.delenv("FINCONTROL_MODO", raising=False)
     monkeypatch.setenv("FINCONTROL_SECRET_KEY", CHAVE_BOA)
     _sem_cache(monkeypatch)
@@ -81,7 +81,7 @@ def test_dev_sem_retrato_carrega_sob_demanda(monkeypatch):
 
 
 def test_dev_com_chave_default_nao_levanta(monkeypatch):
-    monkeypatch.delenv("FINCONTROL_ENV", raising=False)
+    monkeypatch.setenv("FINCONTROL_ENV", "dev")
     monkeypatch.delenv("FINCONTROL_MODO", raising=False)
     monkeypatch.setattr(segredos, "_cache", _retrato(secret_key=segredos.SECRET_KEY_DEFAULT))
 
@@ -124,7 +124,7 @@ def test_estrito_com_chave_boa_devolve_a_chave(monkeypatch):
 
 
 def test_descartar_zera_o_retrato(monkeypatch):
-    monkeypatch.delenv("FINCONTROL_ENV", raising=False)
+    monkeypatch.setenv("FINCONTROL_ENV", "dev")
     monkeypatch.delenv("FINCONTROL_MODO", raising=False)
     segredos.carregar()
     segredos.descartar()
@@ -133,7 +133,7 @@ def test_descartar_zera_o_retrato(monkeypatch):
 
 @pytest.mark.parametrize("env,modo,esperado", [
     ("production", "", True), ("prod", "", True), (" Production ", "", True),
-    ("dev", "", False), ("", "", False),
+    ("dev", "", False), ("", "", True), ("   ", "", True),
     ("dev", "desktop", True), ("dev", "android", True), ("dev", " Desktop ", True),
     ("dev", "outro", False), ("staging", "", False),
 ])
@@ -143,8 +143,31 @@ def test_modo_estrito(monkeypatch, env, modo, esperado):
     assert segredos.modo_estrito() is esperado
 
 
-def test_chave_mestra_sobrevive_a_limpeza_do_ambiente(monkeypatch):
+@pytest.mark.parametrize("valor,esperado", [
+    (None, None), ("", None), ("   ", None),
+    (" Production ", "production"), ("DEV", "dev"), ("staging", "staging"),
+])
+def test_ambiente_normaliza_e_trata_ausente_como_none(monkeypatch, valor, esperado):
+    if valor is None:
+        monkeypatch.delenv("FINCONTROL_ENV", raising=False)
+    else:
+        monkeypatch.setenv("FINCONTROL_ENV", valor)
+    assert segredos.ambiente() == esperado
+
+
+def test_ambiente_ausente_sem_retrato_falha_fechado_em_vez_de_recair_em_dev(monkeypatch):
     monkeypatch.delenv("FINCONTROL_ENV", raising=False)
+    monkeypatch.delenv("FINCONTROL_MODO", raising=False)
+    monkeypatch.setenv("FINCONTROL_SECRET_KEY", CHAVE_BOA)
+    _sem_cache(monkeypatch)
+
+    with pytest.raises(RuntimeError, match="inicializar"):
+        segredos.atual()
+    assert segredos._cache is None
+
+
+def test_chave_mestra_sobrevive_a_limpeza_do_ambiente(monkeypatch):
+    monkeypatch.setenv("FINCONTROL_ENV", "dev")
     monkeypatch.delenv("FINCONTROL_MODO", raising=False)
     monkeypatch.setenv("FINCONTROL_SECRET_KEY", CHAVE_BOA)
     monkeypatch.delenv("FINCONTROL_FERNET_KEY", raising=False)

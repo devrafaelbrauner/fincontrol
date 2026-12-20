@@ -20,8 +20,8 @@ gerar() {
 	# Chave Fernet = 32 bytes em base64 url-safe.
 	echo "FINCONTROL_FERNET_KEY=$(openssl rand -base64 32 | tr '+/' '-_')"
 	echo
-	echo "   (SECRET_KEY assina os JWT; FERNET_KEY cifra a chave do OpenRouter.)"
-	echo "   Guarde-os: trocar a FERNET_KEY torna a chave do OpenRouter salva ilegível."
+	echo "   (SECRET_KEY assina os JWT; FERNET_KEY cifra a chave do OpenRouter e o segredo do 2FA.)"
+	echo "   Guarde-os: trocar a FERNET_KEY torna ilegíveis a chave do OpenRouter salva e o segredo do 2FA (login)."
 }
 
 validar() {
