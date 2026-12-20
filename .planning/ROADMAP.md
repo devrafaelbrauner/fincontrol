@@ -107,7 +107,15 @@ Plans:
   4. Após a migration aditiva `024`, `totp_secret` fica cifrado em repouso, o login com MFA de uma conta existente continua funcionando e o teste de migração usa cópia de banco
   5. Erros do provedor de IA chegam ao cliente como mensagens fixas e o detalhe aparece só no log do servidor
   6. `/api/auth/status` e `/api/auth/webauthn/status` não revelam se há conta ou passkey, e o feed `/calendar/{token}.ics` devolve 429 acima do limite
-**Plans**: TBD
+**Plans**: 6 plans
+
+Plans:
+- [ ] 05-01-PLAN.md — `FINCONTROL_ENV` obrigatório: `segredos.ambiente()`, recusa no boot, conftest/README/.env.example/apk-teste em `dev` explícito (SEC-03)
+- [ ] 05-02-PLAN.md — Erros da IA com mensagem fixa e detalhe sanitizado só no log (12 rotas) + feed `.ics` limitado a 10/min (SEC-06, SEC-07)
+- [ ] 05-03-PLAN.md — `totp_secret` cifrado em repouso: `totp_segredo.py`, backfill no boot, migration `024` com gatilhos, falha fechada com chave trocada (SEC-04)
+- [ ] 05-04-PLAN.md — Passkey opaca: `login/begin` uniforme com id-isca, `webauthn/status` constante e Login sem `temPasskey` (SEC-07)
+- [ ] 05-05-PLAN.md — Teto de login só por IP, desativar MFA com senha + TOTP (com UI) e status/login opacos em produção (SEC-01, SEC-02, SEC-07)
+- [ ] 05-06-PLAN.md — Documentação (pré-deploy da chave Fernet, rollback, CHANGELOG) e bateria final da fase (SEC-01..04, 06, 07)
 
 ### Phase 6: Cadeia de Deploy, Release e Sidecar
 **Goal**: Nenhum deploy, build de release ou sidecar desktop consegue sair inseguro, adulterado ou com versão inconsistente
