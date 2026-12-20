@@ -412,19 +412,22 @@ expect(esperaDoRetryAfter("86400", 0)).toBe(300_000);  // teto
 | A4 | O padrão de 60 s é o caminho efetivo em apps nativos/modo local por falta de `expose_headers` | Pitfall 4 | Se o CORS for exposto depois, o header passa a valer sem mudança no cliente. Não verificado em runtime nativo (só pela leitura do middleware). |
 | A5 | Aba v2 aberta receberá `VersionError` ao reabrir com versão 2 depois do upgrade v3 | Runtime State Inventory | Comportamento da especificação do IndexedDB (`open` com versão menor que a existente rejeita); não reproduzido em spike. Impacto: erro visível até recarregar. |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **`Access-Control-Expose-Headers: Retry-After` no backend**
+1. **`Access-Control-Expose-Headers: Retry-After` no backend** (RESOLVED)
    - What we know: o header é emitido, o CORS não o expõe cross-origin (`main.py:280-281`).
    - What's unclear: se vale uma fase/backlog de backend; a Fase 3 é só-cliente.
    - Recommendation: manter o padrão de 60 s e registrar item de backlog.
+   - **Decisão (plano 03-02):** fora de escopo e deferido. O cliente lê o header quando visível (web same-origin) e usa o padrão de 60 s no nativo/modo local; backend inalterado, `expose_headers=["Retry-After"]` fica como item de backlog documentado no objetivo do 03-02. Nenhum teste presume a leitura do header em modo nativo.
 
-2. **Estilo do `Armazem` para a `fila` (descritor por loja vs. métodos próprios)**
+2. **Estilo do `Armazem` para a `fila` (descritor por loja vs. métodos próprios)** (RESOLVED)
    - What we know: ambos funcionam; o descritor mexe menos nos testes.
    - Recommendation: descritor `envelope` por loja dentro de `ArmazemIndexedDB`, `adicionar` na interface; planner pode optar pelo outro desde que `armazemMemoria` e o IDB real tenham a mesma semântica de gerador.
+   - **Decisão (plano 03-01):** descritor por loja dentro de `ArmazemIndexedDB` (a `fila` guarda o `ItemFila` cru, o `cache` mantém o envelope) e `Armazem.adicionar` na interface; `armazemMemoria` com contador atômico, sem `await` entre ler o contador e gravar.
 
-3. **Mensagem do `AvisoSair` durante o intervalo do 429**
+3. **Mensagem do `AvisoSair` durante o intervalo do 429** (RESOLVED)
    - O texto "o servidor devolveu erro" é aceitável; mencionar a espera é opcional e foi deixado fora (UI-SPEC não o inclui).
+   - **Decisão (plano 03-02):** `AvisoSair` fica inalterado; o 429 não sinaliza rede, então `motivoDaFalha` cai em "o servidor devolveu erro", que é verdadeiro.
 
 ## Environment Availability
 

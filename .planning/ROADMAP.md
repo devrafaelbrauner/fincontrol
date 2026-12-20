@@ -68,7 +68,12 @@ Plans:
   2. Um item `permanente` aparece na `OfflineBar` e o usuário consegue descartá-lo
   3. Uma resposta 429 durante a sincronização vira erro retentável e a nova tentativa respeita `Retry-After`
   4. Com todos os valores em R$ 0,00 a Visão geral não exibe "fecha o mês com economia"
-**Plans**: TBD
+**Plans**: 4 plans
+Plans:
+- [ ] 03-01-PLAN.md — Id atômico da fila: teste de concorrência vermelho, `autoIncrement` e banco IndexedDB v3 com migração (BUG-01)
+- [ ] 03-02-PLAN.md — 429 vira erro retentável e `sincronizar()` respeita `Retry-After` (BUG-02, depende de 03-01)
+- [ ] 03-03-PLAN.md — `OfflineBar` mostra e descarta itens `permanente` (BUG-02)
+- [ ] 03-04-PLAN.md — Visão geral com mês todo zerado sem "fecha o mês com economia" (BUG-03)
 **UI hint**: yes
 
 ### Phase 4: Refatoração do Backend
