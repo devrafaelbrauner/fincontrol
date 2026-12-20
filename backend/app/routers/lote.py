@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from ..db import get_db
-from ..util import DataISO
+from ..util import DataISO, montar_set
 
 router = APIRouter(prefix="/lote", tags=["lote"])
 
@@ -25,6 +25,14 @@ router = APIRouter(prefix="/lote", tags=["lote"])
 TABELAS = {
     "variavel": "lancamentos_variaveis",
     "entrada": "entradas",
+}
+
+# O SET do UPDATE é interpolado, então o nome da coluna nunca pode vir de fora:
+# `montar_set` só aceita estas. Lista POR TABELA — `entradas` não tem coluna
+# `forma_pagamento`; se ela chegasse lá, seria falha dura em vez de SQL inválido.
+COLUNAS_EDITAVEIS_POR_TABELA = {
+    "lancamentos_variaveis": frozenset({"categoria_id", "data", "forma_pagamento"}),
+    "entradas": frozenset({"categoria_id", "data"}),
 }
 
 # Mesmos valores do CHECK (forma_pagamento ...) das tabelas e do Literal dos
@@ -165,22 +173,22 @@ def aplicar_lote(body: LoteIn, db: sqlite3.Connection = Depends(get_db, scope="f
                             categoria_id=body.alteracoes.categoria_id)
 
     # ---- aplicação ------------------------------------------------------------
-    sets = ", ".join(f"{c} = ?" for c in campos)
     alterados = 0
     for tabela in TABELAS:
         ids = [i.id for i in body.itens if i.tabela == tabela]
         if not ids:
             continue
+        sets, valores = montar_set(campos, COLUNAS_EDITAVEIS_POR_TABELA[TABELAS[tabela]])
         marcadores = ", ".join("?" * len(ids))
         try:
             # Um único UPDATE por tabela: parcial por construção é impossível.
             # `atualizado_em` e `versao` seguem a regra dos PATCH (carimbo e
             # contador sobem em toda escrita).
-            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — sets são nomes de colunas literais do schema (campos já filtrados pelo schema pydantic); valores vão em parâmetros
+            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — colunas via montar_set + lista por tabela; TABELAS[tabela] vem do dicionário fechado; valores e ids via "?"
             cur = db.execute(
                 f"UPDATE {TABELAS[tabela]} SET {sets}, atualizado_em = CURRENT_TIMESTAMP, "
                 f"versao = versao + 1 WHERE id IN ({marcadores})",
-                (*campos.values(), *ids),
+                (*valores, *ids),
             )
         except sqlite3.IntegrityError:
             # Rede de segurança da FK de categoria (linha apagada entre a
