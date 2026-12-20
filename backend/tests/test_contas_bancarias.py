@@ -55,7 +55,7 @@ def test_conta_sem_leitura_nao_finge_ter_zero(db, autenticado):
 
 
 def test_primeira_leitura_nao_tem_com_o_que_comparar(db, autenticado):
-    conta = criar(autenticado, saldo_inicial_cents=100_000)
+    criar(autenticado, saldo_inicial_cents=100_000)
     c = listar(autenticado)["itens"][0]
     assert c["saldo_cents"] == 100_000
     assert c["saldo_anterior_cents"] is None

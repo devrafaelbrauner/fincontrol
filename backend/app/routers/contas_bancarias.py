@@ -19,7 +19,7 @@ from datetime import date, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, model_validator
 
 from ..db import get_db
 from ..util import agora_iso, conferir_versao, somar_meses, validar_competencia, vencimento

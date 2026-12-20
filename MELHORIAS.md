@@ -28,6 +28,8 @@ delas é compromisso de entrega.
   do caminho `aarch64-apple-darwin/`, não do nome do arquivo.
 - [ ] **CI conferir tag × versão** — uma `v1.2.2` sem atualizar `VERSION`/`Cargo.toml`
   deixaria o app em 1.2.1 e o updater ofereceria a mesma atualização em loop.
+  Já feito parcialmente: o job `guarda` do `release.yml` confere tag, `VERSION` e espelhos
+  (PR #91); faltam `Cargo.toml` e a falha de `latest-json.mjs`.
 - [x] **Fixar as actions do workflow por SHA** (17 tags mutáveis, achado do semgrep)
   e restringir `VITE_API_BASE` ao passo de build — feito no branch
   `seguranca-achados-scanner` (run `fincontrol-r12-scanner`): os 17 `uses:` com o
@@ -220,7 +222,7 @@ delas é compromisso de entrega.
 - [ ] **Achados não bloqueantes da run r12 (scanner)** (`fincontrol-r12-scanner/qa/code-review.md`,
   `security-appsec.md`):
   - Dependabot para GitHub Actions: sem atualizador, os SHAs fixados envelhecem (dono: devops);
-  - `returntocorp/semgrep-action@v1` roda o semgrep 1.36.0; trocar pela CLI atual (dono: devops);
+  - `returntocorp/semgrep-action@v1` roda o semgrep 1.36.0; trocar pela CLI atual (dono: devops) — feito: o `security.yml` usa o semgrep 1.187.0 via pipx (PR #100);
   - alinhar o gitleaks da CI (8.24.3, que não decodifica base64) com o local (8.30.1)
     (dono: devops);
   - actions em Node 20 deprecado (`actions/checkout@v4`, `gitleaks/gitleaks-action@v2`,
@@ -247,6 +249,8 @@ delas é compromisso de entrega.
 
 ## Onda de correções 2026-12 (verificação completa; PRs #87–#97)
 
+#87–#95 e #98–#104 estão mesclados; #92, #96 e #97 são drafts fora da `main` (branches `origin/nx/*`).
+
 Achados que ficaram fora do raio dos PRs. Cada um tem dono provável (fatia) em vez de linha solta.
 
 ### Apps / distribuição
@@ -272,11 +276,12 @@ Achados que ficaram fora do raio dos PRs. Cada um tem dono provável (fatia) em 
 - [x] **Importador OFX/CSV com teto por IP próprio** (PR #103: 10/min em `analisar` e `confirmar`; os 3 `nosemgrep` agora cobrem a linha certa). em `/importar/*` (conferir os tetos existentes); semgrep: 3 falsos positivos de SQL em `entradas.py:51`, `lote.py:126`, `transferencias.py:106` (os `nosemgrep` de `lote` não casam a linha).
 
 ### Dados / offline
-- [ ] **Chavear cache e fila do IndexedDB por servidor + usuário**, contador de geração para gravação em voo depois da limpeza de sessão, `Login` limpar offline quando o usuário do token muda, aviso antes do "Sair" quando há escritas pendentes (a fila é descartada no logout), cifrar o cache de GET com a chave do cofre no nativo.
+- [ ] **Chavear cache e fila do IndexedDB por servidor + usuário**, contador de geração para gravação em voo depois da limpeza de sessão, `Login` limpar offline quando o usuário do token muda, cifrar o cache de GET com a chave do cofre no nativo.
 - [ ] **Fila offline**: `enfileirar` calcula o próximo id e grava sem transação única (duas abas podem colidir); mensagem amigável quando o IndexedDB falha; `getAll` da migração sem tratamento.
 - [ ] **Backup em zip (PR #97) — 2 MÉDIOs abertos da 3ª revisão appsec (ciclos esgotados; cabem numa próxima fatia antes de expor na UI)**: (a) a comparação de schema normaliza espaços e um comentário `--` com a quebra de linha removida engole colunas/CHECK sem diferença visível (comparar o `sql` sem normalizar e por `pragma_table_xinfo`/`foreign_key_list`/`index_xinfo`); (b) `perfil_*` que só existe no zip fica no banco vivo e pode trancar o login (apagar todas as `perfil_%` do destino antes de copiar). BAIXOs: `sqlite_sequence` do zip com `seq` gigante; `user_version`/`application_id`/`auto_vacuum` do zip chegam ao banco vivo; tipos errados em `*_cents`. Antes de confiar: importar uma cópia REAL do banco da VPS/Android em ambiente descartável. Outros itens do PR #97 — espaço em disco no Android (zip + extraído + `aplicar.db` + cópia prévia; `pre-importacao-*` nunca são podadas; staging expirado fica até a próxima análise), escritas entre a cópia prévia e a troca se perdem, trava presa durante upload lento, import com banco virgem sem sessão (S4b).
 
 ### Onda 3 (PRs #99–#104): o que ficou
+#87–#95 e #98–#104 estão mesclados; #92, #96 e #97 são drafts fora da `main`.
 - [ ] **Fila offline com dono** — os itens não guardam o usuário; com "Criar conta" aberta, outro usuário no mesmo servidor poderia reenviar a fila de quem expirou. Gravar o id do usuário no item ao enfileirar e só reenviar quando bater. Itens `permanente` (4xx) só aparecem dentro do diálogo de saída: mostrá-los na `OfflineBar` com ação de descartar; e "Sair mantendo a fila" no diálogo de sessão expirada (PR #99).
 - [ ] **Passkey: `login/begin` e `status`** — o `GET /auth/webauthn/status` é público e devolve `cadastrado`; esconder o estado exige tirar o campo e mudar a tela de login (decisão do dono, PR #103).
 - [ ] **Teste de 429 no login** — o teste do handler cobre só a rota de IA (10/min); falta `/auth/login` (5/min por IP e 30/min global) assertando `Retry-After`; `Retry-After` poderia ser o tempo restante (`get_window_stats`) (PR #101).

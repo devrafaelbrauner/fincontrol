@@ -82,7 +82,7 @@ def test_patch_de_campos_simples(db, autenticado):
     r = autenticado.post("/api/regras", json=corpo_regra()).json()
     assert autenticado.patch(f"/api/regras/{r['id']}", json={}).status_code == 400
     assert autenticado.patch(f"/api/regras/{r['id']}", json={"nome": "Novo nome"}).json()["nome"] == "Novo nome"
-    assert autenticado.patch(f"/api/regras/999999", json={"nome": "x"}).status_code == 404
+    assert autenticado.patch("/api/regras/999999", json={"nome": "x"}).status_code == 404
 
 
 # ---------- validação 422 ----------
