@@ -672,8 +672,22 @@ def mfa_confirmar(request: Request, response: Response, body: CodigoBody,
 def mfa_desativar(request: Request, response: Response, body: CodigoBody,
                   db: sqlite3.Connection = Depends(get_db, scope="function"),
                   x_refresh_token: str | None = Header(default=None)):
+    """Desativa o MFA: exige a senha atual E o TOTP vigente (SEC-01).
+
+    Quem só tem uma sessão roubada não tem a senha. A senha é conferida ANTES do
+    TOTP porque `_totp_ja_usado` grava o código como gasto: verificá-lo primeiro
+    queimaria o código do dono num erro de digitação da senha. Senha ausente ou
+    errada é 403 (nunca 401: o frontend leria como sessão expirada e derrubaria
+    o dono); código errado ou repetido é 400."""
     if not totp_segredo.existe(db):
         return {"ativo": False}
+    senha_hash = config_get(db, "senha_hash")
+    if not body.senha or not senha_hash:
+        raise HTTPException(403, "Confirme com a senha atual para desativar o MFA")
+    try:
+        ph.verify(senha_hash, body.senha)
+    except VerificationError:
+        raise HTTPException(403, "Confirme com a senha atual para desativar o MFA")
     secret = _ler_totp(db)
     codigo = body.codigo.strip()
     if not pyotp.TOTP(secret).verify(codigo, valid_window=1):
