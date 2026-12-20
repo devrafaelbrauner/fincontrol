@@ -251,3 +251,115 @@ def test_chave_que_nao_confere_na_releitura_preserva_o_plano(banco_antigo, monke
         inicializacao.inicializar()
 
     assert _linhas_totp(copia) == {"totp_secret": SEGREDO, "totp_secret_pendente": PENDENTE}
+
+
+# --- Migration 024: gatilhos que impedem recriar o TOTP em texto plano -------------------------------
+
+_MSG_GATILHO = "TOTP em texto plano"
+_UPSERT = (
+    "INSERT INTO config (chave, valor) VALUES (?, ?) "
+    "ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor"
+)
+
+
+@pytest.mark.parametrize("chave", ["totp_secret", "totp_secret_pendente"])
+def test_gatilhos_bloqueiam_texto_plano(chave):
+    db = connect()
+    try:
+        with pytest.raises(sqlite3.IntegrityError, match=_MSG_GATILHO):
+            db.execute("INSERT INTO config (chave, valor) VALUES (?, 'X')", (chave,))
+        db.rollback()
+        with pytest.raises(sqlite3.IntegrityError, match=_MSG_GATILHO):
+            db.execute(_UPSERT, (chave, "X"))
+        db.rollback()
+        assert db.execute("SELECT COUNT(*) FROM config WHERE chave = ?", (chave,)).fetchone()[0] == 0
+    finally:
+        db.close()
+
+
+def test_gatilho_bloqueia_update_para_texto_plano_inclusive_renomeando_a_chave():
+    db = connect()
+    try:
+        db.execute("INSERT INTO config (chave, valor) VALUES ('totp_secret_enc', 'gAAAA-x')")
+        db.commit()
+        # UPDATE de uma linha plana que já exista só é possível com o gatilho fora; aqui a
+        # rota de regressão é renomear o slot cifrado para o nome plano.
+        with pytest.raises(sqlite3.IntegrityError, match=_MSG_GATILHO):
+            db.execute("UPDATE config SET chave = 'totp_secret' WHERE chave = 'totp_secret_enc'")
+        db.rollback()
+        with pytest.raises(sqlite3.IntegrityError, match=_MSG_GATILHO):
+            db.execute("UPDATE config SET chave = 'totp_secret_pendente' WHERE chave = 'totp_secret_enc'")
+        db.rollback()
+        assert db.execute("SELECT valor FROM config WHERE chave = 'totp_secret_enc'").fetchone()[0] == "gAAAA-x"
+    finally:
+        db.rollback()
+        db.close()
+
+
+def test_gatilhos_nao_atrapalham_outras_chaves_nem_delete():
+    db = connect()
+    try:
+        db.execute(_UPSERT, ("totp_secret_enc", "gAAAA-1"))
+        db.execute(_UPSERT, ("totp_secret_enc", "gAAAA-2"))
+        db.execute(_UPSERT, ("totp_secret_pendente_enc", "gAAAA-3"))
+        db.execute(_UPSERT, ("outra_chave", "v"))
+        db.execute("UPDATE config SET valor = 'v2' WHERE chave = 'outra_chave'")
+        db.execute("DELETE FROM config WHERE chave = 'totp_secret'")
+        db.execute("DELETE FROM config")
+        db.commit()
+        assert db.execute("SELECT COUNT(*) FROM config").fetchone()[0] == 0
+    finally:
+        db.close()
+
+
+def test_024_e_a_unica_migration_nova_e_idempotente(banco_antigo):
+    _, copia = banco_antigo
+    nomes = sorted(p.name for p in db_mod.MIGRATIONS_DIR.glob("*.sql"))
+    assert nomes.index("024_totp_cifrado.sql") == 23
+    assert nomes[-1] == "024_totp_cifrado.sql"
+
+    db_mod.migrate()
+    db_mod.migrate()
+
+    conn = sqlite3.connect(copia)
+    try:
+        assert [r[0] for r in conn.execute("SELECT nome FROM schema_migrations ORDER BY nome")] == nomes
+        gatilhos = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'trigger'")}
+    finally:
+        conn.close()
+    assert {"totp_sem_texto_plano_ins", "totp_sem_texto_plano_upd"} <= gatilhos
+
+
+def test_024_nao_toca_o_plano_existente_e_o_backfill_roda_com_os_gatilhos(banco_antigo):
+    _, copia = banco_antigo
+    db_mod.migrate()  # só a 024: cria os gatilhos DEPOIS de o plano já existir
+
+    assert _linhas_totp(copia) == {"totp_secret": SEGREDO, "totp_secret_pendente": PENDENTE}
+    inicializacao.inicializar()
+
+    assert set(_linhas_totp(copia)) == {"totp_secret_enc", "totp_secret_pendente_enc"}
+
+
+def test_gatilho_bloqueia_update_de_valor_numa_linha_plana_ja_existente():
+    # Uma linha plana só existe num banco que o gatilho de INSERT não viu (banco antigo):
+    # simula tirando o gatilho de INSERT dentro de uma transação desfeita ao fim.
+    db = connect()
+    try:
+        db.execute("BEGIN")
+        db.execute("DROP TRIGGER totp_sem_texto_plano_ins")
+        db.execute("INSERT INTO config (chave, valor) VALUES ('totp_secret', 'X')")
+        with pytest.raises(sqlite3.IntegrityError, match=_MSG_GATILHO):
+            db.execute("UPDATE config SET valor = 'Y' WHERE chave = 'totp_secret'")
+        with pytest.raises(sqlite3.IntegrityError, match=_MSG_GATILHO):
+            db.execute(_UPSERT, ("totp_secret", "Z"))
+    finally:
+        db.rollback()
+        db.close()
+    db = connect()
+    try:
+        assert db.execute("SELECT COUNT(*) FROM config WHERE chave = 'totp_secret'").fetchone()[0] == 0
+        assert db.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'totp_sem_texto_plano_ins'"
+        ).fetchone()[0] == 1
+    finally:
+        db.close()
