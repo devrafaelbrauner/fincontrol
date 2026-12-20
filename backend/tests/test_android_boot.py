@@ -186,7 +186,7 @@ def test_health_prova_o_token_da_casca(no_ar):
     nonce = secrets.token_hex(16)
     status, _, corpo = pedir(no_ar["porta"], "GET", "/api/health", {"X-FinControl-Nonce": nonce})
     assert status == 200
-    esperado = hmac.new(no_ar["token"].encode(), nonce.encode(), hashlib.sha256).hexdigest()
+    esperado = hmac.new(no_ar["token"].encode(), f"{no_ar['porta']}:{nonce}".encode(), hashlib.sha256).hexdigest()
     assert json.loads(corpo) == {"ok": True, "prova": esperado}
 
 

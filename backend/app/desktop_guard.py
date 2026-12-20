@@ -14,8 +14,10 @@ Só no modo `android` a lista ganha `https://localhost`, a origem do WebView do 
 outro app é o token. No desktop essa origem segue 403.
 
 `GET /api/health` é a única rota sem token: checa Host e Origin e, com o header
-`X-FinControl-Nonce` (32 hex), responde `{"ok": true, "prova": HMAC-SHA256(token, nonce)}`.
-A casca prova assim que quem responde na porta conhece o token, sem nunca enviá-lo.
+`X-FinControl-Nonce` (32 hex), responde
+`{"ok": true, "prova": HMAC-SHA256(token, "{porta}:{nonce}")}`.
+A casca prova assim que quem responde na porta conhece o token, sem nunca enviá-lo. A porta
+entra na mensagem (SEC-12) para a prova de uma instância não valer em outra porta.
 """
 
 from __future__ import annotations
@@ -37,9 +39,12 @@ _HEX64 = re.compile(r"[0-9a-fA-F]{64}")
 _NONCE = re.compile(r"[0-9a-f]{32}")
 
 
-def prova_de(token: str, nonce: str) -> str:
-    """HMAC-SHA256(chave = token, mensagem = nonce), em hex minúsculo."""
-    return hmac.new(token.encode("utf-8"), nonce.encode("utf-8"), hashlib.sha256).hexdigest()
+def prova_de(token: str, nonce: str, porta: int) -> str:
+    """HMAC-SHA256(chave = token, mensagem = "{porta}:{nonce}"), em hex minúsculo.
+
+    Amarrar a porta impede reaproveitar a prova de outra instância/porta (SEC-12).
+    """
+    return hmac.new(token.encode("utf-8"), f"{porta}:{nonce}".encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def modo_android() -> bool:
@@ -78,6 +83,7 @@ class DesktopGuard:
         if not isinstance(porta, int) or not 1 <= porta <= 65535:
             raise RuntimeError("modo desktop sem FINCONTROL_PORTA válida (1–65535): recusando subir")
         self.app = app
+        self._porta = porta
         self._token = token.encode("utf-8")
         self._token_str = token
         self._host = f"127.0.0.1:{porta}".encode()
@@ -101,7 +107,8 @@ class DesktopGuard:
             if not _NONCE.fullmatch(nonce):
                 erro = (400, "nonce_invalido")
             else:
-                await self._enviar(scope, send, 200, {"ok": True, "prova": prova_de(self._token_str, nonce)})
+                prova = prova_de(self._token_str, nonce, self._porta)
+                await self._enviar(scope, send, 200, {"ok": True, "prova": prova})
                 return
         if erro is None and not self._token_ok(headers.get(HEADER_TOKEN)):
             erro = (401, "token_local")

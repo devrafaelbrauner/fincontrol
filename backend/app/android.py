@@ -6,7 +6,7 @@ fora da main thread, e recebe a porta:
 - `dados`: pasta privada do app (banco, anexos, cópias de antes de migrar);
 - `segredos`: JSON `{"secret_key", "fernet_key", "token"}`, com as regras do stdin do desktop.
   As chaves vêm do cofre da casca (AndroidKeyStore); o `token` (64 hex) a casca sorteia a cada
-  processo, como o `sidecar.rs` do desktop, e com ele prova o `/api/health` (HMAC do nonce)
+  processo, como o `sidecar.rs` do desktop, e com ele prova o `/api/health` (HMAC de `{porta}:{nonce}`)
   antes de usar a porta. Daqui ele não volta: só a casca e este processo o conhecem.
 
 O resto é o contrato do `desktop.py`, reaproveitado: os segredos ficam no `os.environ` só
