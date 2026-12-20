@@ -1,8 +1,8 @@
 ---
 phase: 04-refatoracao-do-backend
 verified: 2026-12-20T12:40:00Z
-status: gaps_found
-score: 4/5 must-haves verified
+status: passed
+score: 5/5 must-haves verified
 covered_files:
   - .planning/phases/04-refatoracao-do-backend/04-01-PLAN.md
   - .planning/phases/04-refatoracao-do-backend/04-01-SUMMARY.md
@@ -47,7 +47,7 @@ gaps:
 
 **Phase Goal:** O backend sobe de forma explícita e previsível, e nenhum PATCH ou rota versionada depende de convenção silenciosa
 **Verified:** 2026-12-20T12:40:00Z
-**Status:** gaps_found
+**Status:** passed (após fechamento de gap, ver abaixo)
 **Re-verification:** No — initial verification
 
 Venvs usados: `/tmp/fcvenv12` (sem plugin) e `/tmp/fcvenv12r` (pytest-randomly 5.1.0). Nada do que está abaixo foi tirado dos SUMMARY: cada linha foi executada ou lida no código atual (HEAD `432d494`).
@@ -130,7 +130,26 @@ Quatro dos cinco critérios do ROADMAP estão provados no código e por execuç�
 
 O critério 3 **não** está atendido. Os executores validaram as sementes 1-5; a semente 7 expõe uma dependência de ordem preexistente que a fase 4 tinha como objetivo eliminar (TEST-05): `test_busca.py` (fixture `db`) não apaga `compromissos`, e `test_compromissos_integracao.py` os deixa para trás. Como o passo `pytest` da CI roda com semente aleatória, essa dependência já produz vermelho intermitente (1 falha em 12 sementes conhecidas: 1-5 pelos executores, 7-13 aqui). A correção é de dois testes e não toca produção; depois dela convém varrer um intervalo maior de sementes (p.ex. 1-30) para achar outros vazamentos do mesmo tipo.
 
+## Gap closure
+
+Gap do critério 3 (ordem aleatória) fechado só em testes, sem tocar produção:
+
+- `tests/test_busca.py`: a fixture `db` agora chama `limpar_movimento(conn)` (helper compartilhado do `conftest.py`, que já inclui `compromissos`) em vez de uma lista manual de quatro tabelas.
+- `tests/test_compromissos_integracao.py`: a fixture `db` ganhou teardown com `limpar_movimento(conn)`, então não deixa compromissos nem `push_subscriptions` para o teste seguinte.
+
+Reprodução antes/depois: `pytest tests -p randomly --randomly-seed=7` (falhava em `test_busca.py::test_periodo_sozinho_e_ordenacao`) passa com 904 passed, 1 skipped.
+
+Varredura executada de fato (`/tmp/fcvenv12r`, pytest-randomly 5.1.0, suíte inteira, `-p randomly --randomly-seed=N`):
+
+- Sementes 1 a 30: todas verdes (904 passed, 1 skipped em cada), sem nenhum outro vazamento de ordem encontrado.
+- `-p no:randomly` (`/tmp/fcvenv12`): 904 passed, 1 skipped.
+- `-k desktop`: 118 passed, tanto aleatório (`/tmp/fcvenv12r`) quanto em ordem de arquivo (`/tmp/fcvenv12`).
+- `ruff check .`: All checks passed.
+
+Critério 3 do ROADMAP atendido; os cinco critérios da fase estão provados.
+
 ---
 
 _Verified: 2026-12-20T12:40:00Z_
+_Gap closure: 2026-12-20_
 _Verifier: Claude (gsd-verifier)_
