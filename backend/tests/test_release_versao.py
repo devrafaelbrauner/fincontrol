@@ -9,12 +9,14 @@ Os testes executam o script real numa árvore temporária (o RAIZ dele vem de
 sem build.
 """
 
+import os
 import re
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 RAIZ_REPO = Path(__file__).resolve().parents[2]
 VERSAO_SH = RAIZ_REPO / "scripts" / "versao.sh"
@@ -168,3 +170,111 @@ def test_cargo_lock_ausente_e_ignorado(tmp_path):
     r = rodar_versao(arvore, "patch")
     assert r.returncode == 0, r.stdout + r.stderr
     assert "ausente" in r.stdout
+
+
+# --- release.yml: `--locked` e portão da `guarda` (SEC-11) -------------------------
+
+RELEASE_YML = RAIZ_REPO / ".github" / "workflows" / "release.yml"
+NOME_PASSO_GUARDA = "Conferir tag == VERSION == espelhos"
+
+
+def _workflow() -> dict:
+    # Atenção: a chave `on:` do workflow vira o booleano True no PyYAML; só se acessa `jobs`.
+    dados = yaml.safe_load(RELEASE_YML.read_text(encoding="utf-8"))
+    assert isinstance(dados, dict) and "jobs" in dados
+    return dados
+
+
+def _como_lista(needs) -> list[str]:
+    return [needs] if isinstance(needs, str) else list(needs or [])
+
+
+def _invocacoes_tauri_build() -> list[str]:
+    """Cada `npx tauri build ...` de todos os `run`, uma por invocação (continuações juntadas)."""
+    achadas: list[str] = []
+    for job in _workflow()["jobs"].values():
+        for passo in job.get("steps", []):
+            run = passo.get("run")
+            if not run:
+                continue
+            logico = re.sub(r"\\\n\s*", " ", run)
+            achadas += re.findall(r"npx tauri build(.*?)(?:\|\||$)", logico, flags=re.M)
+    return achadas
+
+
+def test_workflow_tem_ao_menos_tres_invocacoes_tauri_build():
+    """Não vacuidade: macOS, MSI e o fallback NSIS do Windows."""
+    assert len(_invocacoes_tauri_build()) >= 3
+
+
+def test_todo_tauri_build_usa_locked():
+    for invocacao in _invocacoes_tauri_build():
+        assert invocacao.strip().endswith("-- --locked"), (
+            f"`npx tauri build{invocacao}` sem `-- --locked` — o build resolveria dependências fora do lock"
+        )
+
+
+def test_build_espera_a_guarda_e_release_espera_o_build():
+    jobs = _workflow()["jobs"]
+    assert "guarda" in _como_lista(jobs["build"].get("needs"))
+    assert "build" in _como_lista(jobs["release"].get("needs"))
+
+
+def _passo_guarda() -> dict:
+    passos = _workflow()["jobs"]["guarda"]["steps"]
+    achados = [p for p in passos if p.get("name") == NOME_PASSO_GUARDA]
+    assert len(achados) == 1, f"passo '{NOME_PASSO_GUARDA}' não encontrado em jobs.guarda.steps"
+    return achados[0]
+
+
+def test_guarda_chama_versao_sh_e_confere_formato_da_tag():
+    passo = _passo_guarda()
+    run = passo["run"]
+    assert "scripts/versao.sh" in run
+    assert "tag" in run and "REF_TYPE" in run
+    assert re.search(r"\^v\[0-9\]\+", run), "regex do formato da tag sumiu da guarda"
+    assert set(passo["env"]) == {"REF_TYPE", "REF_NAME"}
+    assert "${{" not in run, "a guarda não deve interpolar expressões no run (injeção de script)"
+
+
+def _rodar_guarda(arvore: Path, ref_type: str, ref_name: str) -> subprocess.CompletedProcess:
+    """Executa o `run` REAL da guarda na árvore temporária, com só REF_* + PATH no ambiente."""
+    script = arvore / "guarda.sh"
+    script.write_text(_passo_guarda()["run"], encoding="utf-8")
+    return subprocess.run(
+        ["bash", str(script)],
+        cwd=arvore,
+        env={"PATH": os.environ["PATH"], "REF_TYPE": ref_type, "REF_NAME": ref_name},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+@pytest.mark.parametrize(
+    "ref_type, ref_name, cargo_toml, cargo_lock, codigo, trecho",
+    [
+        ("tag", f"v{VERSAO_ARVORE}", None, None, 0, ""),
+        ("tag", f"v{VERSAO_ARVORE}-rc.1", None, None, 0, ""),
+        ("tag", "v9.9.9", None, None, 1, "diverge do VERSION"),
+        ("tag", f"v{VERSAO_ARVORE}", "1.0.0", None, 1, ""),
+        ("tag", f"v{VERSAO_ARVORE}", None, "1.0.0", 1, "1.0.0"),
+        ("branch", "main", None, None, 1, "tag v*"),
+        ("tag", VERSAO_ARVORE, None, None, 1, "formato"),
+    ],
+    ids=[
+        "tag-igual",
+        "pre-release",
+        "tag-diverge",
+        "cargo-toml-diverge",
+        "cargo-lock-diverge",
+        "branch",
+        "sem-v",
+    ],
+)
+def test_portao_da_guarda_executado(tmp_path, ref_type, ref_name, cargo_toml, cargo_lock, codigo, trecho):
+    arvore = montar_arvore(tmp_path / "a", toml=cargo_toml, lock=cargo_lock)
+    r = _rodar_guarda(arvore, ref_type, ref_name)
+    saida = r.stdout + r.stderr
+    assert r.returncode == codigo, saida
+    assert trecho in saida, saida
