@@ -242,3 +242,49 @@ def test_preflight_sem_age_e_pubkey_invalida_mostra_as_duas_mensagens(tmp_path):
     assert r.returncode == 1
     assert LINHA_PUBKEY in r.stderr
     assert re.search(r"binário `?age`?|\bage\b não", r.stderr), r.stderr
+
+
+# ── SEC-08: a VPS só instala dependências verificadas por hash ───────────────
+
+
+def _linhas_pip_install(texto: str) -> list[str]:
+    """Linhas de comando (não comentários) que chamam `pip install`."""
+    return [
+        linha
+        for linha in texto.splitlines()
+        if "pip install" in linha and not linha.lstrip().startswith("#")
+    ]
+
+
+def test_deploy_lock_instala_com_require_hashes():
+    instalacoes = [
+        linha
+        for linha in _linhas_pip_install(DEPLOY.read_text())
+        if "--upgrade pip" not in linha
+    ]
+    assert instalacoes, "deploy.sh não instala as dependências do backend"
+    for linha in instalacoes:
+        assert "--require-hashes" in linha, (
+            f"instalação sem verificação de hash em deploy.sh: {linha.strip()!r}. "
+            "Use: pip install -q --require-hashes -r requirements.lock"
+        )
+        assert "requirements.lock" in linha, linha.strip()
+        assert not re.search(r"requirements\.txt", linha), (
+            f"deploy.sh voltou a instalar o requirements.txt sem hash: {linha.strip()!r}"
+        )
+
+
+ARQUIVOS_BASH = sorted(
+    [*(RAIZ_REPO / "deploy").glob("*.sh"), VERSAO_SH], key=lambda p: p.name
+)
+
+
+def test_arquivos_bash_conhecidos_existem():
+    nomes = {p.name for p in ARQUIVOS_BASH}
+    assert {"preflight.sh", "deploy.sh", "backup.sh", "versao.sh"} <= nomes
+
+
+@pytest.mark.parametrize("script", ARQUIVOS_BASH, ids=lambda p: p.name)
+def test_sintaxe_bash(script):
+    r = subprocess.run([BASH, "-n", str(script)], capture_output=True, text=True)
+    assert r.returncode == 0, f"erro de sintaxe em {script}: bash -n {script}\n{r.stderr}"
