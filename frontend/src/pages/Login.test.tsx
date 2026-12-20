@@ -7,6 +7,7 @@ const m = vi.hoisted(() => ({
   isDesktopLocal: vi.fn(() => false),
   isBackendLocal: vi.fn(() => false),
   contaConfigurada: vi.fn(async (): Promise<boolean | null> => true),
+  entrarComPasskey: vi.fn(async (): Promise<void> => {}),
 }));
 
 vi.mock("../plataforma", async (original) => ({
@@ -21,7 +22,7 @@ vi.mock("../api", () => ({
   api: async (caminho: string) =>
     caminho === "/auth/mfa/iniciar" ? { secret: "SEGREDO", otpauth_uri: "otpauth://totp/FinControl?secret=SEGREDO" } : {},
 }));
-vi.mock("../passkeys", () => ({ entrarComPasskey: async () => {}, cadastrarPasskey: async () => {}, temPasskey: async () => false }));
+vi.mock("../passkeys", () => ({ entrarComPasskey: m.entrarComPasskey, cadastrarPasskey: async () => {} }));
 vi.mock("qrcode", () => ({ default: { toDataURL: async () => "data:image/png;base64," } }));
 
 // Mesma fixture de main.test.tsx (convenção do repo: fixtures inline por arquivo).
@@ -59,6 +60,8 @@ async function criarConta() {
 }
 
 afterEach(() => {
+  m.entrarComPasskey.mockReset();
+  m.entrarComPasskey.mockResolvedValue(undefined);
   cleanup();
   vi.unstubAllGlobals();
   sessionStorage.clear();
@@ -95,6 +98,48 @@ describe("saídas do Login por senha: a marca é gravada antes de navegar", () =
     await criarConta();
     fireEvent.click(screen.getByRole("button", { name: "Pular por enquanto" }));
     expect(idas).toEqual([{ para: "/", marca: expect.any(String) }]);
+  });
+});
+
+describe("login sem depender de booleanos de passkey", () => {
+  it("servidor: formulário de senha e botão de passkey, sem consultar status", async () => {
+    emPlataforma("servidor");
+    m.contaConfigurada.mockResolvedValue(true);
+    render(<Login />);
+    expect(await screen.findByLabelText("Senha")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Entrar com passkey" })).toBeTruthy();
+    expect(m.entrarComPasskey).not.toHaveBeenCalled();
+  });
+
+  it("clicar em Entrar com passkey chama entrarComPasskey; falha mostra o erro e mantém a senha", async () => {
+    emPlataforma("servidor");
+    m.contaConfigurada.mockResolvedValue(true);
+    m.entrarComPasskey.mockRejectedValue(new Error("Passkey desconhecida"));
+    render(<Login />);
+    fireEvent.click(await screen.findByRole("button", { name: "Entrar com passkey" }));
+    expect(await screen.findByText("Passkey desconhecida")).toBeTruthy();
+    expect(m.entrarComPasskey).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText("Senha")).toBeTruthy();
+  });
+
+  it.each(["desktop", "android"] as const)("%s (modo local): senha, sem botão de passkey", async (plataforma) => {
+    emPlataforma(plataforma);
+    m.contaConfigurada.mockResolvedValue(true);
+    render(<Login />);
+    expect(await screen.findByLabelText("Senha")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Entrar com passkey" })).toBeNull();
+  });
+
+  it("conta indisponível (null) abre o login mantendo o link Criar conta; true o esconde", async () => {
+    emPlataforma("servidor");
+    m.contaConfigurada.mockResolvedValue(null);
+    render(<Login />);
+    expect(await screen.findByText("Criar conta")).toBeTruthy();
+    cleanup();
+    m.contaConfigurada.mockResolvedValue(true);
+    render(<Login />);
+    await screen.findByLabelText("Senha");
+    expect(screen.queryByText("Criar conta")).toBeNull();
   });
 });
 

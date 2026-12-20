@@ -87,7 +87,9 @@ function respostaParaJson(cred: PublicKeyCredential): Record<string, unknown> {
   return base;
 }
 
-/** Login por passkey. Sem passkey cadastrada (404) lança — o chamador cai para senha. */
+/** Login por passkey. O servidor responde igual com ou sem passkey cadastrada: sem
+ *  credencial, a falha aparece como o erro do navegador ou 401 "Passkey desconhecida"
+ *  — lança e o chamador mostra a mensagem, com a senha sempre disponível. */
 export async function entrarComPasskey(): Promise<void> {
   exigirWebauthn();
   const inicio = await api<{ token: string; opcoes: Record<string, unknown> }>(
@@ -103,17 +105,6 @@ export async function entrarComPasskey(): Promise<void> {
     });
   await aplicarSessao(sessao);
   window.location.href = "/";
-}
-
-/** Há passkey cadastrada? Decide se o login mostra o botão primeiro.
- *  GET /status de propósito: o begin cria desafio e conta no rate limit. */
-export async function temPasskey(): Promise<boolean> {
-  try {
-    const r = await api<{ cadastrado: boolean }>("/auth/webauthn/status");
-    return r.cadastrado === true;
-  } catch {
-    return false;
-  }
 }
 
 /** Cadastra a passkey deste aparelho (logado). */
