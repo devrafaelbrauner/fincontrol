@@ -86,7 +86,15 @@ Plans:
   3. A suíte do backend passa em ordem aleatória, com `-p no:randomly` e com `-k` isolando os testes de desktop
   4. Todo PATCH que monta `UPDATE ... SET` usa lista de colunas permitidas ou o helper único, e um teste com chave injetada falha se uma coluna não permitida for aceita
   5. Um teste varre `app.routes` e falha se uma rota mutável de tabela versionada não exigir `If-Match`
-**Plans**: TBD
+**Plans**: 6 plans
+
+Plans:
+- [ ] 04-01-PLAN.md — Helper `montar_set` + `ColunaNaoPermitida` e os PATCH de categorias, compromissos, metas e itens com teste de chave injetada (DEBT-03)
+- [ ] 04-02-PLAN.md — Teste closed-world que varre as rotas (`iter_route_contexts`) e exige `If-Match` nas 26 rotas registradas, com exceções documentadas e backlog (DEBT-04, TEST-05)
+- [ ] 04-03-PLAN.md — Retrato de segredos lazy e fail-closed (`segredos.py`); `auth` e `cripto` deixam de resolver segredos no import (DEBT-01)
+- [ ] 04-04-PLAN.md — Os 6 sítios restantes de `UPDATE ... SET` (lote, contas, regras, transferências, variáveis), schema e guarda por AST (DEBT-03)
+- [ ] 04-05-PLAN.md — `inicializar()` explícito: `import app.main` sem efeitos, `lifespan`/`desktop.py`/`android.py` chamam o boot, guarda do desktop tardia e VAPID lazy (DEBT-01)
+- [ ] 04-06-PLAN.md — Testes de desktop independentes de ordem e comportamentais, `pytest-randomly` pinado com hash e CI em três passos (DEBT-02, TEST-05)
 
 ### Phase 5: Endurecimento de Autenticação e API
 **Goal**: Contas, segredos e respostas do backend não permitem que um token roubado, um atacante ou o provedor de IA exponham ou tranquem os dados do dono
