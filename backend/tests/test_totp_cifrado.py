@@ -7,6 +7,7 @@ malformada (o boot falha alto sem apagar nada).
 """
 
 import logging
+import re
 import sqlite3
 import time
 
@@ -15,13 +16,14 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
-from app import auth, cripto, inicializacao, segredos, totp_segredo
+from app import auth, cripto, inicializacao, segredos, setup_user, totp_segredo
 from app import db as db_mod
 from app.db import connect
 from app.main import app
 
 from .conftest import SENHA
 
+NOVA = "Valida-12345!"
 SEGREDO = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
 PENDENTE = "KRSXG5CTMVRXEZLUKRSXG5CTMVRXEZLU"
 
@@ -184,6 +186,48 @@ def test_login_com_chave_trocada_falha_fechado(autenticado, monkeypatch, caplog)
     assert r.status_code == 200 and r.json() == {"ativo": True}
     assert "ilegível" in caplog.text
     assert totp.secret not in caplog.text
+
+
+def _roteiro(monkeypatch, resposta_2fa):
+    senhas = iter([NOVA, NOVA])
+    monkeypatch.setattr(setup_user.getpass, "getpass", lambda *a, **k: next(senhas))
+    monkeypatch.setattr("builtins.input", lambda *a, **k: resposta_2fa)
+
+
+def test_recuperacao_no_servidor_com_slot_ilegivel(cliente, monkeypatch, capsys):
+    """O 503 do servidor aponta `setup_user`: 'n' apaga os slots e 'S' regrava com a chave atual."""
+    _ativar_mfa_no_banco()
+    db = connect()
+    totp_segredo.gravar(db, PENDENTE, pendente=True)
+    db.commit()
+    db.close()
+    chave_nova = Fernet.generate_key()
+    monkeypatch.setattr(cripto, "chave_mestra", lambda: chave_nova)
+    assert cliente.post("/api/auth/login", json={"senha": SENHA}).status_code == 503
+
+    _roteiro(monkeypatch, "n")
+    setup_user.main()
+
+    r = cliente.post("/api/auth/login", json={"senha": NOVA})
+    assert r.status_code == 200, r.text
+    r = cliente.get("/api/auth/mfa", headers={"Authorization": f"Bearer {r.json()['token']}"})
+    assert r.json() == {"ativo": False}
+
+    # Mesmo cenário, agora regravando o 2FA com a chave atual.
+    ilegivel = Fernet(Fernet.generate_key()).encrypt(b"x").decode()
+    db = connect()
+    db.execute("INSERT INTO config (chave, valor) VALUES (?, ?)", (totp_segredo.SLOT, ilegivel))
+    db.commit()
+    db.close()
+    assert cliente.post("/api/auth/login", json={"senha": NOVA}).status_code == 503
+    capsys.readouterr()
+    _roteiro(monkeypatch, "S")
+    setup_user.main()
+    segredo = pyotp.TOTP(re.search(r"secret manual: ([A-Z2-7]+)", capsys.readouterr().out).group(1))
+    r = cliente.post("/api/auth/login", json={"senha": NOVA})
+    assert (r.status_code, r.json()["detail"]) == (401, "codigo_totp_necessario")
+    r = cliente.post("/api/auth/login", json={"senha": NOVA, "codigo_totp": segredo.now()})
+    assert r.status_code == 200, r.text
 
 
 def test_chave_fernet_malformada_falha_alto_e_preserva_o_plano(banco_antigo, monkeypatch):

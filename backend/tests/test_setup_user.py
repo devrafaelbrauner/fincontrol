@@ -12,7 +12,7 @@ import re
 import pytest
 from argon2.exceptions import VerifyMismatchError
 
-from app import auth, setup_user
+from app import auth, setup_user, totp_segredo
 from app.db import connect
 
 from .conftest import SENHA
@@ -65,28 +65,40 @@ def test_main_grava_um_hash_que_o_app_aceita(monkeypatch):
         auth.ph.verify(hash_novo, SENHA)
 
 
-def test_2fa_ativado_grava_o_segredo_e_imprime_a_uri(monkeypatch, capsys):
+def test_2fa_ativado_grava_so_o_slot_cifrado(monkeypatch, capsys):
+    chamadas = []
+    monkeypatch.setattr(setup_user, "inicializar", lambda: chamadas.append("inicializar"))
     _roteiro(monkeypatch, [NOVA, NOVA], "S")
 
     setup_user.main()
 
-    segredo = _config("totp_secret")
-    assert segredo
+    assert chamadas == ["inicializar"]
+    db = connect()
+    try:
+        slot = auth.config_get(db, totp_segredo.SLOT)
+        assert slot and slot.startswith("gAAAA")
+        chaves = [r["chave"] for r in db.execute("SELECT chave FROM config WHERE chave LIKE 'totp_secret%'")]
+        assert chaves == [totp_segredo.SLOT]  # nenhuma chave em texto plano, nem a pendente
+        segredo = totp_segredo.ler(db)
+    finally:
+        db.close()
     uri = re.search(r"otpauth://totp/FinControl:dono\?secret=([A-Z2-7]+)&issuer=FinControl", capsys.readouterr().out)
     assert uri, "a URI otpauth não foi impressa"
     assert uri.group(1) == segredo
 
 
-def test_2fa_desativado_apaga_o_segredo_antigo(monkeypatch, capsys):
+def test_2fa_desativado_apaga_os_dois_slots(monkeypatch, capsys):
     db = connect()
-    auth._config_set(db, "totp_secret", "JBSWY3DPEHPK3PXP")
+    totp_segredo.gravar(db, "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")
+    totp_segredo.gravar(db, "KRSXG5CTMVRXEZLUKRSXG5CTMVRXEZLU", pendente=True)
     db.commit()
     db.close()
     _roteiro(monkeypatch, [NOVA, NOVA], "n")
 
     setup_user.main()
 
-    assert _config("totp_secret") is None
+    assert _config(totp_segredo.SLOT) is None
+    assert _config(totp_segredo.SLOT_PENDENTE) is None
     assert "2FA desativado." in capsys.readouterr().out
 
 
