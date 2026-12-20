@@ -42,6 +42,7 @@ export default function Config() {
   const [mfaQr, setMfaQr] = useState<string | null>(null);
   const [mfaSecret, setMfaSecret] = useState("");
   const [mfaCodigo, setMfaCodigo] = useState("");
+  const [mfaSenha, setMfaSenha] = useState("");
   const [mfaMsg, setMfaMsg] = useState<string | null>(null);
 
   type Passkey = { id: string; nome: string | null; criado_em: string; ultimo_uso_em: string | null };
@@ -138,10 +139,10 @@ export default function Config() {
     e.preventDefault();
     setMfaMsg(null);
     try {
-      const r = await mfaAlterar("desativar", mfaCodigo);
-      setMfaAtivo(false); setMfaCodigo("");
+      const r = await mfaAlterar("desativar", mfaCodigo, mfaSenha);
+      setMfaAtivo(false); setMfaCodigo(""); setMfaSenha("");
       setMfaMsg("MFA desativado." + (r.sessoesEncerradas ? AVISO_SESSOES : ""));
-    } catch (e) { setMfaMsg((e as Error).message); }
+    } catch (e) { setMfaSenha(""); setMfaMsg((e as Error).message); }
   }
 
   useEffect(carregar, [carregar]);
@@ -324,6 +325,8 @@ export default function Config() {
             <p className="sub">MFA <strong style={{ color: "var(--positive)" }}>ativo</strong> — o login exige o código do autenticador.</p>
             <div className="campo"><label htmlFor="cfg-mfa-off">Código atual (para desativar)</label>
               <input id="cfg-mfa-off" inputMode="numeric" autoComplete="one-time-code" value={mfaCodigo} onChange={(e) => setMfaCodigo(e.target.value)} required /></div>
+            <div className="campo"><label htmlFor="cfg-mfa-senha">Senha atual (para desativar)</label>
+              <input id="cfg-mfa-senha" type="password" autoComplete="current-password" value={mfaSenha} onChange={(e) => setMfaSenha(e.target.value)} required /></div>
             <button className="btn btn-perigo" type="submit" style={{ alignSelf: "flex-start" }}>Desativar MFA</button>
           </form>
         )}
