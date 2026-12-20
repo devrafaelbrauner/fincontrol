@@ -55,12 +55,35 @@ export async function lerPastaDeDados(): Promise<string> {
   return (await plugin().pastaDeDados()).caminho;
 }
 
+const MENSAGEM_DA_ABERTURA = new Map<string, string>([
+  ["sem_app", "Este aparelho não tem um app para abrir esse tipo de arquivo. Instale um leitor de PDF ou de imagens e tente de novo."],
+  ["caminho_invalido", "Não foi possível abrir o anexo: o arquivo não foi encontrado."],
+  ["tipo_invalido", "Não foi possível abrir o anexo: este tipo de arquivo não pode ser aberto."],
+]);
+const MENSAGEM_PADRAO_DA_ABERTURA = "Não foi possível abrir o anexo.";
+
+/** O texto para o usuário de uma recusa do `abrirAnexo` nativo. O Capacitor entrega o
+ *  código do `reject(codigo, codigo)` em `code` (e igual em `message`). */
+export function mensagemDaAberturaDoAnexo(erro: unknown): string {
+  const { code, message } = (erro ?? {}) as { code?: unknown; message?: unknown };
+  for (const candidato of [code, message]) {
+    const texto = typeof candidato === "string" ? MENSAGEM_DA_ABERTURA.get(candidato) : undefined;
+    if (texto) return texto;
+  }
+  return MENSAGEM_PADRAO_DA_ABERTURA;
+}
+
 /** Abre um anexo no app padrão do aparelho, pelo FileProvider da casca. `caminho`
  *  é o que o `/anexos/{id}/abrir` do backend devolve, relativo à pasta de dados
  *  (`uploads/<arquivo>`); a casca confere de novo que ele fica em `uploads/` e
- *  rejeita o resto (`caminho_invalido`, `tipo_invalido`, `sem_app`). */
-export function abrirAnexoNaCasca(caminho: string): Promise<void> {
-  return plugin().abrirAnexo({ caminho });
+ *  rejeita o resto (`caminho_invalido`, `tipo_invalido`, `sem_app`). Cada recusa
+ *  sobe como `Error` com a mensagem legível, para a tela avisar o usuário. */
+export async function abrirAnexoNaCasca(caminho: string): Promise<void> {
+  try {
+    await plugin().abrirAnexo({ caminho });
+  } catch (erro) {
+    throw new Error(mensagemDaAberturaDoAnexo(erro));
+  }
 }
 
 /** Ouve o evento `estado` da casca. Devolve a função que para de ouvir.

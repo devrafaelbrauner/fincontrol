@@ -48,7 +48,7 @@ internal object RuntimeBackend {
     sealed class Estado(val nome: String) {
         data object Iniciando : Estado("iniciando")
         data object Pronto : Estado("pronto")
-        data class Falhou(val motivo: String) : Estado("falhou")
+        data class Falhou(val motivo: String, val codigo: String? = null) : Estado("falhou")
     }
 
     class Info(val base: String, val token: String)
@@ -63,6 +63,9 @@ internal object RuntimeBackend {
     private const val ESPERA_RELANCAR_MS = 300L
     private const val RESPOSTA_MAX = 64 * 1024
     private val IDENTIFICADOR = Regex("[A-Za-z_][A-Za-z0-9_]*")
+    // Erros do sqlite3 que o boot (quick_check, cópia, migration) deixa subir: a migration roda
+    // numa transação, então o banco fica como estava.
+    private val ERROS_DE_BANCO = setOf("OperationalError", "DatabaseError", "IntegrityError", "ProgrammingError")
     private val ERROS_DE_ARQUIVO = setOf(
         "OSError", "PermissionError", "FileExistsError", "FileNotFoundError", "NotADirectoryError",
         "IsADirectoryError",
@@ -119,7 +122,7 @@ internal object RuntimeBackend {
                 .toInt()
             val iniciou = SystemClock.elapsedRealtime()
             if (!provar(aberta)) {
-                falhar("o backend em 127.0.0.1:$aberta não provou o token no /api/health", inicio)
+                falhar(Estado.Falhou("o backend em 127.0.0.1:$aberta não provou o token no /api/health"), inicio)
                 return
             }
             mudar(Estado.Pronto, aberta)
@@ -131,7 +134,7 @@ internal object RuntimeBackend {
                     "iniciar ${iniciou - cofre} ms, prova ${SystemClock.elapsedRealtime() - iniciou} ms)",
             )
         } catch (e: Throwable) {
-            falhar(motivo(etapa, e), inicio)
+            falhar(falha(etapa, e), inicio)
         }
     }
 
@@ -159,23 +162,33 @@ internal object RuntimeBackend {
         ouvintes.forEach { it.mudou(novo) }
     }
 
-    private fun falhar(motivo: String, inicio: Long) {
-        mudar(Estado.Falhou(motivo))
-        Log.w(TAG, "estado: falhou ($motivo) em ${SystemClock.elapsedRealtime() - inicio} ms")
+    private fun falhar(falha: Estado.Falhou, inicio: Long) {
+        mudar(falha)
+        Log.w(TAG, "estado: falhou (${falha.motivo}) em ${SystemClock.elapsedRealtime() - inicio} ms")
     }
 
-    /** Motivo legível para a tela e o log: texto fixo e o tipo do erro, nunca a mensagem. */
-    private fun motivo(etapa: String, e: Throwable): String {
-        if (e is CofreBackend.Falha) return "cofre: ${e.message}"
-        if (etapa == "python") return "o Python embutido não iniciou (${e.javaClass.simpleName})"
-        if (etapa == "cofre") return "cofre: falhou (${e.javaClass.simpleName})"
-        if (e !is PyException) return "o backend falhou ao iniciar (${e.javaClass.simpleName})"
+    /**
+     * Falha legível para a tela e o log: texto fixo e o tipo do erro, nunca a mensagem. Os três
+     * erros de banco do boot (`app/android.py` e a migration) levam também um `codigo` estável,
+     * que a `TelaBackend` troca por uma explicação (`textoDaFalha`, em `backendLocal.ts`).
+     */
+    private fun falha(etapa: String, e: Throwable): Estado.Falhou {
+        if (e is CofreBackend.Falha) return Estado.Falhou("cofre: ${e.message}")
+        if (etapa == "python") return Estado.Falhou("o Python embutido não iniciou (${e.javaClass.simpleName})")
+        if (etapa == "cofre") return Estado.Falhou("cofre: falhou (${e.javaClass.simpleName})")
+        if (e !is PyException) return Estado.Falhou("o backend falhou ao iniciar (${e.javaClass.simpleName})")
         return when (val tipo = tipoPython(e)) {
-            "TimeoutError" -> "o backend não ficou pronto a tempo (TimeoutError)"
-            "EntradaInvalida" -> "o backend recusou os segredos do cofre (EntradaInvalida)"
-            "ImportError", "ModuleNotFoundError" -> "o backend não carregou: falta um módulo ($tipo)"
-            in ERROS_DE_ARQUIVO -> "o backend não abriu a porta local ou a pasta de dados ($tipo)"
-            else -> "o backend falhou ao iniciar ($tipo)"
+            "TimeoutError" -> Estado.Falhou("o backend não ficou pronto a tempo (TimeoutError)")
+            "EntradaInvalida" -> Estado.Falhou("o backend recusou os segredos do cofre (EntradaInvalida)")
+            "ImportError", "ModuleNotFoundError" -> Estado.Falhou("o backend não carregou: falta um módulo ($tipo)")
+            "BancoCorrompido" -> Estado.Falhou("o banco de dados está danificado (BancoCorrompido)", "banco_corrompido")
+            "CopiaAntesDeMigrarFalhou" -> Estado.Falhou(
+                "a cópia do banco antes da migração falhou (CopiaAntesDeMigrarFalhou)",
+                "copia_antes_de_migrar_falhou",
+            )
+            in ERROS_DE_BANCO -> Estado.Falhou("a migração do banco falhou ($tipo)", "migracao_falhou")
+            in ERROS_DE_ARQUIVO -> Estado.Falhou("o backend não abriu a porta local ou a pasta de dados ($tipo)")
+            else -> Estado.Falhou("o backend falhou ao iniciar ($tipo)")
         }
     }
 

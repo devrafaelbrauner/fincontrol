@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Sabor `local`, Android 11 e anterior (API ≤ 30, `android:fullBackupContent`): os mesmos
+  caminhos do data_extraction_rules.xml (API 31+). O manifesto principal já desliga o backup
+  (`allowBackup=false`); estas regras são a segunda trava, para o dia em que ele for ligado.
+-->
+<full-backup-content>
+    <exclude domain="sharedpref" path="fincontrol_cofre.xml" />
+    <exclude domain="file" path="fincontrol/" />
+</full-backup-content>

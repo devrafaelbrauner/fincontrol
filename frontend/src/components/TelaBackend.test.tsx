@@ -57,6 +57,18 @@ describe("TelaBackend", () => {
     expect(abrir).toHaveBeenCalledTimes(1);
   });
 
+  it("falhou com código do banco: mostra a explicação legível, não o texto técnico", () => {
+    const { getByRole } = render(
+      <TelaBackend
+        estado={{ estado: "falhou", motivo: "o banco de dados está danificado (BancoCorrompido)", codigo: "banco_corrompido" }}
+        aoTentarDeNovo={nada} aoAbrirPasta={nada} />,
+    );
+
+    const alerta = getByRole("alert").textContent ?? "";
+    expect(alerta).toContain("O arquivo do banco de dados está danificado");
+    expect(alerta).not.toContain("BancoCorrompido");
+  });
+
   it("os botões ficam desabilitados enquanto o reinício está em andamento", async () => {
     let terminar: () => void = () => {};
     const tentar = vi.fn(() => new Promise<void>((r) => { terminar = r; }));
