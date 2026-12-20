@@ -426,15 +426,12 @@ Não é fase de rename/refactor/migração de nomes; porém a mudança de protoc
 | A5 | `cargo build --locked` falha quando só a versão do pacote raiz diverge do `Cargo.lock` | SEC-11 | se não falhar, o ajuste do `versao.sh` é só higiene; custo baixo de fazê-lo mesmo assim |
 | A6 | Em Windows, a janela de 2º bind com `SO_REUSEADDR` retorna erro (ACCESS) com EXCLUSIVE no 1º | SEC-12 | asserção do smoke falharia indevidamente → relaxar para só o comportamento documentado |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Android `local`: atualizar Kotlin junto ou manter prova antiga só nele?**
-   - Known: a guarda é compartilhada; manter dois protocolos exige parâmetro de modo e contraria "mensagem canônica idêntica".
-   - Unclear: ninguém consegue executar o Kotlin aqui (sem harness JVM).
-   - Recommendation: mudar o Kotlin (uma linha) e marcar `checkpoint:human-verify` ("APK `local`: abre e fica `pronto`") no fim da fase.
-2. **`ignore` no Dependabot** para `tauri-plugin-single-instance`, `pydantic-core`/`cryptography` (Android) e `dtolnay/rust-toolchain`? Recomendo sim nos dois primeiros e no terceiro; é decisão de discrição do planner.
-3. **Smoke Windows só roda em tag.** Rodar o handshake novo antes de tag pública? Opção: job `workflow_dispatch` já existe no `release.yml` mas exige ref de tag; sugerir a tag `vX.Y.Z-rc.1` (pré-release) para validar. Não alterar o fluxo nesta fase.
-4. **Aspas na `FINCONTROL_BACKUP_PUBKEY`** (`get()` não as remove). Documentar "sem aspas" (padrão dos demais segredos) ou tratar.
+1. **Android `local`: atualizar Kotlin junto ou manter prova antiga só nele?** — **RESOLVED:** o Kotlin muda no MESMO conjunto atômico do protocolo (plano 06-05, Task 2: `mac.doFinal("$porta:$nonce"...)`); um teste pytest (`test_prova_porta_nonce.py`) trava a deriva textual entre guarda Python, `sidecar.rs`, `RuntimeBackend.kt` e smoke; a prova no aparelho é `<human-check>` no `<verify>` da mesma task, coletada no fim da fase (`human_verify_mode=end-of-phase`, sem checkpoint bloqueante). O APK `local` precisa ser regerado (`apk-local.sh`), nota no CHANGELOG (plano 06-06).
+2. **`ignore` no Dependabot** — **RESOLVED:** entram `ignore` para `tauri-plugin-single-instance` e `tauri-plugin-biometry` (pins exatos, cargo), `pydantic-core` e `cryptography` (pip, versões do Android fixadas por wheel) e `dtolnay/rust-toolchain` (actions, comentário `# stable`); `requirements-android.txt` fica em `exclude-paths` (suportado pelo schema oficial; validado com `check-jsonschema` no plano). O `ignore` pip é redundância deliberada, pois `exclude-paths` tem bugs abertos no Dependabot (plano 06-02).
+3. **Smoke Windows só roda em tag.** — **RESOLVED:** o fluxo do release não muda; a validação do handshake novo e do bind exclusivo no windows-latest é feita com uma tag de pré-release `vX.Y.Z-rc.N` (a `guarda` já aceita sufixo e publica como pré-release); a nota fica no README (plano 06-06) e o smoke ganha o teste executável dos payloads em pytest (plano 06-05).
+4. **Aspas na `FINCONTROL_BACKUP_PUBKEY`** — **RESOLVED:** os dois lados: o preflight REMOVE aspas simples/duplas ao redor do valor ao ler (como o `source` do `backup.sh` faz) e a documentação (`.env.example`, README) manda escrever SEM aspas (plano 06-01).
 
 ## Environment Availability
 
