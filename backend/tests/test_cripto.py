@@ -2,9 +2,9 @@
 
 Invariante: `descriptografar` nunca levanta — token ilegível (lixo, vazio ou
 cifrado por outra master key) vira `None`, e quem chama trata como "sem chave".
-A `_MASTER_KEY` é resolvida uma vez, no import (o desktop apaga as variáveis do
-ambiente logo depois); por isso os testes trocam o atributo do módulo com
-monkeypatch em vez de recarregar o módulo.
+A chave mestra sai do retrato de `segredos`, tirado pelo boot (o desktop apaga as
+variáveis do ambiente logo depois); por isso os testes trocam `chave_mestra` com
+monkeypatch em vez de mexer no ambiente.
 """
 
 import base64
@@ -40,23 +40,29 @@ def test_token_invalido_ou_vazio_devolve_none_sem_levantar():
 
 def test_token_cifrado_com_outra_chave_devolve_none(monkeypatch):
     token = cripto.criptografar("sk-teste-123")
-    monkeypatch.setattr(cripto, "_MASTER_KEY", Fernet.generate_key())
+    monkeypatch.setattr(cripto, "chave_mestra", lambda: Fernet.generate_key())
     assert cripto.descriptografar(token) is None
 
 
-def test_master_key_usa_a_chave_fernet_explicita(monkeypatch):
+def test_master_key_usa_a_chave_fernet_explicita():
     chave = Fernet.generate_key().decode()
-    monkeypatch.setenv("FINCONTROL_FERNET_KEY", chave)
-    assert cripto._master_key() == chave.encode()
+    assert cripto._master_key(chave, "irrelevante") == chave.encode()
 
 
-def test_master_key_sem_chave_explicita_deriva_do_secret_key(monkeypatch):
-    monkeypatch.delenv("FINCONTROL_FERNET_KEY", raising=False)
+def test_master_key_sem_chave_explicita_deriva_do_secret_key():
     segredo = "segredo-descartavel-de-teste"
-    monkeypatch.setenv("FINCONTROL_SECRET_KEY", segredo)
 
     esperada = base64.urlsafe_b64encode(hashlib.sha256(segredo.encode()).digest())
-    derivada = cripto._master_key()
+    derivada = cripto._master_key(None, segredo)
 
     assert derivada == esperada
     Fernet(derivada)  # é uma chave Fernet válida: não levanta
+
+
+def test_derivacao_da_chave_nao_mudou_dados_ja_cifrados_seguem_legiveis():
+    # Valor da fórmula antiga (base64url(sha256(secret))) escrito literalmente: se a
+    # derivação mudar, as chaves da IA já salvas no banco ficam ilegíveis.
+    derivada = cripto._master_key(None, "segredo-fixo-da-regressao")
+    assert derivada == b"0P3gMn5WdcszhIqMDvGMWjkEa_XYfxX65z9ZHztBYpY="
+    token = Fernet(b"0P3gMn5WdcszhIqMDvGMWjkEa_XYfxX65z9ZHztBYpY=").encrypt(b"sk-antigo")
+    assert Fernet(derivada).decrypt(token) == b"sk-antigo"

@@ -8,7 +8,7 @@ default/curta) nada é assinado — nunca recai na chave pública de desenvolvim
 
 import pytest
 
-from app import segredos
+from app import cripto, segredos
 from app.segredos import Segredos
 
 CHAVE_BOA = "chave-de-teste-" + "0" * 40
@@ -141,3 +141,25 @@ def test_modo_estrito(monkeypatch, env, modo, esperado):
     monkeypatch.setenv("FINCONTROL_ENV", env)
     monkeypatch.setenv("FINCONTROL_MODO", modo)
     assert segredos.modo_estrito() is esperado
+
+
+def test_chave_mestra_sobrevive_a_limpeza_do_ambiente(monkeypatch):
+    monkeypatch.delenv("FINCONTROL_ENV", raising=False)
+    monkeypatch.delenv("FINCONTROL_MODO", raising=False)
+    monkeypatch.setenv("FINCONTROL_SECRET_KEY", CHAVE_BOA)
+    monkeypatch.delenv("FINCONTROL_FERNET_KEY", raising=False)
+    segredos.carregar()
+    chave = cripto.chave_mestra()
+
+    monkeypatch.delenv("FINCONTROL_SECRET_KEY")
+
+    assert cripto.chave_mestra() == chave
+    assert cripto.descriptografar(cripto.criptografar("sk-teste")) == "sk-teste"
+
+
+def test_chave_mestra_so_deriva_e_nao_valida_o_valor(monkeypatch):
+    """A recusa da chave default é do boot/`secret_key()`; a cifra só deriva do retrato."""
+    monkeypatch.setenv("FINCONTROL_ENV", "production")
+    monkeypatch.setattr(segredos, "_cache", _retrato(secret_key=segredos.SECRET_KEY_DEFAULT))
+
+    assert cripto.chave_mestra()  # não levanta

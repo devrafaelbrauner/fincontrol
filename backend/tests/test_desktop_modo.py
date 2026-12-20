@@ -234,10 +234,10 @@ def test_desktop_remove_os_segredos_depois_de_importar_o_app_e_sem_proxy_headers
 
 
 def test_cripto_segue_funcionando_sem_as_variaveis(monkeypatch):
-    chave = cripto._MASTER_KEY
+    chave = cripto.chave_mestra()
     monkeypatch.delenv("FINCONTROL_FERNET_KEY", raising=False)
     monkeypatch.delenv("FINCONTROL_SECRET_KEY", raising=False)
-    assert cripto._MASTER_KEY == chave
+    assert cripto.chave_mestra() == chave
     assert cripto.descriptografar(cripto.criptografar("sk-teste")) == "sk-teste"
 
 
