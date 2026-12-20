@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from ..db import get_db
-from ..util import DataISO, conferir_versao, hoje
+from ..util import DataISO, conferir_versao, hoje, montar_set
 
 router = APIRouter(prefix="/metas", tags=["metas"])
 
@@ -24,6 +24,11 @@ class MetaPatch(BaseModel):
     prazo: DataISO | None = None
     estrategia_texto: str | None = None
     ativa: bool | None = None
+
+
+# O SET do PATCH é montado por interpolação, então o nome da coluna nunca pode vir
+# de fora: um campo novo no MetaPatch sem entrar aqui é recusado por montar_set.
+COLUNAS_EDITAVEIS_META = frozenset({"nome", "valor_total_cents", "prazo", "estrategia_texto", "ativa"})
 
 
 class AporteIn(BaseModel):
@@ -103,11 +108,11 @@ def editar(meta_id: int, body: MetaPatch, db: sqlite3.Connection = Depends(get_d
     _recusar_nulos(campos, NAO_NULAVEIS_META)
     if "ativa" in campos:
         campos["ativa"] = 1 if campos["ativa"] else 0
-    sets = ", ".join(f"{c} = ?" for c in campos)
-    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — colunas = campos do MetaPatch (o Pydantic descarta extras); valores via "?"
+    sets, valores = montar_set(campos, COLUNAS_EDITAVEIS_META)
+    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — colunas via montar_set + COLUNAS_EDITAVEIS_META; valores via "?"
     cur = db.execute(
         f"UPDATE metas SET {sets}, atualizado_em = CURRENT_TIMESTAMP, versao = versao + 1 WHERE id = ?",
-        (*campos.values(), meta_id),
+        (*valores, meta_id),
     )
     if cur.rowcount == 0:
         raise HTTPException(404, "Meta não encontrada")
@@ -144,7 +149,7 @@ def criar_item(meta_id: int, body: ItemIn, db: sqlite3.Connection = Depends(get_
 # Colunas que o PATCH pode escrever. O SET é montado por interpolação, então o
 # nome da coluna nunca pode vir de fora: hoje as chaves são as do ItemPatch, mas
 # um campo novo no modelo (ou um model_dump que passe a incluir extras) viraria
-# SQL direto. A lista fecha isso na origem.
+# SQL direto. A lista fecha isso na origem, e montar_set recusa o que sobrar.
 COLUNAS_EDITAVEIS = frozenset({"nome", "valor_cents", "descricao"})
 
 
@@ -152,7 +157,7 @@ COLUNAS_EDITAVEIS = frozenset({"nome", "valor_cents", "descricao"})
 def editar_item(meta_id: int, item_id: int, body: ItemPatch, db: sqlite3.Connection = Depends(get_db, scope="function"),
                 if_match: str | None = Header(default=None, alias="If-Match")):
     conferir_versao(db, "metas_itens", item_id, if_match)
-    campos = {c: v for c, v in body.model_dump(exclude_unset=True).items() if c in COLUNAS_EDITAVEIS}
+    campos = body.model_dump(exclude_unset=True)
     if not campos:
         raise HTTPException(400, "Nada para atualizar")
     _recusar_nulos(campos, NAO_NULAVEIS_ITEM)
@@ -160,11 +165,12 @@ def editar_item(meta_id: int, item_id: int, body: ItemPatch, db: sqlite3.Connect
         campos["nome"] = campos["nome"].strip()
         if not campos["nome"]:
             raise HTTPException(422, "Informe o nome do item")
-    sets = ", ".join(f"{c} = ?" for c in campos)
+    sets, valores = montar_set(campos, COLUNAS_EDITAVEIS)
+    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — colunas via montar_set + COLUNAS_EDITAVEIS; valores via "?"
     cur = db.execute(
         f"UPDATE metas_itens SET {sets}, atualizado_em = CURRENT_TIMESTAMP, versao = versao + 1 "
         f"WHERE id = ? AND meta_id = ?",
-        (*campos.values(), item_id, meta_id),
+        (*valores, item_id, meta_id),
     )
     if cur.rowcount == 0:
         raise HTTPException(404, "Item não encontrado")
