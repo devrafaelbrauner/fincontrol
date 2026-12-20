@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, StringConstraints
 
 from ..db import get_db
-from ..util import conferir_versao
+from ..util import conferir_versao, montar_set
 
 router = APIRouter(prefix="/categorias", tags=["categorias"])
 
@@ -36,6 +36,11 @@ class CategoriaPatch(BaseModel):
     ativa: bool | None = None
 
 
+# O SET do PATCH é montado por interpolação, então o nome da coluna nunca pode vir
+# de fora: um campo novo no CategoriaPatch sem entrar aqui é recusado por montar_set.
+COLUNAS_EDITAVEIS = frozenset({"nome", "cor", "ativa"})
+
+
 @router.get("")
 def listar(todas: bool = False, db: sqlite3.Connection = Depends(get_db, scope="function")):
     """`todas=1` inclui as desativadas — para resolver nome/cor de lançamentos
@@ -64,10 +69,10 @@ def editar(categoria_id: int, body: CategoriaPatch, db: sqlite3.Connection = Dep
         raise HTTPException(400, "Nada para atualizar")
     if "ativa" in campos:
         campos["ativa"] = 1 if campos["ativa"] else 0
-    sets = ", ".join(f"{c} = ?" for c in campos)
-    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — colunas = campos do CategoriaPatch (o Pydantic descarta extras); valores via "?"
+    sets, valores = montar_set(campos, COLUNAS_EDITAVEIS)
+    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — colunas via montar_set + COLUNAS_EDITAVEIS; valores via "?"
     cur = db.execute(
-        f"UPDATE categorias SET {sets}, versao = versao + 1 WHERE id = ?", (*campos.values(), categoria_id)
+        f"UPDATE categorias SET {sets}, versao = versao + 1 WHERE id = ?", (*valores, categoria_id)
     )
     if cur.rowcount == 0:
         raise HTTPException(404, "Categoria não encontrada")

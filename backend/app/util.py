@@ -188,3 +188,30 @@ def conferir_versao(
         return  # inexistente é 404 de quem chamou, não conflito
     if str(row["versao"]) != str(if_match).strip():
         raise ConflitoDeVersao(row["versao"])
+
+
+class ColunaNaoPermitida(ValueError):
+    """Chave fora da lista fechada de colunas editáveis de um PATCH.
+
+    É erro de programação (campo novo no modelo sem atualizar a lista, ou um
+    `model_dump` que passou a incluir extras), nunca erro do cliente: por isso é
+    uma exceção própria e vira 500 em voz alta, em vez de o extra ser ignorado
+    em silêncio. A mensagem nomeia as colunas, jamais os valores.
+    """
+
+
+def montar_set(campos: dict, permitidas: frozenset[str]) -> tuple[str, tuple]:
+    """Monta o fragmento `col = ?, col = ?` do UPDATE dinâmico dos PATCH.
+
+    O nome da coluna entra no SQL por interpolação, então só passa quem está em
+    `permitidas`; qualquer outra chave (inclusive `versao`, `id` ou um pedaço de
+    SQL) levanta `ColunaNaoPermitida`. Os valores continuam parametrizados (`?`)
+    e saem na mesma ordem de `campos`.
+
+    `campos` vazio é responsabilidade do chamador: o 400 "Nada para atualizar"
+    roda ANTES do helper, pois um dict vazio geraria `SET , versao = ...`.
+    """
+    extras = sorted(set(campos) - permitidas)
+    if extras:
+        raise ColunaNaoPermitida(f"colunas fora da lista: {extras}")
+    return ", ".join(f"{c} = ?" for c in campos), tuple(campos.values())
