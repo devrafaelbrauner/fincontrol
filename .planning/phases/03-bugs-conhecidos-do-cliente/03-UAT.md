@@ -1,5 +1,5 @@
 ---
-status: partial
+status: complete
 phase: 03-bugs-conhecidos-do-cliente
 source: [03-01-SUMMARY.md, 03-02-SUMMARY.md, 03-03-SUMMARY.md, 03-04-SUMMARY.md, 03-VERIFICATION.md]
 started: 2026-12-20T00:00:00Z
@@ -8,7 +8,7 @@ updated: 2026-12-20T12:00:00Z
 
 ## Current Test
 
-[testing paused: tests 2-3 pending; user moved on to phase 4]
+[testing complete]
 
 ## Tests
 
@@ -24,14 +24,15 @@ reported: "sim, passou em todos"
 
 ### 3. Upgrade do IndexedDB v2→v3 com duas abas (navegador real)
 expected: Upgrade sem travar (a aba antiga fecha via onversionchange), nenhuma escrita sobrescrita ao enfileirar offline nas duas abas, itens pendentes antigos preservados
-result: [pending]
+result: pass
+reported: "sim, tudo certo: versão 3, os 2 itens preservados e os 4 sincronizaram"
 
 ## Summary
 
 total: 3
-passed: 2
+passed: 3
 issues: 0
-pending: 1
+pending: 0
 skipped: 0
 blocked: 0
 
