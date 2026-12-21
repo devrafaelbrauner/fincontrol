@@ -307,3 +307,7 @@ Cada PR abaixo foi aberto por um implementador, revisado por revisor novo (appse
 - [ ] **DEPENDABOT-PIP-LOCKS** um PR do Dependabot em pip só atualiza `backend/requirements*.txt`; é preciso regenerar `requirements.lock` e `requirements-dev.lock` com `uv pip compile --universal --python-version 3.12 --generate-hashes` (o passo "Locks em dia" de `testes.yml` reprova o PR até lá).
 - [ ] **ACTIONLINT-WHEELS-ANDROID** exceção conhecida de lint: `actionlint` acusa `.github/workflows/wheels-android.yml:93` SC2035 (info). Achado pré-existente (vermelho em HEAD) e fora do escopo da fase 6; por isso a bateria da fase roda `actionlint` só em `release.yml`, `testes.yml` e `security.yml`.
 - [ ] **SEC-12-VALIDACAO-HUMANA** (humano) o handshake `{porta}:{nonce}` e o bind exclusivo no Windows só se provam numa tag: empurrar uma pré-release `vX.Y.Z-rc.N` e conferir o job `build` (windows-latest). O APK `local` precisa ser regerado (`bash frontend/scripts/apk-local.sh debug`), instalado e aberto: o estado deve chegar a `pronto`. Desktop e APK `local` saem juntos.
+
+# TAREFAS — fase 3 (gap-closure da trava entre abas)
+
+- [ ] **BUG-02 teste do guarda `RESULTADO_OUTRA_ABA`**: falta teste em `frontend/src/api.test.ts` que prove que `sincronizar()` não chama `agendarRetry` quando outra aba segura a trava e há um timer de 429 pendente (mutar `r !== RESULTADO_OUTRA_ABA` não derruba nenhum teste hoje; efeito pequeno, só entre o prazo do Retry-After e o disparo do timer).

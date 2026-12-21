@@ -14,7 +14,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Higiene de Planejamento e Gates de Qualidade** - Docs de planejamento batem com o `git log` e a CI passa a rodar lint/formatter (completed 2026-12-19)
 - [x] **Phase 2: Rede de Testes** - Testes de boot, fluxos críticos de UI, rate limit, módulos sem teste direto e importador real antes de qualquer refactor (completed 2026-12-19)
-- [ ] **Phase 3: Bugs Conhecidos do Cliente** - Fila offline sem colisão de IDs e sem itens presos, texto da Visão geral coerente com valores zerados (executada, verificação humana adiada)
+- [x] **Phase 3: Bugs Conhecidos do Cliente** - Fila offline sem colisão de IDs e sem itens presos, texto da Visão geral coerente com valores zerados (completed 2026-12-20)
 - [x] **Phase 4: Refatoração do Backend** - Import de `app.main` sem efeitos colaterais, `UPDATE` com colunas permitidas e `If-Match` garantido por teste (completed 2026-12-20)
 - [x] **Phase 5: Endurecimento de Autenticação e API** - MFA, teto de login, ambiente de produção, `totp_secret` cifrado, erros da IA e rotas públicas (completed 2026-12-20)
 - [ ] **Phase 6: Cadeia de Deploy, Release e Sidecar** - Preflight, dependências com hash, Dependabot, chaves do updater, tag × versão e porta exclusiva do sidecar (executada, verificação humana adiada)
@@ -68,7 +68,7 @@ Plans:
   2. Um item `permanente` aparece na `OfflineBar` e o usuário consegue descartá-lo
   3. Uma resposta 429 durante a sincronização vira erro retentável e a nova tentativa respeita `Retry-After`
   4. Com todos os valores em R$ 0,00 a Visão geral não exibe "fecha o mês com economia"
-**Plans**: 4/4 plans executed (verification deferred)
+**Plans**: 5/4 plans complete (verification deferred)
 Plans:
 - [x] 03-01-PLAN.md — Id atômico da fila: teste de concorrência vermelho, `autoIncrement` e banco IndexedDB v3 com migração (BUG-01)
 - [x] 03-02-PLAN.md — 429 vira erro retentável e `sincronizar()` respeita `Retry-After` (BUG-02, depende de 03-01)
@@ -148,7 +148,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 (3 e 4 são ind
 |-------|----------------|--------|-----------|
 | 1. Higiene de Planejamento e Gates de Qualidade | 3/3 | Complete    | 2026-12-19 |
 | 2. Rede de Testes | 8/8 | Complete    | 2026-12-19 |
-| 3. Bugs Conhecidos do Cliente | 4/4 | Executed (verification deferred) | - |
+| 3. Bugs Conhecidos do Cliente | 5/4 | Complete    | 2026-12-20 |
 | 4. Refatoração do Backend | 6/6 | Complete    | 2026-12-20 |
 | 5. Endurecimento de Autenticação e API | 8/8 | Complete    | 2026-12-20 |
 | 6. Cadeia de Deploy, Release e Sidecar | 6/6 | Executed (verification deferred) | - |

@@ -1,19 +1,19 @@
 ---
 gsd_state_version: "1.0"
-current_phase: 3
-current_phase_name: Bugs Conhecidos do Cliente
+current_phase: 06
+current_phase_name: Cadeia de Deploy, Release e Sidecar
 status: verifying
-stopped_at: Phase 5 complete, ready to verify Phase 3
-last_updated: "2026-12-20T15:39:05.585Z"
+stopped_at: Phase 3 complete, ready to verify Phase 06
+last_updated: "2026-12-21T02:37:35.654Z"
 last_activity: 2026-12-20
-last_activity_desc: Phase 5 complete, transitioned to Phase 3
-state_head: 01f0f6405708bb018af8ca6b88fe51ee94147080
+last_activity_desc: Phase 3 complete, transitioned to Phase 06
+state_head: 1ed2124fbecda4bcce9091447326e0a5ae4f2a5f
 progress:
   total_phases: 6
-  completed_phases: 4
-  total_plans: 29
-  completed_plans: 29
-  percent: 67
+  completed_phases: 5
+  total_plans: 35
+  completed_plans: 35
+  percent: 83
 ---
 
 # Project State
@@ -27,17 +27,17 @@ See: .planning/PROJECT.md (updated 2026-12-19)
 
 ## Current Position
 
-Phase: 3 — Bugs Conhecidos do Cliente
-Plan: 4
+Phase: 06 — Cadeia de Deploy, Release e Sidecar
+Plan: 6
 Status: Phase complete — ready for verification
-Last activity: 2026-12-20 — Phase 5 complete, transitioned to Phase 3
+Last activity: 2026-12-20 — Phase 3 complete, transitioned to Phase 06
 
-Progress: [███████░░░] 67%
+Progress: [████████░░] 83%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 25
+- Total plans completed: 30
 - Average duration: - min
 - Total execution time: 0.0 hours
 
@@ -49,6 +49,7 @@ Progress: [███████░░░] 67%
 | 2 | 8 | - | - |
 | 4 | 6 | - | - |
 | 5 | 8 | - | - |
+| 3 | 5 | - | - |
 
 **Recent Trend:**
 - Last 5 plans: -
@@ -88,12 +89,11 @@ Items acknowledged and deferred at milestone close, most recent first:
 ## Session Continuity
 
 Last session: 2026-12-19
-Stopped at: Phase 5 complete, ready to verify Phase 3
+Stopped at: Phase 3 complete, ready to verify Phase 06
 Resume file: None
 
 ## Deferred Verification
 
 | Phase | State | Resume |
 |-------|-------|--------|
-| 3 | verification_deferred_human | /gsd-verify-work 3 |
 | 6 | verification_deferred_human | /gsd-verify-work 6 |
