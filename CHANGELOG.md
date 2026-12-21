@@ -93,6 +93,7 @@ Correções do code review (auth, If-Match da IA, offline, nativo).
 
 ### Corrigido
 
+- Duas abas offline com a mesma fila não reenviam mais cada escrita em dobro quando a conexão volta: o replay da fila passa por uma trava entre abas (Web Locks) — só uma aba drena por vez, a outra espera o próximo gatilho; sem suporte a Web Locks, o comportamento é o anterior.
 - Migração que desliga as FKs (rebuild de tabela, como a 016) confere só as tabelas que mexe e as filhas que apontam para elas, em vez do banco inteiro; órfão antigo e alheio deixa de derrubar o boot, e órfão criado pela migração continua desfazendo-a. Mensagem de falha em português e sem dados do usuário (PR #102).
 - Passkeys: com o access vencido ou revogado, listar, remover e cadastrar passkey renovam a sessão e repetem a chamada uma vez, em vez de falhar com 401. O 429 devolve `{"detail": "Muitas tentativas. Aguarde um minuto e tente de novo."}` com `Retry-After` (PR #101).
 - Sessão vencida (refresh recusado) não descarta mais a fila de escritas offline: tokens e cache saem e a fila é reenviada depois do novo login. Troca de servidor continua descartando (PR #99).
