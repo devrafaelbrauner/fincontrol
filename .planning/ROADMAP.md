@@ -17,7 +17,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 3: Bugs Conhecidos do Cliente** - Fila offline sem colisão de IDs e sem itens presos, texto da Visão geral coerente com valores zerados (completed 2026-12-20)
 - [x] **Phase 4: Refatoração do Backend** - Import de `app.main` sem efeitos colaterais, `UPDATE` com colunas permitidas e `If-Match` garantido por teste (completed 2026-12-20)
 - [x] **Phase 5: Endurecimento de Autenticação e API** - MFA, teto de login, ambiente de produção, `totp_secret` cifrado, erros da IA e rotas públicas (completed 2026-12-20)
-- [ ] **Phase 6: Cadeia de Deploy, Release e Sidecar** - Preflight, dependências com hash, Dependabot, chaves do updater, tag × versão e porta exclusiva do sidecar (executada, verificação humana adiada)
+- [x] **Phase 6: Cadeia de Deploy, Release e Sidecar** - Preflight, dependências com hash, Dependabot, chaves do updater, tag × versão e porta exclusiva do sidecar (executada, verificação humana adiada) (completed 2026-12-21)
 
 ## Phase Details
 
@@ -129,7 +129,7 @@ Plans:
   3. `TAURI_SIGNING_PRIVATE_KEY` só está no ambiente do passo do `tauri build`; `pip install` e PyInstaller do sidecar rodam sem a chave
   4. `tauri build` usa `--locked`, o job `release` falha quando a tag difere de `VERSION` ou `Cargo.toml`, e `latest-json.mjs` falha quando uma plataforma se repete
   5. O sidecar no Windows liga a porta com `SO_EXCLUSIVEADDRUSE` e a prova de `/api/health` amarra a porta ao nonce
-**Plans**: 6/6 plans executed (verification deferred)
+**Plans**: 6/6 plans complete (verification deferred)
 
 Plans:
 - [x] 06-01-PLAN.md — Preflight exige a chave `age` e deploy instala o lock com `--require-hashes`; README/.env.example com backup+restore antes do deploy (SEC-05, SEC-08)
@@ -151,4 +151,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 (3 e 4 são ind
 | 3. Bugs Conhecidos do Cliente | 5/4 | Complete    | 2026-12-20 |
 | 4. Refatoração do Backend | 6/6 | Complete    | 2026-12-20 |
 | 5. Endurecimento de Autenticação e API | 8/8 | Complete    | 2026-12-20 |
-| 6. Cadeia de Deploy, Release e Sidecar | 6/6 | Executed (verification deferred) | - |
+| 6. Cadeia de Deploy, Release e Sidecar | 6/6 | Complete    | 2026-12-21 |
