@@ -1,6 +1,6 @@
 ---
 phase: 06-cadeia-de-deploy-release-e-sidecar
-verified: 2026-12-20T16:51:15Z
+verified: 2026-12-21T05:30:42Z
 status: passed
 score: 9/9 must-haves verified (SEC-12 bind Windows provado no runner; 3 itens humanos aceitos como dívida)
 covered_files:
@@ -39,37 +39,47 @@ covered_files:
   - "frontend/scripts/latest-json.test.mjs"
   - "frontend/src-tauri/src/sidecar.rs"
   - "scripts/versao.sh"
-covered_digest: "v4:sha256:8c50b5f740723f7d01a1d4a83a91e97cb482d273571ac880bbfac2709c6f8303"
-behavior_unverified: 1
+covered_digest: "v4:sha256:66585ab161984ad5ca390d178f528a9763ec5702c455952560d30d2884f24962"
+behavior_unverified: 0
 overrides_applied: 0
-behavior_unverified_items:
-  - truth: "O sidecar no Windows liga a porta com SO_EXCLUSIVEADDRUSE (bind exclusivo real)"
-    test: "No Windows real (tag de pré-release vX.Y.Z-rc.N, job build windows-latest do release.yml): subir o sidecar congelado e, com ele escutando, tentar um 2º bind com SO_REUSEADDR na mesma porta"
-    expected: "O 2º bind falha (WSAEACCES) e o smoke imprime 'guarda ok: ... 2º bind recusado'"
-    why_human: "O ramo Windows de criar_socket só é provado aqui com fábrica de socket falsa (a opção setada é SO_EXCLUSIVEADDRUSE=-5); a semântica real do bind no Windows e do Server.run(sockets=[sock]) sob ProactorEventLoop não roda em macOS/Linux, e o smoke do release só roda em tag"
+re_verification:
+  previous_status: human_needed
+  previous_score: 8/9
+  gaps_closed:
+    - "O sidecar no Windows liga a porta com SO_EXCLUSIVEADDRUSE (bind exclusivo real) — smoke do run 50734487868 (tag v1.2.1-rc.1, windows-latest): '2º bind recusado'"
+  gaps_remaining: []
+  regressions: []
 human_verification:
-  - test: "Smoke do sidecar no Windows real (release.yml em tag de pré-release v1.2.2-rc.N, passo 'Smoke do backend', runner windows-latest)"
-    expected: "/api/health responde, prova HMAC de {porta}:{nonce} confere, 2º bind SO_REUSEADDR na porta é recusado, 401 sem token / 200 com token, saída em até 3 s com o EOF do stdin"
-    why_human: "Exige runner/máquina Windows e o executável congelado pelo PyInstaller; o smoke só roda em tag"
+  # Aceito como dívida pelo usuário em 2026-12-21, sem verificação (TAREFAS_PENDENTES.md, "Dívida aceita — fase 6").
+  # Não bloqueiam a fase: status final passed por decisão do usuário.
   - test: "APK variante `local` num aparelho Android: abrir o app e esperar o backend embutido ficar `pronto`"
     expected: "RuntimeBackend.saudavel(porta) confere HMAC(token, \"$porta:$nonce\") contra o /api/health de app.android e o estado vai a `pronto` sem `falhou`"
     why_human: "O verificador Kotlin não tem teste automatizado e não há JVM/Android aqui; só foi conferido por leitura e pelo vetor de referência do comentário (batido contra Python)"
+    resolution: "aceito como dívida (TAREFAS_PENDENTES.md)"
   - test: "Deploy real numa VPS com o `.env` de produção (primeiro deploy depois da fase 6)"
     expected: "Com `age` instalado e FINCONTROL_BACKUP_PUBKEY=age1... no backend/.env, `deploy/deploy.sh` passa no preflight, instala com --require-hashes -r requirements.lock (Python 3.12 na VPS), faz backup cifrado e reinicia; sem a chave o deploy aborta ANTES do git pull"
     why_human: "O .env e a versão de Python da VPS real não são acessíveis daqui; a mudança é operacionalmente disruptiva até a chave ser instalada (nota de upgrade no CHANGELOG)"
+    resolution: "aceito como dívida (TAREFAS_PENDENTES.md)"
   - test: "Dependabot no GitHub: depois do merge na main, conferir em Insights > Dependency graph > Dependabot que os 4 ecossistemas aparecem sem erro de configuração"
     expected: "actions, cargo (/frontend/src-tauri), npm (/frontend) e pip (/backend) listados e a 1ª execução semanal abre PRs agrupados"
     why_human: "O schema foi validado offline; só o GitHub confirma que o serviço aceita `cooldown`/`exclude-paths` e acha cada manifesto"
+    resolution: "aceito como dívida (TAREFAS_PENDENTES.md)"
 ---
 
 # Phase 6: Cadeia de Deploy, Release e Sidecar Verification Report
 
 **Phase Goal:** Nenhum deploy, build de release ou sidecar desktop consegue sair inseguro, adulterado ou com versão inconsistente
-**Verified:** 2026-12-20T16:51:15Z
-**Status:** human_needed
-**Re-verification:** No — initial verification
+**Verified:** 2026-12-21T05:30:42Z
+**Status:** passed
+**Re-verification:** Yes — após o smoke do sidecar no Windows real (run 50734487868) e a decisão do usuário de aceitar os 3 itens humanos restantes como dívida
 
-Nenhuma verdade FALHOU e não há lacuna de implementação (gaps). Os itens abertos são só o que exige Windows real, aparelho Android e VPS real.
+Nenhuma verdade FALHOU e não há lacuna de implementação (gaps). As 9 verdades estão verificadas; APK em aparelho, deploy real na VPS e Dependabot no GitHub foram aceitos como dívida pelo usuário (TAREFAS_PENDENTES.md), sem verificação.
+
+### O que mudou desde a verificação de 2026-12-20
+
+- **Código da fase: nada.** `git diff 0215863 HEAD` não toca nenhum arquivo de produção/teste coberto; só os SUMMARY 06-02/04/05/06 ganharam `requirements-completed` (bookkeeping), o que mudou o digest.
+- **Testes de cadeia reexecutados:** `cd backend && python -m pytest tests/test_cadeia_release.py tests/test_desktop_modo.py -q -p no:randomly` (CPython 3.12, deps de `requirements-dev.lock` com `--require-hashes`) → **68 passed**.
+- **SEC-12 Windows observado:** `gh run view 50734487868` → `guarda` ✓, `build (windows-latest, …, msi)` ✓, `build (macos-latest, …)` ✓, `release` ✗ só no passo "Publicar no repositório público de releases" (secret `RELEASES_PAT` ausente; nada publicado). Log do passo "Smoke do backend" no Windows: `guarda ok: prova HMAC de porta:nonce confere, 2º bind recusado, 401 sem token e 200 com token` e `sidecar ok: /api/health 200 com prova, token exigido e saída 0 com o EOF`.
 
 ## Goal Achievement
 
@@ -84,10 +94,10 @@ Nenhuma verdade FALHOU e não há lacuna de implementação (gaps). Os itens abe
 | 5 | As três invocações `tauri build` têm `-- --locked` (SEC-11) | ✓ VERIFIED | `release.yml:185` (macOS), `:196` e `:197` (Windows msi e fallback nsis) todas `-- --locked`; `grep "tauri build"` não acha nenhuma outra invocação (só comentários); `testes.yml:136` roda `cargo test --locked` |
 | 6 | O job `release`/`build` só roda se tag == VERSION == Cargo.toml (e Cargo.lock): o passo `guarda` sai 1 em divergência; `versao.sh` espelha o `Cargo.lock` (SEC-11) | ✓ VERIFIED | Extraí o `run` real do passo `guarda` do YAML e executei numa árvore em /tmp (VERSION 1.2.1): `v1.2.1` e `v1.2.1-rc.1` → exit 0; `v9.9.9` → exit 1 ("diverge do VERSION"); ref de branch → exit 1; `vfoo` → exit 1; `Cargo.toml` com 0.0.1 → exit 1; `Cargo.lock` (entrada `fincontrol`) com 0.0.1 → exit 1; `package.json` com 0.0.1 → exit 1. `versao.sh 9.9.9` reescreveu `Cargo.lock` (`name = "fincontrol"` → `version = "9.9.9"`), e a guarda passou com `v9.9.9` depois. Encadeamento: `build: needs: guarda`, `release: needs: build` (`release.yml:61,208`). `test_release_versao.py` e `test_versao.py` passaram |
 | 7 | `latest-json.mjs` falha quando uma plataforma se repete (SEC-11) | ✓ VERIFIED | Rodei o script real com 2 `.msi` assinados + 1 `.app.tar.gz`: "plataforma windows-x86_64 repetida: 2 pacotes msi assinados ... latest.json não publicado", exit 1 e `latest.json` NÃO escrito; removido o 2º `.msi` → exit 0. `npx vitest run scripts/latest-json.test.mjs` → 7 passed (dois MSI, dois app aarch64, MSI>NSIS, NSIS sem MSI, MSI sem .sig, plataforma faltando); o vitest do CI (`testes.yml:100`) o inclui pelo padrão `*.test.mjs` |
-| 8 | O sidecar no Windows liga a porta com `SO_EXCLUSIVEADDRUSE` (socket criado antes, `Server.run(sockets=[sock])`), e porta ocupada sai com código 4 sem criar banco (SEC-12) | ⚠️ PRESENT_BEHAVIOR_UNVERIFIED | Código: `desktop.criar_socket` (`desktop.py:163-181`) usa `SO_EXCLUSIVEADDRUSE` quando `windows` (padrão `sys.platform == "win32"`) e `SO_REUSEADDR` nos demais; `main()` faz o bind antes de importar `app.db`/`inicializar()` (`:201-205`, nenhum import do app no topo do módulo) e entrega o socket a `uvicorn.Server(...).run(sockets=[sock])` (`:236-240`); `OSError` → `_falhar(..., 4)`. Testes que rodei: fábrica falsa registra `(SOL_SOCKET, -5, 1)` e `bind(("127.0.0.1", porta))` no ramo Windows; `test_porta_ocupada_sai_com_codigo_4` (sidecar real, exit 4, sem `fincontrol.db`); `test_segundo_bind_na_porta_do_sidecar_falha`. Mutantes em cópia /tmp: ramo Windows com `SO_REUSEADDR` → `test_desktop_modo` falha; criar o banco antes do bind → `test_porta_ocupada_sai_com_codigo_4` falha ("assert not True"). Falta: a semântica real do bind exclusivo no Windows (só CI/Windows em tag) — ver Human Verification |
+| 8 | O sidecar no Windows liga a porta com `SO_EXCLUSIVEADDRUSE` (socket criado antes, `Server.run(sockets=[sock])`), e porta ocupada sai com código 4 sem criar banco (SEC-12) | ✓ VERIFIED | **Windows real:** run 50734487868 (tag `v1.2.1-rc.1`, runner windows-latest, executável congelado), passo "Smoke do backend": `guarda ok: prova HMAC de porta:nonce confere, 2º bind recusado, 401 sem token e 200 com token` (log lido com `gh run view --log`). Código: `desktop.criar_socket` (`desktop.py:163-181`) usa `SO_EXCLUSIVEADDRUSE` quando `windows` (padrão `sys.platform == "win32"`) e `SO_REUSEADDR` nos demais; `main()` faz o bind antes de importar `app.db`/`inicializar()` (`:201-205`, nenhum import do app no topo do módulo) e entrega o socket a `uvicorn.Server(...).run(sockets=[sock])` (`:236-240`); `OSError` → `_falhar(..., 4)`. Testes que rodei: fábrica falsa registra `(SOL_SOCKET, -5, 1)` e `bind(("127.0.0.1", porta))` no ramo Windows; `test_porta_ocupada_sai_com_codigo_4` (sidecar real, exit 4, sem `fincontrol.db`); `test_segundo_bind_na_porta_do_sidecar_falha`. Mutantes em cópia /tmp: ramo Windows com `SO_REUSEADDR` → `test_desktop_modo` falha; criar o banco antes do bind → `test_porta_ocupada_sai_com_codigo_4` falha ("assert not True"). A semântica real do bind exclusivo no Windows, antes pendente, foi provada pelo smoke acima |
 | 9 | A prova de `/api/health` amarra a porta ao nonce, `HMAC-SHA256(token, "{porta}:{nonce}")`, igual em Python, Rust, Kotlin e smoke, e a prova do protocolo antigo é recusada (SEC-12) | ✓ VERIFIED | Recalculei em Python os 4 vetores fixos de `sidecar.rs` (portas 52431, 49152, 1, 65535) e batem byte a byte; `PROVA_ANTIGA` == HMAC(token, nonce) e é recusada (`prova_valida` só aceita `format!("{porta}:{nonce}")`, `sidecar.rs:697-706`); o vetor do comentário do `RuntimeBackend.kt` bate com o Python e a fórmula Kotlin (`"$porta:$nonce"`, `MessageDigest.isEqual`) é a mesma; `desktop_guard.prova_de` usa `f"{porta}:{nonce}"` e o smoke do `release.yml` calcula `f'{sys.argv[4]}:{sys.argv[2]}'` (porta:nonce). CI run 50650919508 (pull_request `gsd/phase-6`, `1e1652b`; depois só mudaram comentários/docs): job `tauri` em `windows-latest`, `cargo test --locked` → `15 passed`, incl. `prova_confere_com_hmac_do_python`, `prova_do_protocolo_antigo_e_recusada`, `prova_de_outra_porta_e_recusada`, `prova_errada_e_recusada`. Local: 254 passed (test_desktop_modo/guard/boot, test_android_boot, test_prova_porta_nonce, test_deploy_scripts, test_cadeia_release, test_release_versao, test_versao). Mutante `prova_de` com msg só do nonce (cópia /tmp) → 24 falhas (guarda + deriva). Cargo e JVM não existem nesta máquina: Rust confirmado pelo log do CI, Kotlin por leitura (item humano) |
 
-**Score:** 8/9 truths verified (1 present, behavior-unverified)
+**Score:** 9/9 truths verified (0 present, behavior-unverified)
 
 ### Deferred Items
 
@@ -145,7 +155,9 @@ Não há valor renderizado/dinâmico nesta fase (scripts, CI e protocolo de hand
 | bateria desktop/android/fase | `pytest` dos 9 arquivos (venv 3.12 sem plugins) | 254 passed | ✓ PASS |
 | vetores HMAC | Python x `sidecar.rs` x Kotlin | iguais; ANTIGA == HMAC(nonce) | ✓ PASS |
 | `cargo test --locked` Rust | log do CI 50650919508 (windows-latest) | 15 passed | ✓ PASS (CI, não local) |
-| Kotlin `saudavel()` | — | sem JVM aqui | ? SKIP → humano |
+| testes de cadeia (re-verificação) | `python -m pytest tests/test_cadeia_release.py tests/test_desktop_modo.py -q -p no:randomly` | 68 passed | ✓ PASS |
+| smoke sidecar Windows real | `gh run view 50734487868 --log --job 156555810640` | `guarda ok: ... 2º bind recusado ...`; `sidecar ok: ...` | ✓ PASS (CI) |
+| Kotlin `saudavel()` | — | sem JVM aqui | ? SKIP → aceito como dívida |
 
 ### Probe Execution
 
@@ -160,7 +172,7 @@ Nenhuma probe `probe-*.sh` declarada ou convencional (`scripts/*/tests/probe-*.s
 | SEC-09 | 06-02 | `dependabot.yml` para actions, cargo, npm, pip | ✓ SATISFIED | truth 3 |
 | SEC-10 | 06-02 | chave de assinatura só no passo `tauri build` | ✓ SATISFIED | truth 4 |
 | SEC-11 | 06-03 | `--locked`, guarda tag×VERSION×Cargo.toml, latest.json estrito | ✓ SATISFIED | truths 5-7 |
-| SEC-12 | 06-04, 06-05 | bind exclusivo no Windows + prova com porta | ? NEEDS HUMAN | truth 9 verificada; bind real no Windows e APK no aparelho pendentes |
+| SEC-12 | 06-04, 06-05 | bind exclusivo no Windows + prova com porta | ✓ SATISFIED | truths 8-9; bind exclusivo e prova `{porta}:{nonce}` provados no Windows real (run 50734487868); APK no aparelho aceito como dívida |
 
 Sem requisitos órfãos: REQUIREMENTS.md mapeia SEC-05, SEC-08..SEC-12 à Fase 6 e todos aparecem em planos. Observação de bookkeeping (não é lacuna de código): as caixas de REQUIREMENTS.md e o "Progress"/lista de planos do ROADMAP.md (`0/0 Not started`, `[ ]`) ainda não foram atualizados; isso é do orquestrador ao fechar a fase.
 
@@ -174,25 +186,21 @@ Sem requisitos órfãos: REQUIREMENTS.md mapeia SEC-05, SEC-08..SEC-12 à Fase 6
 
 ### Human Verification Required
 
-### 1. Smoke do sidecar no Windows real
+Nenhum item pendente para o status: o smoke do Windows real passou (run 50734487868) e os 3 itens abaixo foram **aceitos como dívida** pelo usuário em 2026-12-21, sem verificação (registrados em `TAREFAS_PENDENTES.md`, seção "Dívida aceita — fase 6"). Por decisão do usuário, o status final é `passed`.
 
-**Test:** Tag de pré-release `vX.Y.Z-rc.N` e conferir o passo "Smoke do backend" do job `build` (windows-latest)
-**Expected:** `/api/health` responde, prova HMAC `{porta}:{nonce}` confere, 2º bind `SO_REUSEADDR` recusado (WSAEACCES), 401 sem token e 200 com token, saída com o EOF
-**Why human:** Requer Windows e o executável congelado; só roda em tag
-
-### 2. APK `local` no aparelho
+### 1. APK `local` no aparelho — aceito como dívida
 
 **Test:** Instalar a variante `local` e abrir o app
 **Expected:** o backend embutido fica `pronto` (a prova `$porta:$nonce` confere em `RuntimeBackend.saudavel`)
 **Why human:** o verificador Kotlin não tem teste automatizado nem JVM aqui
 
-### 3. Deploy real numa VPS
+### 2. Deploy real numa VPS — aceito como dívida
 
 **Test:** Instalar `age`, gerar a chave, pôr `FINCONTROL_BACKUP_PUBKEY=age1...` no `backend/.env`, testar backup + restore e rodar `deploy/deploy.sh`
 **Expected:** preflight passa, instalação com `--require-hashes` em Python 3.12, backup cifrado; sem a chave o deploy aborta antes do `git pull`
 **Why human:** `.env` e Python reais da VPS não são acessíveis daqui
 
-### 4. Dependabot no GitHub
+### 3. Dependabot no GitHub — aceito como dívida
 
 **Test:** Após o merge, abrir Insights > Dependency graph > Dependabot
 **Expected:** 4 ecossistemas sem erro de configuração
@@ -200,11 +208,11 @@ Sem requisitos órfãos: REQUIREMENTS.md mapeia SEC-05, SEC-08..SEC-12 à Fase 6
 
 ### Gaps Summary
 
-Nenhuma lacuna. A meta da fase está atingida no que o código e a CI conseguem provar: o preflight barra deploy sem chave `age`/binário, o deploy instala o lock com hashes (instalação confirmada num venv 3.12 novo), o Dependabot cobre os 4 ecossistemas (schema válido), a chave de assinatura é travada ao passo `tauri build` por teste que reprova mutantes, `--locked` está nas 3 invocações, a guarda tag×VERSION×Cargo.toml×Cargo.lock sai 1 (executada), `latest-json.mjs` falha em plataforma repetida, o sidecar liga o socket antes do banco com bind exclusivo no ramo Windows e porta ocupada sai com 4, e a prova HMAC com `{porta}:{nonce}` é idêntica em Python/Rust/Kotlin/smoke com o protocolo antigo recusado. O status é `human_needed` apenas pelos 4 itens que exigem Windows real, aparelho Android, VPS real e o serviço do GitHub.
+Nenhuma lacuna. A meta da fase está atingida no que o código e a CI conseguem provar: o preflight barra deploy sem chave `age`/binário, o deploy instala o lock com hashes (instalação confirmada num venv 3.12 novo), o Dependabot cobre os 4 ecossistemas (schema válido), a chave de assinatura é travada ao passo `tauri build` por teste que reprova mutantes, `--locked` está nas 3 invocações, a guarda tag×VERSION×Cargo.toml×Cargo.lock sai 1 (executada), `latest-json.mjs` falha em plataforma repetida, o sidecar liga o socket antes do banco com bind exclusivo no ramo Windows e porta ocupada sai com 4, e a prova HMAC com `{porta}:{nonce}` é idêntica em Python/Rust/Kotlin/smoke com o protocolo antigo recusado. O bind exclusivo e a prova `{porta}:{nonce}` agora estão provados também no Windows real (run 50734487868). O status é `passed`; APK no aparelho, deploy real na VPS e Dependabot no GitHub ficam como dívida aceita pelo usuário (TAREFAS_PENDENTES.md). Fora da fase: o secret `RELEASES_PAT` precisa existir antes de uma release real.
 
 ---
 
-_Verified: 2026-12-20T16:51:15Z_
+_Verified: 2026-12-21T05:30:42Z_
 _Verifier: Claude (gsd-verifier)_
 
 
