@@ -1,8 +1,8 @@
 ---
 phase: 06-cadeia-de-deploy-release-e-sidecar
 verified: 2026-12-20T16:51:15Z
-status: human_needed
-score: 8/9 must-haves verified
+status: passed
+score: 9/9 must-haves verified (SEC-12 bind Windows provado no runner; 3 itens humanos aceitos como dívida)
 covered_files:
   - ".github/dependabot.yml"
   - ".github/workflows/release.yml"
@@ -206,3 +206,10 @@ Nenhuma lacuna. A meta da fase está atingida no que o código e a CI conseguem 
 
 _Verified: 2026-12-20T16:51:15Z_
 _Verifier: Claude (gsd-verifier)_
+
+
+## Resolução humana (2026-12-21)
+
+- **Smoke Windows (SEC-12): PASSOU.** Tag `v1.2.1-rc.1` (run 50734487868): `guarda` e os builds `windows-latest` (inclui o passo "Smoke do backend", prova HMAC `{porta}:{nonce}`, 2º bind recusado) e macOS terminaram `success`. A tag foi apagada depois.
+- **Publicação falhou, nada foi publicado:** `Parameter token or opts.auth is required` — o secret `RELEASES_PAT` não existe neste repo. Antes de qualquer release real, criar o secret (PAT com `contents:write` só em `fincontrol-releases`). Não afeta a fase 6.
+- **Aceitos como dívida pelo usuário (sem verificação):** APK `local` em aparelho; deploy real na VPS (instalar `age` + `FINCONTROL_BACKUP_PUBKEY` antes); Dependabot nos 4 ecossistemas após merge na main.

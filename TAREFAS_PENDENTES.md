@@ -311,3 +311,10 @@ Cada PR abaixo foi aberto por um implementador, revisado por revisor novo (appse
 # TAREFAS — fase 3 (gap-closure da trava entre abas)
 
 - [ ] **BUG-02 teste do guarda `RESULTADO_OUTRA_ABA`**: falta teste em `frontend/src/api.test.ts` que prove que `sincronizar()` não chama `agendarRetry` quando outra aba segura a trava e há um timer de 429 pendente (mutar `r !== RESULTADO_OUTRA_ABA` não derruba nenhum teste hoje; efeito pequeno, só entre o prazo do Retry-After e o disparo do timer).
+
+# Dívida aceita — fase 6 (verificação humana)
+
+- [ ] APK `local` num aparelho: backend embutido chega a `pronto` (RuntimeBackend.kt sem teste automatizado).
+- [ ] Primeiro deploy na VPS: instalar `age` e pôr `FINCONTROL_BACKUP_PUBKEY` (sem aspas) em `backend/.env`; o preflight bloqueia deploys até lá.
+- [ ] Dependabot: após o merge na main, conferir os 4 ecossistemas em Insights > Dependency graph > Dependabot.
+- [ ] Criar o secret `RELEASES_PAT` (contents:write só em `fincontrol-releases`) antes da próxima release; o job `release` falhou por falta dele no rc.1.

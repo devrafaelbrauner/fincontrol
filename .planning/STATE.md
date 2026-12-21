@@ -96,4 +96,3 @@ Resume file: None
 
 | Phase | State | Resume |
 |-------|-------|--------|
-| 6 | verification_deferred_human | /gsd-verify-work 6 |
