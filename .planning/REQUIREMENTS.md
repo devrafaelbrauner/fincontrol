@@ -25,7 +25,7 @@ Marco "Endurecimento": sem features novas. Cada item vem do `CONCERNS.md` ou do 
 - [x] **SEC-09**: A CI tem `dependabot.yml` para actions, cargo, npm e pip
 - [x] **SEC-10**: `TAURI_SIGNING_PRIVATE_KEY` existe só no passo do `tauri build`, e `pip install`/PyInstaller do sidecar rodam sem a chave no ambiente
 - [x] **SEC-11**: O `tauri build` usa `--locked`; o job `release` falha se a tag não bater com `VERSION` e `Cargo.toml`; `latest-json.mjs` falha quando uma plataforma se repete
-- [ ] **SEC-12**: O sidecar no Windows liga a porta com `SO_EXCLUSIVEADDRUSE`, e a prova de `/api/health` amarra a porta ao nonce
+- [x] **SEC-12**: O sidecar no Windows liga a porta com `SO_EXCLUSIVEADDRUSE`, e a prova de `/api/health` amarra a porta ao nonce
 
 ### Known Bugs
 
@@ -108,7 +108,7 @@ Fora deste marco; fica registrado no backlog.
 | SEC-09 | Phase 6 | Complete |
 | SEC-10 | Phase 6 | Complete |
 | SEC-11 | Phase 6 | Complete |
-| SEC-12 | Phase 6 | Partial (verificacao humana pendente) |
+| SEC-12 | Phase 6 | Complete |
 
 **Coverage:**
 - v1 requirements: 29 total
@@ -117,4 +117,4 @@ Fora deste marco; fica registrado no backlog.
 
 ---
 *Requirements defined: 2026-12-19*
-*Last updated: 2026-12-20 after milestone audit cleanup (BUG-01..03, SEC-05, SEC-08..11 sincronizados; SEC-12 parcial)*
+*Last updated: 2026-12-21 after milestone re-audit (SEC-12 satisfeito: smoke Windows real, run 50734487868)*
