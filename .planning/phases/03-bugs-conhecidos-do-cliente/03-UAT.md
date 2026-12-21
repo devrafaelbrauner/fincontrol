@@ -19,7 +19,8 @@ reported: "sim, passou nos dois temas"
 
 ### 2. OfflineBar com item recusado (visual e descartar)
 expected: Bloco "recusadas" legível nos dois temas (título, frase de apoio, "Servidor: …" secundário, Descartar → Sim, descartar / Cancelar); lista rola acima de 40vh; alvos de 44px em touch; descartar remove o item e mostra o toast
-result: [pending]
+result: pass
+reported: "sim, passou em todos"
 
 ### 3. Upgrade do IndexedDB v2→v3 com duas abas (navegador real)
 expected: Upgrade sem travar (a aba antiga fecha via onversionchange), nenhuma escrita sobrescrita ao enfileirar offline nas duas abas, itens pendentes antigos preservados
@@ -28,9 +29,9 @@ result: [pending]
 ## Summary
 
 total: 3
-passed: 1
+passed: 2
 issues: 0
-pending: 2
+pending: 1
 skipped: 0
 blocked: 0
 
