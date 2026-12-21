@@ -494,6 +494,29 @@ describe("desktop: backend local", () => {
     afterEach(() => {
       _reiniciarSincronizacaoParaTeste();
       vi.useRealTimers();
+      Reflect.deleteProperty(navigator, "locks");
+    });
+
+    it("trava entre abas ocupada: resultado neutro, sem fetch, fila intacta e sem timer; livre, drena", async () => {
+      await enfileirar({ method: "POST", path: "/variaveis", body: "{}" });
+      const fetchMock = vi.fn().mockImplementation(async () => json({ ok: 1 }));
+      vi.stubGlobal("fetch", fetchMock);
+      let ocupada = true;
+      Object.defineProperty(navigator, "locks", {
+        configurable: true,
+        value: { request: async (_n: string, _o: unknown, cb: (t: unknown) => unknown) => cb(ocupada ? null : {}) },
+      });
+
+      const r1 = await sincronizar();
+      expect(r1).toEqual({ aplicados: 0, conflitos: 0, erros: 0, parouPorRede: false, precisaLogin: false });
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect((await listarFila()).map((i) => i.status)).toEqual(["pendente"]);
+      expect(vi.getTimerCount()).toBe(0);
+
+      ocupada = false;
+      expect(await sincronizar()).toMatchObject({ aplicados: 1, erros: 0 });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(await listarFila()).toHaveLength(0);
     });
 
     it("lê Retry-After do Response, não reenvia antes do prazo e retoma sozinha depois dele", async () => {

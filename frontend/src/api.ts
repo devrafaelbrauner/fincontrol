@@ -3,6 +3,7 @@ import { atualizarContadores, definirOffline, registrarCacheEm } from "./offline
 import { type ItemFila, enfileirar } from "./offline/fila";
 import { aplicarOtimista } from "./offline/otimista";
 import { drenarFila, type RespostaFila, type Resultado } from "./offline/sincronizador";
+import { drenarEntreAbas, RESULTADO_OUTRA_ABA } from "./offline/travaEntreAbas";
 import { baseLocal, relerInfo, tokenLocal } from "./backendLocal";
 import { abrirAnexoNaCasca } from "./nativo/cascaAndroid";
 import { isAndroidLocal, isBackendLocal, isNativo } from "./plataforma";
@@ -422,7 +423,12 @@ function agendarRetry(ms: number | undefined): void {
  *  boot. Single-flight: dois drains concorrentes leriam os MESMOS itens e os
  *  enviariam em dobro. Devolve o resultado do replay (quem aguarda, como o aviso
  *  do "Sair", precisa saber POR QUE a fila não zerou). Depois de um 429, novos
- *  disparos antes do `Retry-After` são recusados sem tocar o servidor. */
+ *  disparos antes do `Retry-After` são recusados sem tocar o servidor.
+ *
+ *  O single-flight é por ABA; entre abas a trava do navegador (Web Locks) deixa
+ *  uma só drenar por vez. A aba que não pega a trava devolve um resultado neutro
+ *  e não mexe no estado de Retry-After: quem tem a trava drena a fila
+ *  compartilhada, e os próximos gatilhos desta aba seguem valendo. */
 export function sincronizar(): Promise<Resultado> {
   if (sincronizacaoEmVoo) return sincronizacaoEmVoo;
   const restante = naoAntesDe - Date.now();
@@ -433,8 +439,8 @@ export function sincronizar(): Promise<Resultado> {
   }
   // 401 no meio do replay tenta renovar UMA vez (mesmo single-flight das
   // chamadas normais) antes de desistir e mandar para o login.
-  sincronizacaoEmVoo = drenarFila(executarDaFila, async () => Boolean(await renovar()))
-    .then((r) => { agendarRetry(r.retryAfterMs); return r; })
+  sincronizacaoEmVoo = drenarEntreAbas(() => drenarFila(executarDaFila, async () => Boolean(await renovar())))
+    .then((r) => { if (r !== RESULTADO_OUTRA_ABA) agendarRetry(r.retryAfterMs); return r; })
     .finally(() => { sincronizacaoEmVoo = null; });
   return sincronizacaoEmVoo;
 }
