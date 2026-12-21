@@ -1,8 +1,8 @@
 ---
 phase: 03-bugs-conhecidos-do-cliente
-verified: 2026-12-20T00:00:00Z
-status: human_needed
-score: 4/4 must-haves verified
+verified: 2026-12-20T23:45:00Z
+status: passed
+score: 5/5 must-haves verified
 covered_files:
   - ".planning/phases/03-bugs-conhecidos-do-cliente/03-01-PLAN.md"
   - ".planning/phases/03-bugs-conhecidos-do-cliente/03-01-SUMMARY.md"
@@ -12,6 +12,7 @@ covered_files:
   - ".planning/phases/03-bugs-conhecidos-do-cliente/03-03-SUMMARY.md"
   - ".planning/phases/03-bugs-conhecidos-do-cliente/03-04-PLAN.md"
   - ".planning/phases/03-bugs-conhecidos-do-cliente/03-04-SUMMARY.md"
+  - ".planning/phases/03-bugs-conhecidos-do-cliente/03-05-SUMMARY.md"
   - "frontend/src/api.test.ts"
   - "frontend/src/api.ts"
   - "frontend/src/app.css"
@@ -23,36 +24,40 @@ covered_files:
   - "frontend/src/offline/fila.ts"
   - "frontend/src/offline/offline.test.ts"
   - "frontend/src/offline/sincronizador.ts"
+  - "frontend/src/offline/travaEntreAbas.test.ts"
+  - "frontend/src/offline/travaEntreAbas.ts"
   - "frontend/src/pages/Dashboard.test.tsx"
   - "frontend/src/pages/Dashboard.tsx"
-covered_digest: "v4:sha256:feac57bf6b431cc5f0eb9d4903cbad2975d97f5624e659a7650bc56feab349be"
+covered_digest: "v4:sha256:e1029b98651d0e159ce4a41c7433c79c3d1d3b673aebebb50037e2dccdd823c1"
 behavior_unverified: 0
 overrides_applied: 0
+re_verification:
+  previous_status: human_needed
+  previous_score: 4/4
+  gaps_closed:
+    - "Drain da fila duplicado entre abas (cada escrita era enviada duas vezes): achado num teste com duas abas no Chromium depois da verificação inicial. Fechado pelo plano 03-05 (trava Web Locks)"
+    - "Os 3 itens de verificação humana foram resolvidos pelo 03-UAT.md (3/3 pass)"
+  gaps_remaining: []
+  regressions: []
 advisory:
-  - finding: "Retry-After do 429 não é legível cross-origin em apps nativos/modo local (CORSMiddleware sem expose_headers); o cliente cai no padrão de 60 s"
+  - finding: "Retry-After do 429 não é legível cross-origin em apps nativos/modo local (CORSMiddleware sem expose_headers); o cliente usa o padrão de 60 s"
     category: other
-    reason: "Decisão consciente do plano 03-02 (fase só-cliente); registrada em TAREFAS_PENDENTES.md como item de backlog do backend. Não bloqueia SC3: o 429 vira erro retentável e a espera respeita o header quando legível (web same-origin) e 60 s caso contrário"
+    reason: "Decisão do plano 03-02 (fase só-cliente), registrada em TAREFAS_PENDENTES.md como backlog do backend. Não bloqueia o SC3"
     evidence_status: "documented in 03-02-PLAN and TAREFAS_PENDENTES.md"
-human_verification:
-  - test: "Abrir o app (tema escuro e claro) com um item `permanente` na fila (ex.: forçar um 422 no replay) e olhar a OfflineBar"
-    expected: "Bloco 'recusadas' legível nos dois temas: título, frase de apoio, `Servidor: …` em tom secundário, botões Descartar/Sim, descartar (vermelho) e Cancelar; lista com rolagem acima de 40vh; alvos de 44px em touch"
-    why_human: "Aparência/CSS (app.css) não é verificável em jsdom; os testes cobrem DOM, foco e comportamento, não renderização"
-  - test: "Abrir a Visão geral num mês sem nenhum lançamento"
-    expected: "Eyebrow 'Saldo do mês', R$ 0,00 em cor neutra (não verde), parágrafo neutro, sem fio do mês; nos dois temas e no mobile sem estourar o hero"
-    why_human: "Cor/layout do hero é visual; os testes só checam `style.color` e o texto"
-  - test: "Em navegador real, duas abas abertas (uma delas ainda na v2 do banco) e enfileirar escritas offline nas duas"
-    expected: "Upgrade v2→v3 sem travar (a aba antiga fecha via onversionchange), nenhuma escrita sobrescrita, itens pendentes antigos preservados"
-    why_human: "Os testes usam fake-indexeddb, que segue a especificação mas não é o motor IndexedDB de um navegador/WebView real"
+  - finding: "A suíte versionada não trava o guarda `r !== RESULTADO_OUTRA_ABA` em sincronizar(): sem ele, os 50 testes de api/trava continuam verdes"
+    category: other
+    reason: "O comportamento foi observado por uma sonda temporária (fora do repositório). Com o guarda, o timer de Retry-After sobrevive a um resultado neutro e o teste passa. Sem o guarda, o timer é cancelado e o teste falha com expected +0 to be 1. O efeito é pequeno: só ocorre entre o prazo vencer e o timer disparar. Para resolver, versionar esse teste em api.test.ts"
+    evidence_status: "probe run by verifier in /tmp copy; not committed"
 ---
 
 # Phase 3: Bugs Conhecidos do Cliente Verification Report
 
 **Phase Goal:** A fila offline não perde nem esconde escritas e a Visão geral não diz coisas sem sentido com dados zerados
-**Verified:** 2026-12-20
-**Status:** human_needed
-**Re-verification:** No — initial verification
+**Verified:** 2026-12-20T23:45:00Z
+**Status:** passed
+**Re-verification:** Sim. A verificação anterior ficou `human_needed`. Depois dela vieram o UAT 3/3 e o plano de fechamento de gap 03-05 (commits `526ebb1` e `1793043`).
 
-Os critérios de sucesso do ROADMAP foram conferidos contra o código e os testes, não contra os SUMMARYs. Os testes só provam o que dizem se falharem sem a correção, então mutei o código de produção e revertei com `git checkout -- <arquivo>`. O `git status` terminou limpo, só com `.planning/state.json` não rastreado, que já existia.
+O SUMMARY do 03-05 não foi tomado como evidência. Li o código e rodei a suíte, o lint e o tsc. Para as mutações, usei uma cópia de `frontend/` em `/tmp/p3mut` com `node_modules` linkado. Nenhum arquivo versionado foi alterado nem restaurado com `git checkout`. Ao final, `cmp` confirmou que os arquivos da cópia batem com o repositório, a cópia foi apagada, e `git status` mostra só `.planning/state.json`, que já existia não rastreado.
 
 ## Goal Achievement
 
@@ -60,111 +65,91 @@ Os critérios de sucesso do ROADMAP foram conferidos contra o código e os teste
 
 | # | Truth | Status | Evidence |
 |---|-------|--------|----------|
-| 1 | SC1: duas abas enfileirando offline nunca geram o mesmo `id`, provado por teste de concorrência | ✓ VERIFIED | `fila.ts` `enfileirar` chama `armazem().adicionar` e `proximoId` foi removido (grep: só aparece em docs `.planning`). `banco.ts`: `VERSAO = 3`, a loja `fila` é criada com `{keyPath:"id", autoIncrement:true}` e o id vem de `s.add()` na transação readwrite. **Mutação:** com a `fila.ts` anterior à fase (`proximoId` + `gravar`), 6 testes ficam vermelhos: `offline.test.ts` (concorrente, id reaproveitado, limparFila) e `banco.idb.test.ts` (concorrente `expected 1 to be 10`, id reaproveitado, duas conexões `expected 4 to be 6`). Revertido; com a correção os mesmos testes passam. |
-| 1b | Migração v1/v2→v3 atômica preserva itens da fila | ✓ VERIFIED | `migrarFila` roda dentro da transação de `onupgradeneeded`: lê com `getAll`, apaga e recria a loja, faz `put` dos ids válidos e únicos em ordem e `add` dos demais. Só descarta registro sem `valor` objeto. Testes em `banco.idb.test.ts` com banco v2 e v1 criados como a produção criava: preserva e ordena, o próximo id é max+1, id inválido ou repetido não é descartado, o cache é mantido, reabrir a v3 não remigra, e `onblocked` rejeita com mensagem. |
-| 2 | SC2: item `permanente` aparece na OfflineBar e dá para descartá-lo | ✓ VERIFIED | `estadoOffline.ts` ganhou `recusadas`, contado em `atualizarContadores` só para `permanente`. `OfflineBar.tsx` (L114) só devolve null se `recusadas === 0` também. O bloco `offline-recusadas` mostra `{method} {path}` e `Servidor: {erro}` (corte em 280, `title`, fallback sem `undefined`). "Descartar" abre confirmação inline, `Sim, descartar` chama `removerItem`, depois `atualizarContadores`, `fincontrol:atualizar` e toast. Falha mantém o item e mostra toast de erro. `OfflineBar.test.tsx` tem 16 testes sobre a fila real em memória (só `../api` é mockado). Não há "Tentar de novo" (decisão do UI-SPEC). |
-| 3 | SC3: 429 no replay vira erro retentável e a nova tentativa respeita `Retry-After` | ✓ VERIFIED | `sincronizador.ts`: o ramo 429 chama `marcarErro` (não `permanente`), `erros += 1`, define `retryAfterMs = esperaDoRetryAfter(...)` e dá `break`. Não chama `definirOffline(true)` e `parouPorRede` fica false. `esperaDoRetryAfter` aceita segundos ou data HTTP, usa 60 s por padrão e limita a `[1000, 300000]` ms. `api.ts`: `executarDaFila` lê o header `Retry-After`. `sincronizar()` guarda `naoAntesDe`, recusa disparos antes do prazo sem tocar o servidor e mantém no máximo um timer (`cancelarRetry`), que é zerado se não houver 429. **Mutação:** sem o ramo 429 caem 9 testes (`offline.test.ts` + `api.test.ts`); com teto 3 000 000 cai o teste "gigante cai no teto de 5 min". Revertido. Testes cobrem: drain para (2º e 3º itens não são enviados), `offline` fica false (sem "Sem conexão"), 8 casos de parse/clamp, retomada por fake timers. |
-| 4 | SC4: com tudo em R$ 0,00 a Visão geral não exibe "fecha o mês com economia" | ✓ VERIFIED | `Dashboard.tsx`: `zerado = entradas===0 && fixas===0 && variaveis===0` (os três valores, não o saldo). Zerado: eyebrow `Saldo do mês`, cor `var(--content)`, parágrafo neutro e sem `FioDoMes`. Não zerado: ramo idêntico ao anterior, só reindentado (diff conferido). **Mutação** `zerado = saldo_cents === 0`: cai o teste "entradas iguais às despesas (saldo 0) mantém 'Economia mensal'". Revertido. `grep economia|vermelho` em `Dashboard.tsx`: as frases restantes ficam só no ramo não zerado ou na legenda do Fio, que o ramo zerado omite. |
-| 5 | Backend não foi tocado | ✓ VERIFIED | `git diff --name-only 942d163 HEAD` fora de `.planning/`: só `frontend/src/**` e `TAREFAS_PENDENTES.md` (nota de backlog). Nenhum arquivo em `backend/`. |
+| 1 | SC1: id atômico da fila (autoIncrement) e migração v1/v2→v3 que preserva os itens | ✓ VERIFIED (regressão) | `banco.ts`: `VERSAO = 3` (L37) e `createObjectStore(LOJA_FILA, {keyPath:"id", autoIncrement:true})` (L50/58). `fila.ts` L42: `enfileirar` → `armazem().adicionar`, e `proximoId` não existe mais. Desde a verificação anterior, `git diff --name-only 4f69d91 HEAD` não toca `banco.ts`, `fila.ts` nem `sincronizador.ts`. Testes de concorrência e de migração em `banco.idb.test.ts` e `offline.test.ts` verdes na suíte completa. Real-browser: o UAT 3 passou ("versão 3, os 2 itens preservados e os 4 sincronizaram"). |
+| 2 | SC2: item `permanente` aparece na OfflineBar e pode ser descartado | ✓ VERIFIED (regressão + UAT) | `OfflineBar.tsx` (estado `recusadas`, L34) não mudou. `OfflineBar.test.tsx` verde. O UAT 2 passou nos dois temas, inclusive descartar e o toast. |
+| 3 | SC3: 429 vira `erro` retentável, com `Retry-After` limitado a [1 s, 5 min] | ✓ VERIFIED (regressão) | `sincronizador.ts` L106-107: no 429 chama `marcarErro`, e L42-58 faz o clamp entre `ESPERA_MINIMA_MS = 1_000` e `ESPERA_MAXIMA_MS = 300_000`. Em `api.ts`, o guarda `naoAntesDe` e `agendarRetry` estão intactos. O único ponto alterado é que `agendarRetry` passou a ser pulado quando o resultado é neutro (ver truth 5). Os testes de 429 em `api.test.ts` passam, inclusive com a trava. |
+| 4 | SC4: Visão geral zerada sem "fecha o mês com economia" | ✓ VERIFIED (regressão + UAT) | `Dashboard.tsx` L231: `zerado` exige entradas, fixas e variáveis em 0. O eyebrow `Saldo do mês` e a cor `var(--content)` aparecem nas L245/247. O UAT 1 passou nos dois temas. |
+| 5 | Fechamento do gap: o drain da fila é serializado entre abas, e cada escrita chega ao servidor uma única vez | ✓ VERIFIED | `travaEntreAbas.ts`: `gerente.request(NOME_TRAVA_DRENAGEM, {ifAvailable:true}, trava => trava === null ? RESULTADO_OUTRA_ABA : drenar())`. **(a) Leitura da fila dentro da trava:** `drenar` é o callback, e `drenarFila` só lê a fila quando roda. **(b) Trava ocupada devolve resultado neutro:** `RESULTADO_OUTRA_ABA` é um objeto congelado com tudo em 0 e sem `retryAfterMs`, e nesse caso o callback não lê nem envia nada. **(c) Resultado neutro não chama `agendarRetry`:** `api.ts` L443 (`if (r !== RESULTADO_OUTRA_ABA)`). **(d) Fallback:** se `navigator.locks` não existe, `drenar()` é chamado direto. Ligação: `sincronizar()` em `api.ts` L442 envolve `drenarFila` em `drenarEntreAbas`. **Mutações** na cópia em /tmp: M1 (sem trava) e M2 (aba ocupada drena mesmo assim) quebram 3 testes cada. M4 (`api.ts` sem `drenarEntreAbas`) quebra 1 teste. M3 (sem o guarda de `agendarRetry`) passa na suíte versionada, mas a sonda temporária mostra a diferença (advisory). Real-browser: o orquestrador relatou um novo teste no Chromium após o fix, com cada uma das 4 escritas registrada uma vez no servidor e a fila vazia ao final. [REPORTED, não reexecutado aqui] |
 
-**Score:** 4/4 critérios do ROADMAP verificados (mais 1b e 5 como truths do contexto), 0 behavior-unverified.
+**Score:** 5/5 truths verificadas (4 critérios do ROADMAP + o gap fechado pelo 03-05). 0 behavior-unverified.
 
 ### Required Artifacts
 
 | Artifact | Expected | Status | Details |
 |----------|----------|--------|---------|
-| `frontend/src/offline/banco.ts` | `adicionar`, v3, migração, memória atômica | ✓ VERIFIED | Fica entre as linhas lidas; contador só avança (`apagar`/`limpar` não o recuam; `gravar` com id válido o eleva) |
-| `frontend/src/offline/fila.ts` | `enfileirar` via `adicionar` | ✓ VERIFIED | WIRED: usado por `api.ts` (`enfileirar`) |
-| `frontend/src/offline/sincronizador.ts` | ramo 429, `esperaDoRetryAfter`, `retryAfterMs` | ✓ VERIFIED | WIRED a `api.sincronizar` |
-| `frontend/src/api.ts` | `executarDaFila` com header, guarda e timer, hook de teste | ✓ VERIFIED | `_reiniciarSincronizacaoParaTeste` usado em `api.test.ts` |
-| `frontend/src/offline/estadoOffline.ts` | campo `recusadas` | ✓ VERIFIED | Consumido por `OfflineBar.tsx` |
-| `frontend/src/components/OfflineBar.tsx` | bloco recusadas + descarte | ✓ VERIFIED | Montada em `App.tsx` L163; `atualizarContadores()` roda no boot em `main.tsx` L34/44, então um `permanente` de sessão anterior aparece |
-| `frontend/src/app.css` | `.offline-erro`, `.offline-recusadas ul`, `.offline-confirma`, 44px | ✓ VERIFIED | Classes presentes e usadas no TSX |
-| `frontend/src/pages/Dashboard.tsx` | ramo zerado | ✓ VERIFIED | |
-| Testes (`offline.test.ts`, `banco.idb.test.ts`, `api.test.ts`, `OfflineBar.test.tsx`, `Dashboard.test.tsx`) | cobertura BUG-01/02/03 | ✓ VERIFIED | |
+| `frontend/src/offline/travaEntreAbas.ts` | `drenarEntreAbas`, `RESULTADO_OUTRA_ABA`, `GerenteDeTravas` | ✓ VERIFIED | 50 linhas, sem stub. Importado e usado por `api.ts` |
+| `frontend/src/offline/travaEntreAbas.test.ts` | concorrência entre duas abas, aba que pula, liberação após erro, fallback, 429 repassado | ✓ VERIFIED | 5 testes. Pelo menos um falha em cada mutação M1 e M2 |
+| `frontend/src/api.ts` | `sincronizar` com trava e guarda | ✓ VERIFIED | L442-443 |
+| `frontend/src/api.test.ts` | `sincronizar` com trava ocupada e livre | ✓ VERIFIED | O teste falha nas mutações M1, M2 e M4 |
+| Artefatos das fases 03-01..04 (`banco.ts`, `fila.ts`, `sincronizador.ts`, `estadoOffline.ts`, `OfflineBar.tsx`, `app.css`, `Dashboard.tsx` + testes) | Inalterados desde a verificação inicial | ✓ VERIFIED | Fora do diff `4f69d91..HEAD` |
 
 ### Key Link Verification
 
-| From | To | Via | Status | Details |
-|------|----|-----|--------|---------|
-| `fila.ts` | `banco.ts` | `armazem().adicionar<ItemFila>(LOJA_FILA, …)` | WIRED | |
-| `banco.ts` `abrir` | `migrarFila` | `onupgradeneeded` com `VERSAO` 3 | WIRED | |
-| `api.ts` `executarDaFila` | `sincronizador.ts` | `RespostaFila.retryAfter` → `Resultado.retryAfterMs` → `agendarRetry` | WIRED | |
-| `OfflineBar.tsx` | `fila.ts` | `listarFila` (filtra `permanente`) e `removerItem` | WIRED | |
-| `OfflineBar.tsx` | `estadoOffline.ts` | `estado.recusadas` e `atualizarContadores()` | WIRED | |
-| `Dashboard.tsx` | `Dashboard.test.tsx` | `.eyebrow`, `.hero-valor`, `.leitura`, `.fio` | WIRED | |
+| From | To | Via | Status |
+|------|----|-----|--------|
+| `api.ts` `sincronizar` | `travaEntreAbas.ts` | `drenarEntreAbas(() => drenarFila(executarDaFila, …))` | WIRED (M4 prova) |
+| `travaEntreAbas.ts` | `navigator.locks` | `gerenteDoNavegador()` como default | WIRED (o fallback sem `locks` é testado. O caminho com o gerente real é testado no `api.test.ts` com `navigator.locks` injetado) |
+| `api.ts` `.then` | `agendarRetry` | só quando `r !== RESULTADO_OUTRA_ABA` | WIRED (provado pela sonda) |
+| `fila.ts` → `banco.ts`, `OfflineBar.tsx` → `fila.ts`/`estadoOffline.ts`, `executarDaFila` → `sincronizador.ts` | (verificação inicial) | — | WIRED (inalterados) |
 
 ### Data-Flow Trace (Level 4)
 
 | Artifact | Data Variable | Source | Produces Real Data | Status |
 |----------|---------------|--------|--------------------|--------|
-| `OfflineBar.tsx` | `recusadas` (lista) | `listarFila()` → IndexedDB `fila` | Sim | ✓ FLOWING |
-| `OfflineBar.tsx` | `estado.recusadas` | `atualizarContadores()` sobre a fila real | Sim | ✓ FLOWING |
-| `Dashboard.tsx` | `atual.*_cents` | resposta da API do dashboard | Sim | ✓ FLOWING |
+| `OfflineBar.tsx` | `recusadas` / `estado.recusadas` | `listarFila()` / `atualizarContadores()` sobre a fila IndexedDB | Sim | ✓ FLOWING |
+| `Dashboard.tsx` | `atual.*_cents` | API do dashboard | Sim | ✓ FLOWING |
+| `sincronizar()` | `Resultado` | `drenarFila` sobre a fila real (com trava) ou `RESULTADO_OUTRA_ABA` | Sim | ✓ FLOWING |
 
 ### Behavioral Spot-Checks
 
 | Behavior | Command | Result | Status |
 |----------|---------|--------|--------|
-| Suítes da fase verdes | `npx vitest run src/api.test.ts src/components/OfflineBar.test.tsx src/pages/Dashboard.test.tsx src/offline src/components/AvisoSair.test.tsx` | 6 arquivos, 140 passed | ✓ PASS |
-| Teste de concorrência falha no código antigo | `fila.ts` anterior à fase + `offline.test.ts` e `banco.idb.test.ts` | 6 failed | ✓ PASS (vermelho provado, revertido) |
-| Testes do 429 falham sem o ramo 429 | mutação do `status === 429` | 9 failed | ✓ PASS (revertido) |
-| Teto de 5 min travado por teste | `ESPERA_MAXIMA_MS` 3 000 000 | 1 failed | ✓ PASS (revertido) |
-| Teste do zerado trava a condição dos 3 valores | `zerado = saldo === 0` | 1 failed | ✓ PASS (revertido) |
-| Lint e tipos | `eslint` nos arquivos tocados; `tsc --noEmit` | sem erros | ✓ PASS |
-
-A suíte completa do frontend não foi reexecutada: a regra deste verificador é no máximo uma execução, e o orquestrador já informou 319 testes verdes em 26 arquivos.
+| Suíte completa do frontend | `cd frontend && npx vitest run` | 28 arquivos, 338 passed | ✓ PASS |
+| Lint | `npm run lint` (`eslint . --max-warnings 0`) | sem saída de erro | ✓ PASS |
+| Tipos | `npx tsc --noEmit` | exit 0 | ✓ PASS |
+| Linha de base na cópia em /tmp | `vitest run src/offline/travaEntreAbas.test.ts src/api.test.ts` | 50 passed | ✓ PASS |
+| M1: sem trava (`if (true) return drenar();`) | idem | 3 failed: concorrência entre duas abas, aba que pula, `sincronizar` com trava ocupada | ✓ PASS (vermelho provado) |
+| M2: aba ocupada drena mesmo assim (`(trava) => drenar()`) | idem | 3 failed (os mesmos) | ✓ PASS (vermelho provado) |
+| M4: `api.ts` sem `drenarEntreAbas` | idem | 1 failed (`sincronizar` com trava ocupada) | ✓ PASS (vermelho provado) |
+| M3: sem o guarda `r !== RESULTADO_OUTRA_ABA` | idem | 50 passed (mutante sobrevive) | ℹ️ ver sonda |
+| Sonda: o resultado neutro não cancela o timer de Retry-After | teste temporário na cópia: 429, `setSystemTime` +31 s sem disparar o timer, trava ocupada e `sincronizar()` | original: 1 passed. M3: `expected +0 to be 1` | ✓ PASS (comportamento observado) |
 
 ### Probe Execution
 
-Step 7c: SKIPPED. A fase não declara probes e não há `scripts/*/tests/probe-*.sh` relacionados.
+Step 7c: SKIPPED. A fase não declara probes, e nenhum `scripts/*/tests/probe-*.sh` se relaciona a ela.
 
 ### Requirements Coverage
 
 | Requirement | Source Plan | Description | Status | Evidence |
 |-------------|-------------|-------------|--------|----------|
-| BUG-01 | 03-01 | Id atômico da fila, com teste de concorrência | ✓ SATISFIED | Truths 1 e 1b |
-| BUG-02 | 03-02, 03-03 | `permanente` visível e descartável; 429 retentável com `Retry-After` | ✓ SATISFIED | Truths 2 e 3 |
+| BUG-01 | 03-01, 03-05 | Fila confiável: id atômico e nenhuma escrita duplicada | ✓ SATISFIED | Truths 1 e 5 |
+| BUG-02 | 03-02, 03-03, 03-05 | `permanente` visível e descartável; 429 retentável com `Retry-After` | ✓ SATISFIED | Truths 2, 3 e 5 |
 | BUG-03 | 03-04 | Visão geral zerada sem "economia" | ✓ SATISFIED | Truth 4 |
 
-Nenhum requisito órfão: REQUIREMENTS.md mapeia BUG-01..03 à fase 3 e os quatro planos os reivindicam.
+Nenhum requisito ficou órfão. Observação: o 03-05 tem SUMMARY, mas não tem PLAN.md. Ele foi um fechamento de gap executado direto, e a rastreabilidade está no frontmatter do SUMMARY (`requirements-completed: [BUG-01, BUG-02]`).
 
 ### Anti-Patterns Found
 
 | File | Line | Pattern | Severity | Impact |
 |------|------|---------|----------|--------|
-| (nenhum) | – | TBD/FIXME/XXX/TODO/placeholder nos arquivos de produção tocados | – | `eslint` limpo. O único "risco residual" é `atualizarItem` (leitura-depois-escrita de status), documentado em `fila.ts`, fora do escopo do CONTEXT |
+| `travaEntreAbas.ts`, `api.ts` | — | TBD/FIXME/XXX/TODO | — | Nenhum encontrado |
+| `api.test.ts` | — | Guarda do resultado neutro sem teste versionado | ℹ️ Info / 📋 Advisory | O comportamento está correto (sonda), mas uma regressão nesse guarda passaria pela suíte |
 
-### Deferred / Advisory
+### Human Verification (resolvida pelo 03-UAT.md)
 
-- 📋 **Advisory:** `Access-Control-Expose-Headers: Retry-After` não é enviado pelo backend. O 429 vira erro retentável e o drain para, mas em apps nativos o header não é legível e vale o padrão de 60 s. Decisão registrada no plano 03-02 e em `TAREFAS_PENDENTES.md`. Nenhuma fase posterior do ROADMAP o menciona (a Fase 5 trata do 429 de `/auth/login`), então fica como backlog do backend.
-- CI no GitHub: a evidência está pendente e fica com o orquestrador.
+| # | Item | Resultado do UAT |
+|---|------|------------------|
+| 1 | Visão geral zerada (claro e escuro, mobile) | pass: "sim, passou nos dois temas" |
+| 2 | OfflineBar com item recusado (visual e descartar) | pass: "sim, passou em todos" |
+| 3 | Upgrade do IndexedDB v2→v3 com duas abas, em navegador real | pass: "versão 3, os 2 itens preservados e os 4 sincronizaram" |
 
-### Human Verification Required
-
-### 1. Aparência da OfflineBar com item recusado
-
-**Test:** Abrir o app (tema escuro e claro) com um item `permanente` na fila (ex.: forçar um 422 no replay) e olhar a barra.
-**Expected:** Bloco legível nos dois temas, com título, frase de apoio, `Servidor: …` em tom secundário, botões vermelhos para descartar e `Cancelar` neutro. Rolagem a partir de 40vh e alvos de 44px em touch.
-**Why human:** CSS e renderização não são cobertos por jsdom.
-
-### 2. Aparência da Visão geral zerada
-
-**Test:** Abrir a Visão geral num mês sem lançamentos.
-**Expected:** `Saldo do mês`, R$ 0,00 neutro, parágrafo neutro, sem fio do mês, sem estourar o hero no mobile, nos dois temas.
-**Why human:** Cor e layout são visuais.
-
-### 3. Upgrade v2→v3 em navegador/WebView real com duas abas
-
-**Test:** Com duas abas abertas, uma ainda na v2 do banco, enfileirar escritas offline nas duas.
-**Expected:** O upgrade não trava, nenhuma escrita é sobrescrita e os pendentes antigos continuam na fila.
-**Why human:** Os testes usam `fake-indexeddb`, não o IndexedDB de um motor real.
+Não restam itens humanos pendentes. A trava entre abas foi verificada com testes e mutações. O novo teste em Chromium real foi relatado pelo orquestrador: cada escrita chegou uma vez e a fila terminou vazia.
 
 ### Gaps Summary
 
-Nenhum gap. Os quatro critérios de sucesso estão no código, com testes que falham quando a correção é removida. O status é `human_needed` só pelos três itens visuais e de ambiente real acima, que testes automatizados não alcançam. O backend não foi tocado. A evidência de CI no GitHub continua com o orquestrador.
+Nenhum gap. Os quatro critérios do ROADMAP continuam no código e as suítes da fase estão verdes. O gap de drain duplicado entre abas foi fechado com Web Locks: a fila é lida dentro da trava, a aba que não pega a trava devolve um resultado neutro sem tocar a fila nem o timer de Retry-After, e há fallback quando `navigator.locks` não existe. Os testes versionados falham quando a trava é removida ou contornada. Os três itens humanos passaram no UAT. Ficam dois advisories não bloqueantes: o header `Retry-After` não exposto via CORS (backlog do backend) e a falta de um teste versionado para o guarda do resultado neutro.
 
 ---
 
-_Verified: 2026-12-20_
+_Verified: 2026-12-20T23:45:00Z_
 _Verifier: Claude (gsd-verifier)_
