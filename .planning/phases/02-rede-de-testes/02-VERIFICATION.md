@@ -1,6 +1,6 @@
 ---
 phase: 02-rede-de-testes
-verified: 2026-12-19T16:30:00Z
+verified: 2026-12-24T02:28:34Z
 status: passed
 score: 5/5 must-haves verified
 covered_files:
@@ -38,17 +38,37 @@ covered_files:
   - "frontend/src/pages/Entradas.test.tsx"
   - "frontend/src/pages/Login.test.tsx"
   - "frontend/src/pages/Variaveis.test.tsx"
-covered_digest: "v4:sha256:09982872d2174121cc2ad9547374a9b4baa773d7636b851b3645eef27edf28d1"
+covered_digest: "v4:sha256:fc594447be2ee7386a5fc1240858c15ab287ed5bb476ec8910b0ebe14fd6ddfa"
 behavior_unverified: 0
 overrides_applied: 0
+re_verification:
+  previous_status: passed
+  previous_score: 5/5
+  gaps_closed: []
+  gaps_remaining: []
+  regressions: []
 ---
 
 # Phase 2: Rede de Testes Verification Report
 
 **Phase Goal:** Os pontos que os refactors e as correções seguintes vão tocar têm teste que falha quando o comportamento muda
-**Verified:** 2026-12-19T16:30:00Z
+**Verified:** 2026-12-24T02:28:34Z
 **Status:** passed
-**Re-verification:** No — initial verification
+**Re-verification:** Yes — digest desatualizado: fases 3–5 mexeram em testes cobertos e o audit acrescentou `requirements-completed` aos SUMMARY 02-06/02-07
+
+### O que mudou desde a verificação de 2026-12-19 (`git diff aa6149c HEAD`)
+
+- **SUMMARY 02-06 e 02-07:** só ganharam `requirements-completed: [TEST-04]` (91fea4e, higiene do marco). É bookkeeping, nenhuma verdade muda.
+- **`conftest.py`** (9202739, 04-05): o import de `app.main` deixou de ter efeitos e o conftest passou a chamar `inicializar()` uma vez. A tabela de quem liga/desliga o limiter continua lá e ganhou linhas para `test_ics.py` (liga via `limiter_ligado`) e `test_ia_erros.py`. A fixture única `limiter_ligado` foi mantida. Truth 3 continua valendo.
+- **`test_login_429.py`** (c1106d4, SEC-02): a docstring agora registra que o teto é só por IP, e entrou `test_ip_esgotado_nao_tranca_o_dono_em_outro_ip` (dois `TestClient` com `client=` diferentes). Os asserts originais (5×401, 6ª = 429 + `Retry-After: 60`, reset → 200) seguem iguais. É a evolução que a fase 2 previa: o teste original não fixava o decorador, por isso o SEC-02 pôde separar as camadas sem quebrá-lo.
+- **`test_cripto.py`** (92e761c, 04-03): a chave mestra passou a vir do retrato de `segredos`. Os testes agora trocam `cripto.chave_mestra` em vez de `_MASTER_KEY`/env, e os casos (ida e volta, outra chave → `None`, chave explícita e derivada) continuam iguais. Truth 4 continua valendo.
+- **`test_setup_user.py`** (6a06c98, 05-03): o teste de 2FA passou a afirmar que só o slot cifrado é gravado e que `inicializar()` é chamado (via `totp_segredo`). Continua sendo teste direto do módulo.
+- **`test_ics.py`** (aae256d, SEC-07): ganhou o 429 do feed público. É acréscimo, e os testes diretos de `ics.py` estão intactos.
+- **`Dashboard.test.tsx`** (5428817, 03-04): o texto do mês zerado **agora é fixado** no novo describe "mês zerado (BUG-03)". A proibição da fase 2 ("não fixar o texto do BUG-03") valia enquanto o bug estava aberto. A fase 3 corrigiu o BUG-03 e fixou o texto novo de propósito, o que é o desfecho esperado e não um re-pin indevido.
+- **`Login.test.tsx`** (472ae8d, 05-04): ganhou o describe "login sem depender de booleanos de passkey" (mock `entrarComPasskey`, sem `temPasskey`). Continua testando só o Login: as menções a `main` são comentários de cópia de helper, sem import de `main` nem de `ReactDOM`. Truth 1 continua valendo.
+- **Sem alteração:** `main.test.tsx`, `AddTransacaoModal`, `ContasFixas`, `Entradas`, `Variaveis`, `test_dashboard`, `test_gerar_vapid`, `test_importador*`, `test_limite_429`, `test_ia_limite` e as 5 fixtures (`git diff --stat` vazio). Truths 2 e 5 seguem pelos mesmos arquivos.
+- **Testes da fase reexecutados no HEAD:** backend `python -m pytest` nos 10 arquivos (`-p no:randomly`, venv 3.12) → **143 passed**; frontend `npx vitest run` nos 7 arquivos → **88 passed**.
+- A seção "Código de produção inalterado" abaixo descreve o estado da fase 2 em si (`76f1ae4..aa6149c`). As fases 3–6 alteraram código de produção depois disso, como planejado.
 
 ## Goal Achievement
 
@@ -82,7 +102,7 @@ Postura adversarial: partiu-se de "meta não atingida" e os SUMMARYs foram ignor
 
 | Item | Resultado |
 |------|-----------|
-| Texto do BUG-03 **não** fixado | ✓ `grep -i "fecha o m[eê]s\|com economia"` em `frontend/src` testes → nenhuma ocorrência. O teste do "mês zerado" (`Dashboard.test.tsx:127-140`) afirma só ausência de `NaN/undefined/Infinity` e `R$ 0,00` no herói e comenta explicitamente que rótulo e frase ficam de fora por causa do BUG-03. O único pin é `"Economia mensal"` para saldo **positivo** (R$ 2.500,00), caso que o BUG-03 (todos os valores zerados) não altera. |
+| Texto do BUG-03 **não** fixado | ✓ (no fechamento da fase 2; depois a fase 3 corrigiu o BUG-03 e fixou o texto novo, ver re-verificação acima) `grep -i "fecha o m[eê]s\|com economia"` em `frontend/src` testes → nenhuma ocorrência. O teste do "mês zerado" (`Dashboard.test.tsx:127-140`) afirma só ausência de `NaN/undefined/Infinity` e `R$ 0,00` no herói e comenta explicitamente que rótulo e frase ficam de fora por causa do BUG-03. O único pin é `"Economia mensal"` para saldo **positivo** (R$ 2.500,00), caso que o BUG-03 (todos os valores zerados) não altera. |
 | Teste do 429 de login não afirma o decorador | ✓ ver Truth 3; `test_login_429.py` só observa status, `Retry-After` e corpo. O SEC-02 (fase 5) pode separar teto por IP/global sem quebrar o teste. |
 
 ### Required Artifacts (de `must_haves.artifacts` dos 8 PLANs, `verify.artifacts`)
@@ -112,6 +132,8 @@ N/A — fase só adiciona testes; não renderiza dados dinâmicos de produção.
 |----------|---------|--------|--------|
 | Testes novos do backend | `/tmp/fcvenv12/bin/python -m pytest tests/test_login_429.py test_limite_429 test_ia_limite test_cripto test_setup_user test_gerar_vapid test_dashboard test_ics test_importador test_importador_limites -q` | 139 passed | ✓ PASS |
 | Testes novos do frontend | `npx vitest run` nos 7 arquivos alterados | 7 files, 78 tests passed | ✓ PASS |
+| Re-verificação backend (HEAD ff4c880) | `/tmp/v6/venv/bin/python -m pytest` nos mesmos 10 arquivos `-q -p no:randomly` | 143 passed | ✓ PASS |
+| Re-verificação frontend (HEAD ff4c880) | `npx vitest run` nos 7 arquivos | 7 files, 88 tests passed | ✓ PASS |
 | Teste de login 429 detecta remoção do teto | decoradores comentados | 3 failed, 1 passed | ✓ PASS (falha como deve) |
 | `MAX_LINHAS` fronteira | `MAX_LINHAS=2001` | 1 failed | ✓ PASS (falha como deve) |
 | `If-Match` de conta/parcelamento | versão trocada | 2 failed | ✓ PASS (falha como deve) |
@@ -160,5 +182,5 @@ Sem gaps. A meta da fase — que os pontos tocados pelos refactors/bugs seguinte
 
 ---
 
-_Verified: 2026-12-19T16:30:00Z_
+_Verified: 2026-12-24T02:28:34Z (inicial: 2026-12-19T16:30:00Z)_
 _Verifier: Claude (gsd-verifier)_
