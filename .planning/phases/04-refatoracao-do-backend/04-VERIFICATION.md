@@ -1,6 +1,6 @@
 ---
 phase: 04-refatoracao-do-backend
-verified: 2026-12-20T12:55:00Z
+verified: 2026-12-24T02:30:17Z
 status: passed
 score: 5/5 must-haves verified
 covered_files:
@@ -52,14 +52,14 @@ covered_files:
   - backend/tests/test_patch_colunas.py
   - backend/tests/test_push_allowlist.py
   - backend/tests/test_segredos.py
-covered_digest: "v4:sha256:65916831f74970e14a890b8e8b16b4681e43daff4f34b1f1cff40c109764f244"
+covered_digest: "v4:sha256:5613a02293c5c0478b81c0a70f039a06c8711b3734b79e6622c511f237de7db8"
 behavior_unverified: 0
 overrides_applied: 0
 re_verification:
-  previous_status: gaps_found
-  previous_score: 4/5
-  gaps_closed:
-    - "A suíte do backend passa em ordem aleatória (ROADMAP SC3; TEST-05)"
+  previous_status: passed
+  previous_score: 5/5
+  reason: "stale: arquivos cobertos mudaram nas fases 5/6 (android, auth, desktop, desktop_guard, inicializacao, segredos e testes de boot/sessão) e os SUMMARY 04-01/04-04 ganharam requirements-completed no audit"
+  gaps_closed: []
   gaps_remaining: []
   regressions: []
 ---
@@ -67,9 +67,25 @@ re_verification:
 # Phase 4: Refatoração do Backend Verification Report
 
 **Phase Goal:** O backend sobe de forma explícita e previsível, e nenhum PATCH ou rota versionada depende de convenção silenciosa
-**Verified:** 2026-12-20T12:55:00Z
+**Verified:** 2026-12-24T02:30:17Z
 **Status:** passed
-**Re-verification:** Yes — after gap closure (commit `80f1229`; HEAD `25c18b8`, árvore rastreada limpa)
+**Re-verification:** Yes — refresco de relatório desatualizado no HEAD `db83861` (anterior: passed 5/5 em `25c18b8`, após o fechamento do gap de ordem aleatória em `80f1229`)
+
+### O que mudou desde a verificação de 2026-12-20
+
+- **Arquivos cobertos alterados depois (fases 5/6):** `backend/app/{android,auth,desktop,desktop_guard,inicializacao,segredos}.py` e `backend/tests/{conftest,test_access_revogavel,test_android_boot,test_auth_sessoes,test_boot_sem_efeitos,test_desktop_boot,test_desktop_modo,test_segredos}.py`; os SUMMARY 04-01 e 04-04 ganharam `requirements-completed` (bookkeeping).
+- **Sem mudança desde `25c18b8`:** `backend/app/main.py`, `backend/app/util.py`, os 10 routers cobertos, `test_if_match_rotas.py` e `test_patch_colunas.py` (`git diff --stat 25c18b8 HEAD` não os lista). A prova por mutação de DEBT-03/DEBT-04 abaixo continua valendo sobre esse código idêntico.
+- **Reexecutado agora** (CPython 3.12, `/tmp/v6/venv`, deps de dev com pytest-randomly 5.1.0), arquivos de teste da fase (`test_boot_sem_efeitos`, `test_desktop_boot`, `test_desktop_modo`, `test_android_boot`, `test_patch_colunas`, `test_if_match_rotas`, `test_segredos`, `test_access_revogavel`, `test_auth_sessoes`, `test_busca`, `test_compromissos_integracao`, `test_cripto`, `test_push_allowlist`, `test_desktop_guard`):
+  - `-p no:randomly`: **365 passed**.
+  - `-p randomly --randomly-seed=22449` (semente sorteada): **365 passed**.
+  - `python -m pytest -q -p no:randomly -k desktop` (suíte inteira filtrada): **131 passed**.
+  - Guarda AST `test_patch_colunas.py -k guarda_ast` (acusa SET interpolado sem helper; todo SET interpolado do backend usa `montar_set`): **2 passed**. `grep` confirma 10 sítios `UPDATE … SET {sets}`, 10 chamadas `montar_set(` com lista fechada.
+  - `import app.main` em subprocesso `env -i` com `FINCONTROL_DATA` inexistente: 0 `sqlite3.connect`, diretório não criado, `segredos._cache is None`, `inicializacao._feito is False`, 0 leituras de segredo via `os.environ.get`. Fail-closed reconfirmado em `FINCONTROL_ENV=production`, `FINCONTROL_MODO=desktop` e `FINCONTROL_MODO=android` (`RuntimeError("Os segredos ainda não foram carregados…")`).
+  - `desktop.py:229-232` e `android.py:139-142` seguem importando `app.main` e chamando `inicializar()` explicitamente.
+  - `test_desktop_modo.py`/`test_desktop_boot.py`: 0 ocorrências de `inspect`/`getsource`.
+  - CI (`testes.yml`) mantém `pytest tests`, `pytest tests -p no:randomly`, `pytest tests -k desktop`; `requirements-dev.lock` pina `pytest-randomly==5.1.0`. `ruff check .`: All checks passed. Nenhum `TBD|FIXME|XXX` nos arquivos centrais da fase.
+
+O texto abaixo é o da verificação de 2026-12-20, cujas provas por mutação seguem aplicáveis pelo motivo acima.
 
 A verificação inicial (`gaps_found`, 4/5) apontou vazamento de `compromissos` entre `test_compromissos_integracao` e `test_busca` (semente 7). O fechamento tocou só testes. Esta reverificação refaz os cinco critérios do ROADMAP contra o código atual; nada vem de SUMMARY. O relatório anterior ficou desatualizado porque os arquivos cobertos mudaram depois do verificador; este regenera o relatório e o digest pelo `verification.fingerprint`.
 
@@ -149,5 +165,5 @@ Sem gaps. Os cinco critérios do ROADMAP estão provados no código atual e por 
 
 ---
 
-_Verified: 2026-12-20T12:55:00Z_
+_Verified: 2026-12-24T02:30:17Z (refresco; verificação anterior 2026-12-20T12:55:00Z)_
 _Verifier: Claude (gsd-verifier)_
