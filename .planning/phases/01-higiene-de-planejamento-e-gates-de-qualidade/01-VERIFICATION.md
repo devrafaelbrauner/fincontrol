@@ -1,8 +1,8 @@
 ---
 phase: 01-higiene-de-planejamento-e-gates-de-qualidade
-verified: 2026-12-19T18:30:00Z
+verified: 2026-12-24T02:28:30Z
 status: passed
-score: 4/4 must-haves verified (1 com parte observável só no GitHub)
+score: 4/4 must-haves verified (re-verificado no HEAD ff4c880)
 covered_files:
   - ".github/workflows/testes.yml"
   - ".planning/phases/01-higiene-de-planejamento-e-gates-de-qualidade/01-01-PLAN.md"
@@ -21,18 +21,41 @@ covered_files:
   - "frontend/package.json"
   - "frontend/src/components/graficos.test.tsx"
   - "frontend/src/components/graficos.tsx"
-covered_digest: "v4:sha256:4d83df7d33afcdee85ccfb5ccbecca86d1dc90f92ebad3dce6f5f485a94a1ab3"
+covered_digest: "v4:sha256:bcea861f7493a4a6254c9aa796e71931b0f115e3dc101941f7869309ecbaf4b8"
 behavior_unverified: 0
 overrides_applied: 0
+re_verification:
+  previous_status: passed
+  previous_score: 4/4
+  reason: "stale — fases 4-6 alteraram testes.yml, CHANGELOG.md, MELHORIAS.md, TAREFAS_PENDENTES.md, backend/app/main.py e frontend/package.json depois de 87a4bcc"
+  gaps_closed: []
+  gaps_remaining: []
+  regressions: []
 human_verification: []
 ---
 
 # Phase 1: Higiene de Planejamento e Gates de Qualidade — Verification Report
 
 **Phase Goal:** O planejamento reflete o que está mesclado na `main` e a CI barra regressões de estilo e imports antes de qualquer outra mudança
-**Verified:** 2026-12-19T18:30:00Z
+**Verified:** 2026-12-24T02:28:30Z (inicial: 2026-12-19T18:30:00Z)
 **Status:** passed
-**Re-verification:** No — initial verification
+**Re-verification:** Yes — refresh no HEAD `ff4c880` porque arquivos cobertos mudaram nas fases 4–6; nenhuma regressão
+
+### O que mudou desde a verificação de 2026-12-19 (`git diff 87a4bcc HEAD` nos arquivos cobertos)
+
+- **`.github/workflows/testes.yml`:** só o job `backend` ganhou passos de pytest (sem `-q`, `-p no:randomly`, `-k desktop`) depois do `ruff`. O passo `ruff` (`ruff check . --output-format=github`, l.61–62, depois do `pip install --require-hashes -r requirements-dev.lock`) e o passo `eslint` (`npm run lint`, l.94–95) continuam no lugar.
+- **`backend/app/main.py`:** refatorado nas fases 4 (`dd166c5`, `9202739`: `inicializar()` como fronteira de boot, retrato de segredos). Imports todos no topo (l.1–22; `JSONResponse` l.11, usado em l.60/71; `lembretes` l.15). O único import fora do topo segue sendo `from .webauthn_routes import router` (l.283), no escopo de módulo dentro de `if not MODO_DESKTOP:` com o motivo comentado; nenhum import dentro de função/handler.
+- **`TAREFAS_PENDENTES.md`, `MELHORIAS.md`, `CHANGELOG.md`:** acréscimos das fases seguintes (itens de endurecimento marcados `[x]`, notas de vite/totp). A reconciliação da fase 1 está intacta: `TAREFAS_PENDENTES.md` l.274 `[x] #98 (19fa490)`, l.285–290 `[x] #99 e800ac2 … #104 f91d2db` (7/7 SHAs em `git log main`), l.275–277 `[ ] #97/#96/#92 (draft, fora da main; branch origin/nx/...)`, nenhum commit `(#92|#96|#97)` na `main`; `MELHORIAS.md` l.252/284 com a frase dos drafts; `CHANGELOG.md` l.131 "Drafts não mesclados (fora da main)".
+- **`frontend/package.json`:** só `vite ^7.3.6 → ^7.3.8`; script `lint` e versões exatas do ESLint inalterados.
+- `PLANO.md`, `ruff.toml`, `eslint.config.js`, `graficos.tsx`/`.test.tsx` e os PLAN/SUMMARY da fase: sem mudança.
+
+**Checks reexecutados nesta re-verificação:**
+- `cd backend && ruff check .` (ruff 0.17.7 do venv 3.12 com `requirements-dev.lock`) → `All checks passed!`, exit 0.
+- `cd frontend && npm run lint` (`eslint . --max-warnings 0`) → exit 0.
+- `npx vitest run src/components/graficos.test.tsx` → 2 passed.
+- `ls pipeline` → não existe; `git ls-files pipeline` → 0; `PLANO.md` sem `pipeline/` nem `projects/fincontrol`, linha de status l.7 presente.
+- `ruff format --check .` → 84 arquivos seriam reformatados (exit 1). **Não é gate da fase:** `ruff.toml` declara "Sem `ruff format`" e o critério 3 exige `ruff` (lint) na CI, que é o que o workflow roda. Registrado como Info.
+- Workflow `Testes` em `origin/main`: o último run (50647661648, 2026-12-20) é anterior à publicação da fase 1 (a `main` local está 215 commits à frente de `origin/main`), então não tem os passos `ruff`/`eslint`; a evidência de CI segue sendo o run 50523435349 do PR #106 (seção "Resolução" ao fim) mais os checks locais acima no HEAD.
 
 Postura: partiu-se da hipótese de que o objetivo não foi atingido; os SUMMARYs não foram usados como evidência. Tudo abaixo vem de leitura do código/docs e de execuções locais.
 
@@ -44,10 +67,10 @@ Postura: partiu-se da hipótese de que o objetivo não foi atingido; os SUMMARYs
 |---|-------|--------|----------|
 | 1 | `TAREFAS_PENDENTES.md` e `MELHORIAS.md` mostram #99–#104 como feitos e #92, #96, #97 como drafts fora do código, conferidos contra o `git log` | ✓ VERIFIED | `TAREFAS_PENDENTES.md` l.273 `[x] #98 (19fa490)`, l.284–289 `[x] #99 e800ac2`, `#100 bc8a3ca`, `#101 63534b1`, `#102 46967c6`, `#103 9991d4e`, `#104 f91d2db`; todos os 7 SHAs aparecem em `git log main` com o `(#N)` correspondente. L.274–276: `[ ] #97/#96/#92 (draft, fora da main; branch origin/nx/...)`, uma ocorrência `**#N**` cada; as 3 branches existem em `git branch -a` e nenhum commit `(#92/#96/#97)` está na `main`. `MELHORIAS.md` l.252/284: "#87–#95 e #98–#104 estão mesclados; #92, #96 e #97 são drafts fora da `main`". `CHANGELOG.md` l.115–122: seção "Drafts não mesclados (fora da main)" com backup em zip (#97) e Android S3a (#96); nenhuma outra menção a eles fora dessa seção. |
 | 2 | `pipeline/` não existe mais na raiz e `PLANO.md` não aponta para caminhos inexistentes | ✓ VERIFIED | `ls pipeline` → não existe; `git ls-files pipeline` vazio (commit 74c1314 removeu os 7 arquivos). `grep -rn "pipeline/"` no repo (sem node_modules/.git) só acha `.planning/PROJECT.md:35`, que é o texto do requisito histórico, não um caminho consumido. `PLANO.md` l.7 traz a linha de status ("plano original, mantido como referência histórica") e não contém `projects/fincontrol`. `.planning/codebase/*` sem referências ao diretório. |
-| 3 | `testes.yml` roda `ruff` no backend e um linter no frontend, e ambos passam na `main` | ✓ VERIFIED localmente / ? parte "na main" é humana | `testes.yml`: passo `ruff` (`ruff check . --output-format=github`) no job `backend` depois de `pip install --require-hashes -r requirements-dev.lock` e antes de `pytest`; passo `eslint` (`npm run lint`) no job `frontend` entre `npm ci --ignore-scripts` e `tsc`; jobs `backend`/`frontend`/`tauri` com nomes inalterados. Execução local: `uvx ruff==0.17.7 check .` → "All checks passed!" (exit 0); `npm run lint` (`eslint . --max-warnings 0`, Node 22.22.3) → exit 0. A execução real no GitHub Actions na `main` não é observável aqui → item de verificação humana. |
-| 4 | `main.py` não tem imports de `JSONResponse` (ou outros) dentro de handlers | ✓ VERIFIED | `JSONResponse` importado uma vez, no topo (l.13), usado nos handlers l.135/146; `lembretes` no topo (l.17). Único import fora do topo é `from .webauthn_routes import router` (l.330), dentro de `if not MODO_DESKTOP:` no escopo de módulo (não em função), com comentário de motivo — e `ruff check .` com `PLC0415` ligada para `app/main.py` passa (a regra só flagra escopo de função/classe). |
+| 3 | `testes.yml` roda `ruff` no backend e um linter no frontend, e ambos passam na `main` | ✓ VERIFIED (local no HEAD + CI do PR #106, ver "Resolução") | `testes.yml`: passo `ruff` (`ruff check . --output-format=github`) no job `backend` depois de `pip install --require-hashes -r requirements-dev.lock` e antes de `pytest`; passo `eslint` (`npm run lint`) no job `frontend` entre `npm ci --ignore-scripts` e `tsc`; jobs `backend`/`frontend`/`tauri` com nomes inalterados. Execução local: `uvx ruff==0.17.7 check .` → "All checks passed!" (exit 0); `npm run lint` (`eslint . --max-warnings 0`, Node 22.22.3) → exit 0. A execução real no GitHub Actions foi confirmada no run 50523435349 (PR #106); re-verificação 2026-12-24: ruff 0.17.7 e `npm run lint` saem 0 no HEAD `ff4c880` e os dois passos seguem no workflow. |
+| 4 | `main.py` não tem imports de `JSONResponse` (ou outros) dentro de handlers | ✓ VERIFIED | (Linhas no HEAD `ff4c880`.) `JSONResponse` importado uma vez, no topo (l.11), usado nos handlers l.60/71; `lembretes` no topo (l.15). Único import fora do topo é `from .webauthn_routes import router` (l.283), dentro de `if not MODO_DESKTOP:` no escopo de módulo (não em função), com comentário de motivo — e `ruff check .` com `PLC0415` ligada para `app/main.py` passa (a regra só flagra escopo de função/classe). |
 
-**Score:** 4/4 truths verified (critério 3 depende de confirmação no GitHub para a cláusula "na main")
+**Score:** 4/4 truths verified (0 present, behavior-unverified). Re-verificação: as 4 seguem válidas no HEAD `ff4c880`; a cláusula "na main" do critério 3 foi resolvida pelo run 50523435349 (seção "Resolução").
 
 ### Plan must-haves adicionais
 
@@ -117,9 +140,9 @@ Sem requisitos órfãos: REQUIREMENTS.md mapeia exatamente PLAN-01, PLAN-02, DEB
 
 | File | Line | Pattern | Severity | Impact |
 |------|------|---------|----------|--------|
-| `.planning/REQUIREMENTS.md` | 12–13, 42–43, 83–86 | PLAN-01/02, DEBT-05/06 ainda `[ ]` / `Pending` | ℹ️ Info | Bookkeeping do orquestrador; atualizar ao fechar a fase |
 | `.planning/PROJECT.md` | 35 | Menciona `pipeline/` | ℹ️ Info | Texto histórico do requisito, não caminho consumido |
-| `.planning/ROADMAP.md`, `.planning/state.json` | — | Alterações não commitadas na árvore (ROADMAP 3/3) | ℹ️ Info | Do orquestrador |
+| `.planning/ROADMAP.md`, `.planning/state.json` | — | Alterações não commitadas na árvore | ℹ️ Info | Do orquestrador |
+| `backend/` | — | `ruff format --check` reprova 84 arquivos | ℹ️ Info | Formatação não é gate (ruff.toml: "Sem `ruff format`"); só `ruff check` está na CI |
 
 Nenhum marcador TBD/FIXME/XXX nos arquivos tocados (verificação de dívida sem ocorrências bloqueantes nos arquivos de código lidos). Nenhum stub detectado.
 
@@ -137,7 +160,7 @@ Nenhuma lacuna encontrada. Os quatro critérios de sucesso do ROADMAP são suste
 
 ---
 
-_Verified: 2026-12-19T18:30:00Z_
+_Verified: 2026-12-19T18:30:00Z; re-verificado 2026-12-24T02:28:30Z_
 _Verifier: Claude (gsd-verifier)_
 
 ## Resolução da verificação humana (2026-12-19)
