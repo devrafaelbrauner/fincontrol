@@ -1,6 +1,6 @@
 ---
 phase: 05-endurecimento-de-autenticacao-e-api
-verified: 2026-12-20T15:38:45Z
+verified: 2026-12-24T02:29:10Z
 status: passed
 score: 6/6 must-haves verified
 covered_files:
@@ -54,19 +54,37 @@ covered_files:
   - frontend/src/pages/Login.tsx
   - frontend/src/passkeys.ts
   - macos/Sources/main.swift
-covered_digest: "v4:sha256:8759755cf58ece98015e979cb21375df4183d0d2ad1940cb3d634190acaa884f"
+covered_digest: "v4:sha256:c610f58263722c87171b6f7a032885711ddf0f69659d9f9ea4d9c002a0e8e57b"
 behavior_unverified: 0
 overrides_applied: 0
+re_verification:
+  previous_status: passed
+  previous_score: 6/6
+  gaps_closed: []
+  gaps_remaining: []
+  regressions: []
 ---
 
 # Phase 5: Endurecimento de Autenticação e API Verification Report
 
 **Phase Goal:** Contas, segredos e respostas do backend não permitem que um token roubado, um atacante ou o provedor de IA exponham ou tranquem os dados do dono
-**Verified:** 2026-12-20T15:38:45Z
+**Verified:** 2026-12-24T02:29:10Z
 **Status:** passed
-**Re-verification:** No — initial verification
+**Re-verification:** Yes — refresh no HEAD `ff4c880` (o relatório ficou stale porque a fase 6, a trava entre abas da fase 3 e o audit mexeram em arquivos cobertos)
 
-Método: o SUMMARY não foi usado como evidência. Cada critério foi exercitado contra o código real, com
+### O que mudou desde a verificação de 2026-12-20 (commit `01f0f64`)
+
+- **Código de produção/teste da fase 5: nada.** `git diff 01f0f64 HEAD` não toca `auth.py`, `totp_segredo.py`, `segredos.py`, `inicializacao.py`, `setup_user.py`, `openrouter.py`, `routers/ia.py`, `routers/calendario.py`, `webauthn_routes.py`, a migration 024, os testes da fase, `Config.tsx`, `Login.tsx`, `Login.test.tsx`, `passkeys.ts` nem `main.swift`.
+- **Arquivos cobertos que mudaram (todos alheios aos SEC da fase 5):** SUMMARY 05-01..04 ganharam `requirements-completed` (bookkeeping do audit); `CHANGELOG.md` (entradas da fase 6 e da trava entre abas; as entradas de TOTP cifrado, login por IP, erros de IA e `.ics` seguem intactas); `README.md`, `deploy/README.md`, `deploy/.env.example`, `deploy/preflight.sh` (chave `age` do backup, SEC-05 da fase 6 — a validação da `FINCONTROL_FERNET_KEY` e de `FINCONTROL_ENV=production` no preflight não mudou); `frontend/src/api.ts` e `api.test.ts` (só `sincronizar()` passa por `drenarEntreAbas`; `mfaAlterar("desativar", codigo, senha)` inalterado).
+- **Fora da lista coberta:** a fase 6 alterou `desktop.py`/`desktop_guard.py`/`android.py` (bind exclusivo, prova `porta:nonce`); a isenção do modo embutido de `FINCONTROL_ENV` (SC 3) continua valendo — teste abaixo.
+- **Reexecutado agora** (CPython 3.12.14, venv com deps de dev, `-p no:randomly`):
+  - `pytest tests/test_mfa_politica.py tests/test_totp_cifrado.py tests/test_login_429.py tests/test_ia_erros.py tests/test_ics.py tests/test_status_publico.py tests/test_boot_sem_efeitos.py tests/test_segredos.py tests/test_setup_user.py tests/test_webauthn.py` → **151 passed**.
+  - `pytest tests/test_desktop_boot.py tests/test_android_boot.py tests/test_desktop_modo.py tests/test_desktop_guard.py tests/test_versao.py` → **168 passed** (modo embutido sobe sem `FINCONTROL_ENV`; nada quebrou com a fase 6).
+  - `npx vitest run src/pages/Login.test.tsx src/api.test.ts` → **56 passed** (2 arquivos).
+  - `Config.tsx` não tem teste próprio: refeito o teste descartável de componente (renderiza `Config` com MFA ativo; formulário inválido só com código; com a senha, `mfaAlterar` chamado com `("desativar","123456","minha-senha")`) → **1 passed**; arquivo apagado em seguida.
+- As provas por processo real e as 10 mutações da verificação inicial (abaixo) não foram refeitas: o código que elas exercitam é byte a byte o mesmo, e os testes que detectaram as mutações passam no HEAD.
+
+Método (verificação inicial, 2026-12-20): o SUMMARY não foi usado como evidência. Cada critério foi exercitado contra o código real, com
 processos reais (uvicorn em subprocesso, `env -i`), bancos construídos e mutados só em cópias em `/tmp/p5v`,
 e mutação do código em uma cópia de `backend/` para provar que os testes da fase falham quando o
 comportamento é removido. Nenhum arquivo rastreado foi alterado (`git status` limpo, salvo `.planning/state.json` pré-existente).
@@ -141,6 +159,10 @@ comportamento é removido. Nenhum arquivo rastreado foi alterado (`git status` l
 | Status/begin/login/ics em produção | uvicorn real, 2 bancos | respostas idênticas; 429 + Retry-After | ✓ PASS |
 | Suíte backend completa (cópia, sem aleatoriedade) | `pytest -q -p no:randomly` | 970 passed + 4 falhas apenas de `test_versao.py` por a cópia não ter a raiz do repo; esses 4 testes + `test_desktop_boot/android_boot/desktop_modo/desktop_guard` rodados na árvore real: 154 passed; `-k desktop`: 118 passed | ✓ PASS |
 | Frontend | `vitest run` / `tsc --noEmit` / `eslint --max-warnings 0` / `ruff check` | 325 passed; limpos | ✓ PASS |
+| Re-verificação: testes da fase (backend) | `pytest -q -p no:randomly` nos 10 arquivos da fase | 151 passed | ✓ PASS |
+| Re-verificação: modo embutido após fase 6 | `pytest -q -p no:randomly test_desktop_boot/android_boot/desktop_modo/desktop_guard/versao` | 168 passed | ✓ PASS |
+| Re-verificação: Login/api | `npx vitest run src/pages/Login.test.tsx src/api.test.ts` | 56 passed | ✓ PASS |
+| Re-verificação: Config desativar MFA | teste descartável de componente (apagado) | 1 passed | ✓ PASS |
 
 ### Probe Execution
 
@@ -157,7 +179,7 @@ Step 7c: nenhum probe declarado nos planos nem `scripts/*/tests/probe-*.sh` — 
 | SEC-06 | erros de IA fixos, detalhe só no log | ✓ SATISFIED | SC 5 |
 | SEC-07 | status opacos + rate limit do `.ics` | ✓ SATISFIED | SC 6 |
 
-Sem requisitos órfãos (SEC-05 e SEC-08..12 são da fase 6). Observação de bookkeeping (não bloqueia): `REQUIREMENTS.md` ainda mostra SEC-01..04/06/07 "Pending" e `ROADMAP.md` os 8 planos de fase 5 com `[ ]` — o orquestrador deve marcar na conclusão da fase.
+Sem requisitos órfãos (SEC-05 e SEC-08..12 são da fase 6). Bookkeeping em dia no HEAD: `REQUIREMENTS.md` marca SEC-01..04/06/07 `[x]`/Complete e `ROADMAP.md` os 8 planos da fase 5 com `[x]`.
 
 ### Anti-Patterns Found
 
@@ -179,5 +201,5 @@ Nenhum. Fase 5 atingiu o objetivo.
 
 ---
 
-_Verified: 
+_Verified: 2026-12-20T15:38:45Z (inicial); re-verificado 2026-12-24T02:29:10Z_
 _Verifier: Claude (gsd-verifier)_
