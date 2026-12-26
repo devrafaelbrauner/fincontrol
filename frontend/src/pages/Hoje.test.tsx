@@ -105,6 +105,18 @@ describe("Hoje", () => {
     expect(screen.getByText("Falta pagar no mês: R$ 3.100,00")).toBeTruthy();
   });
 
+  it("vencimento passado aparece atrasado mesmo com status pendente do cache", async () => {
+    itens = [
+      V({ nome: "Ontem", vencimento: "2026-01-04" }),
+      V({ nome: "Do dia", vencimento: "2026-01-05" }),
+    ];
+    abrir();
+
+    const ontem = await screen.findByRole("link", { name: /Ontem/ });
+    expect(ontem.textContent).toContain("atrasado · 04/01");
+    expect(screen.getByRole("link", { name: /Do dia/ }).textContent).not.toContain("atrasado");
+  });
+
   it("vencimento sem valor", async () => {
     itens = [V({ nome: "Obra", valor_cents: null })];
     falta = 0;

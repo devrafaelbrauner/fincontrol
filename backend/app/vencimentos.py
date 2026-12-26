@@ -6,10 +6,15 @@ editado. Gerar os lançamentos à frente congelaria o valor estimado do dia.
 """
 
 import sqlite3
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from .lembretes import DIAS_ATRASO_MAX
-from .util import competencia_de, somar_meses, vencimento
+from .util import TZ, competencia_de, somar_meses, vencimento
+
+
+def _dia_da_criacao(criado_em: str) -> date:
+    """`criado_em` é CURRENT_TIMESTAMP (UTC); o dia vale no fuso de `hoje()`."""
+    return datetime.fromisoformat(criado_em).replace(tzinfo=timezone.utc).astimezone(TZ).date()
 
 
 def _fixas(db: sqlite3.Connection, hoje_: date, ate: date):
@@ -27,18 +32,22 @@ def _fixas(db: sqlite3.Connection, hoje_: date, ate: date):
         )
     }
     for c in db.execute(
-        "SELECT id, nome, valor_estimado_cents, dia_vencimento FROM contas_fixas WHERE ativa = 1"
+        """SELECT id, nome, valor_estimado_cents, dia_vencimento, criado_em
+           FROM contas_fixas WHERE ativa = 1"""
     ):
+        criada = _dia_da_criacao(c["criado_em"])
         for comp in comps:
             lanc = lancamentos.get((c["id"], comp))
             if lanc and lanc["data_pagamento"]:
                 continue
-            # Mês já fechado só conta se o app chegou a gerá-lo: conta cadastrada
-            # hoje não nasce em atraso no mês passado.
-            if comp < atual and lanc is None:
+            venc = date.fromisoformat(vencimento(comp, c["dia_vencimento"]))
+            # Mês já fechado só conta se o app chegou a gerá-lo e a conta já
+            # existia no vencimento: abrir um mês passado gera lançamentos até
+            # de conta recém-cadastrada, que não nasce em atraso.
+            if comp < atual and (lanc is None or venc < criada):
                 continue
             valor = lanc["valor_cents"] if lanc else c["valor_estimado_cents"]
-            yield "fixa", c["nome"], valor, date.fromisoformat(vencimento(comp, c["dia_vencimento"]))
+            yield "fixa", c["nome"], valor, venc
 
 
 def _compromissos(db: sqlite3.Connection):

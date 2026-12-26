@@ -83,6 +83,17 @@ describe("App", () => {
     }
   });
 
+  it("o botão do cabeçalho tem nome acessível mesmo com o texto escondido", () => {
+    for (const [local, rotulo] of [[true, "Transação"], [false, "Adicionar"]] as const) {
+      m.local = local;
+      abrir("/");
+      const botao = document.querySelector("header .btn-primario");
+      expect(botao?.getAttribute("aria-label")).toBe(rotulo);
+      expect(document.querySelector<HTMLElement>(".fab-hub")?.dataset.rotulo).toBe(rotulo);
+      cleanup();
+    }
+  });
+
   it("servidor: os dois botões abrem o menu, que leva à transação", async () => {
     for (const indice of [0, 1]) {
       abrir("/");

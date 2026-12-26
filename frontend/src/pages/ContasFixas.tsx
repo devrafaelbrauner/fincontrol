@@ -5,6 +5,7 @@ import { IcEditar, IcFechar } from "../components/icones";
 import Modal from "../components/Modal";
 import { useToast } from "../components/Toast";
 import { useAtualizacao, useCompetencia } from "../estado";
+import { isBackendLocal } from "../plataforma";
 
 type Lancamento = {
   id: number;
@@ -115,7 +116,10 @@ export default function ContasFixas() {
       {carregando ? (
         <div className="skeleton" style={{ height: 220 }} />
       ) : lancamentos.length === 0 ? (
-        <p className="sub">Nenhuma conta fixa. Adicione uma pelo botão “Adicionar transação”.</p>
+        // No modo local o botão vai direto à transação; no servidor, abre um menu.
+        <p className="sub">
+          Nenhuma conta fixa. Adicione uma pelo botão {isBackendLocal() ? "“Transação”" : "“Adicionar”, opção “Transação”"}.
+        </p>
       ) : (
         <div className="tabela-lisa">
           <div className="secao-regua">

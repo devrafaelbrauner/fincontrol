@@ -171,7 +171,7 @@ export default function App() {
             {tema === "dark" ? <IcSol /> : <IcLua />}
           </button>
           <button className="btn btn-icone btn-perigo" onClick={() => void sair()} aria-label="Sair"><IcSair /></button>
-          <button className="btn btn-primario" onClick={adicionar}>
+          <button className="btn btn-primario" onClick={adicionar} aria-label={rotuloAdicionar}>
             <IcMais /><span className="btn-adicionar-texto">{rotuloAdicionar}</span>
           </button>
         </div>

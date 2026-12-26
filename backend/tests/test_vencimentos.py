@@ -5,7 +5,7 @@ from datetime import date, timedelta
 import pytest
 
 from app.db import connect
-from app.util import hoje
+from app.util import competencia_de, hoje, somar_meses
 from app.vencimentos import proximos
 from .conftest import limpar_movimento
 
@@ -20,10 +20,12 @@ def db():
     conn.close()
 
 
-def cria_conta(db, nome, dia, valor_cents=10000):
+def cria_conta(db, nome, dia, valor_cents=10000, criado_em="2025-01-01 12:00:00"):
+    # `criado_em` é UTC, como o CURRENT_TIMESTAMP; o padrão é anterior às datas dos testes.
     cur = db.execute(
-        "INSERT INTO contas_fixas (nome, dia_vencimento, valor_estimado_cents) VALUES (?, ?, ?)",
-        (nome, dia, valor_cents),
+        """INSERT INTO contas_fixas (nome, dia_vencimento, valor_estimado_cents, criado_em)
+           VALUES (?, ?, ?, ?)""",
+        (nome, dia, valor_cents, criado_em),
     )
     db.commit()
     return cur.lastrowid
@@ -125,6 +127,31 @@ def test_atraso_do_mes_anterior(db):
         {"tipo": "fixa", "nome": "Antiga", "valor_cents": 10000,
          "vencimento": "2025-12-20", "status": "atrasado"},
     ]
+
+
+def test_gerar_o_mes_anterior_nao_cria_atraso_em_conta_nova(db, autenticado):
+    # A tela Finanças pede meses passados, e cada GET gera os lançamentos deles.
+    r = autenticado.post("/api/contas-fixas", json={
+        "nome": "Nova", "dia_vencimento": 28, "valor_estimado_cents": 10000,
+    })
+    assert r.status_code == 201, r.text
+    anterior = somar_meses(competencia_de(hoje()), -1)
+    assert autenticado.get(f"/api/dashboard/{anterior}").status_code == 200
+
+    itens = autenticado.get("/api/vencimentos?dias=31").json()["itens"]
+
+    assert [i for i in itens if i["vencimento"] < hoje().isoformat()[:7]] == []
+
+
+@pytest.mark.parametrize("criado_em, conta", [
+    ("2025-12-21 02:59:59", True),   # UTC: ainda 20/12 em São Paulo
+    ("2025-12-21 03:00:00", False),  # já 21/12: o dia 20 é anterior à conta
+])
+def test_mes_anterior_so_conta_a_partir_do_dia_da_criacao(db, criado_em, conta):
+    cid = cria_conta(db, "Luz", dia=20, criado_em=criado_em)
+    cria_lancamento(db, cid, "2025-12")
+
+    assert nomes(proximos(db, HOJE, 7)) == (["Luz"] if conta else [])
 
 
 def test_atraso_com_mais_de_60_dias_fica_fora(db):

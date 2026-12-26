@@ -52,7 +52,8 @@ describe("BuscaGlobal — lembretes", () => {
 
     expect(screen.getByRole("button", { name: /Reunião/ }).textContent).toContain("03/02/2001");
     expect(screen.getByRole("button", { name: /Pauta/ }).textContent).toMatch(/sem data.*concluído/);
-    expect(document.body.textContent).not.toContain("R$ 0");
+    // \s também casa o U+00A0 que o brl() põe entre "R$" e o número.
+    expect(document.body.textContent).not.toMatch(/R\$\s*\d/);
     expect(screen.getByRole("button", { name: /Reunião/ }).textContent).not.toContain("R$");
     expect(screen.queryByRole("checkbox")).toBeNull();
   });

@@ -90,17 +90,21 @@ export default function Hoje() {
                 <p className="sub">Nenhuma conta vence nos próximos 7 dias.</p>
               ) : (
                 <div>
-                  {vencimentos.dados.itens.map((v, i) => (
-                    <Link key={`${v.tipo}-${v.vencimento}-${i}`} className="vencimento-linha"
-                      to={v.tipo === "fixa" ? "/fixas" : "/compromissos"}>
-                      <span className="vencimento-nome">{v.nome}</span>
-                      <span className="num">{v.valor_cents === null ? "valor a definir" : brl(v.valor_cents)}</span>
-                      <span className={`vencimento-data num${v.status === "atrasado" ? " atrasado" : ""}`}>
-                        {v.status === "atrasado" ? "atrasado · " : ""}
-                        {v.vencimento.slice(8, 10)}/{v.vencimento.slice(5, 7)}
-                      </span>
-                    </Link>
-                  ))}
+                  {vencimentos.dados.itens.map((v, i) => {
+                    // O status pode vir do cache de ontem: a data decide também.
+                    const atrasado = v.status === "atrasado" || v.vencimento < hojeISO();
+                    return (
+                      <Link key={`${v.tipo}-${v.vencimento}-${i}`} className="vencimento-linha"
+                        to={v.tipo === "fixa" ? "/fixas" : "/compromissos"}>
+                        <span className="vencimento-nome">{v.nome}</span>
+                        <span className="num">{v.valor_cents === null ? "valor a definir" : brl(v.valor_cents)}</span>
+                        <span className={`vencimento-data num${atrasado ? " atrasado" : ""}`}>
+                          {atrasado ? "atrasado · " : ""}
+                          {v.vencimento.slice(8, 10)}/{v.vencimento.slice(5, 7)}
+                        </span>
+                      </Link>
+                    );
+                  })}
                 </div>
               )}
               {/* Zero não é informação aqui: pode ser só conta sem valor definido. */}
