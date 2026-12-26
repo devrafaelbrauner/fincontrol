@@ -19,7 +19,7 @@ from ..util import agora_iso, conferir_versao, DataISO, hoje, montar_set
 
 router = APIRouter(prefix="/lembretes", tags=["lembretes"])
 
-RE_HORA = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+RE_HORA = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
 
 class LembreteIn(BaseModel):
@@ -54,7 +54,7 @@ def _validar(campos: dict) -> None:
     if campos["repeticao"] not in REPETICOES:
         raise HTTPException(422, f"A repetição deve ser uma de: {', '.join(REPETICOES)}")
     if campos["hora"] is not None:
-        if not RE_HORA.match(campos["hora"]):
+        if not RE_HORA.fullmatch(campos["hora"]):
             raise HTTPException(422, "O horário deve estar no formato HH:MM")
         if campos["data"] is None:
             raise HTTPException(422, "Escolha uma data para usar um horário")
@@ -138,6 +138,9 @@ def criar(body: LembreteIn, db: sqlite3.Connection = Depends(get_db, scope="func
 @router.patch("/{lembrete_id}")
 def editar(lembrete_id: int, body: LembretePatch, db: sqlite3.Connection = Depends(get_db, scope="function"),
            if_match: str | None = Header(default=None, alias="If-Match")):
+    # Lock de escrita ANTES de ler: versão e estado conferidos valem até o commit
+    # (mesmo motivo do saldo em contas_bancarias.py).
+    db.execute("BEGIN IMMEDIATE")
     conferir_versao(db, "lembretes", lembrete_id, if_match)
     atual = db.execute("SELECT * FROM lembretes WHERE id = ?", (lembrete_id,)).fetchone()
     if not atual:
@@ -163,10 +166,12 @@ def editar(lembrete_id: int, body: LembretePatch, db: sqlite3.Connection = Depen
             campos["dia_ancora"] = _dia_ancora(final["data"], final["repeticao"])
         sets, valores = montar_set(campos, COLUNAS_EDITAVEIS)
         # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — colunas via montar_set + COLUNAS_EDITAVEIS; valores via "?"
-        db.execute(
+        cur = db.execute(
             f"UPDATE lembretes SET {sets}, versao = versao + 1, atualizado_em = CURRENT_TIMESTAMP WHERE id = ?",
             (*valores, lembrete_id),
         )
+        if cur.rowcount == 0:
+            raise HTTPException(404, "Lembrete não encontrado")
 
     if concluido is True:
         _concluir(db, lembrete_id)
@@ -178,6 +183,7 @@ def editar(lembrete_id: int, body: LembretePatch, db: sqlite3.Connection = Depen
 @router.delete("/{lembrete_id}")
 def excluir(lembrete_id: int, db: sqlite3.Connection = Depends(get_db, scope="function"),
             if_match: str | None = Header(default=None, alias="If-Match")):
+    db.execute("BEGIN IMMEDIATE")
     conferir_versao(db, "lembretes", lembrete_id, if_match)
     if db.execute("DELETE FROM lembretes WHERE id = ?", (lembrete_id,)).rowcount == 0:
         raise HTTPException(404, "Lembrete não encontrado")

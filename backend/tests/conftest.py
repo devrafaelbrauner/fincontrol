@@ -71,7 +71,6 @@ TABELAS_MOVIMENTO = (
     "lancamentos_fixos", "contas_fixas", "entradas",
     "metas_aportes", "metas_itens", "metas",
     "orcamentos",
-    "lembretes",
     # Importador grava o lote em importacoes com FK para conta; filho precisa
     # sair ANTES da conta (mesma disciplina das outras FKs abaixo).
     "importacoes",

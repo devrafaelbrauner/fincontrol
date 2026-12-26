@@ -1,9 +1,12 @@
 """Lembretes pessoais: CRUD, conclusão, repetição e reabertura."""
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from threading import Barrier, BrokenBarrierError
 
 import pytest
 
 from app.db import connect
+from app.routers import lembretes_pessoais
 from tests.conftest import limpar_movimento
 
 URL = "/api/lembretes"
@@ -82,7 +85,7 @@ def test_criacao_invalida_422(db, autenticado, campos, mensagem):
     assert abertos(autenticado) == []
 
 
-@pytest.mark.parametrize("hora", ["25:00", "9:00", "09:60"])
+@pytest.mark.parametrize("hora", ["25:00", "9:00", "09:60", "09:00\n"])
 def test_hora_invalida_422(db, autenticado, hora):
     r = autenticado.post(URL, json={"titulo": "x", "data": "2026-01-05", "hora": hora})
     assert r.status_code == 422
@@ -231,3 +234,71 @@ def test_excluir_e_404(db, autenticado):
 def test_patch_vazio_400(db, autenticado):
     lid = criar(autenticado)
     assert editar(autenticado, lid).status_code == 400
+
+
+def test_id_de_lembrete_apagado_nao_e_reaproveitado(db, autenticado):
+    """Reabrir apaga a sucessora; um aparelho desatualizado não pode acertar outro lembrete."""
+    lid = criar(autenticado, data="2026-01-05", repeticao="semanal")
+    concluir(autenticado, lid)
+    [sucessora] = abertos(autenticado)
+    reabrir(autenticado, lid)
+
+    novo = criar(autenticado, titulo="outro")
+
+    assert novo != sucessora["id"]
+    r = editar(autenticado, sucessora["id"], {"If-Match": "1"}, concluido=True)
+    assert r.status_code == 404
+
+
+def juntos(monkeypatch, nome, *pedidos):
+    """Dispara os pedidos ao mesmo tempo, segurando cada um logo depois de `nome`.
+
+    Sem o lock de escrita os dois chegam à barreira com a mesma leitura; com ele,
+    o segundo nem começa a ler, e a barreira desiste sozinha.
+    """
+    barreira = Barrier(len(pedidos))
+    original = getattr(lembretes_pessoais, nome)
+
+    def esperar(*args, **kwargs):
+        resultado = original(*args, **kwargs)
+        try:
+            barreira.wait(timeout=0.5)
+        except BrokenBarrierError:
+            pass
+        return resultado
+
+    monkeypatch.setattr(lembretes_pessoais, nome, esperar)
+    with ThreadPoolExecutor(len(pedidos)) as executor:
+        return sorted(f.result().status_code for f in [executor.submit(p) for p in pedidos])
+
+
+def test_duas_edicoes_simultaneas_com_a_mesma_versao(db, autenticado, monkeypatch):
+    lid = criar(autenticado)
+
+    status = juntos(monkeypatch, "conferir_versao",
+                    lambda: editar(autenticado, lid, {"If-Match": "1"}, titulo="a"),
+                    lambda: editar(autenticado, lid, {"If-Match": "1"}, titulo="b"))
+
+    assert status == [200, 409]
+    assert linha(db, lid)["versao"] == 2
+
+
+def test_exclusao_simultanea_a_edicao_com_a_mesma_versao(db, autenticado, monkeypatch):
+    lid = criar(autenticado)
+
+    status = juntos(monkeypatch, "conferir_versao",
+                    lambda: editar(autenticado, lid, {"If-Match": "1"}, titulo="a"),
+                    lambda: autenticado.delete(f"{URL}/{lid}", headers={"If-Match": "1"}))
+
+    # Quem chega depois vê a edição (409) ou a linha já apagada (404).
+    assert status in ([200, 404], [200, 409])
+
+
+def test_tirar_a_data_enquanto_outro_poe_hora_422(db, autenticado, monkeypatch):
+    lid = criar(autenticado, data="2026-01-05")
+
+    status = juntos(monkeypatch, "_validar",
+                    lambda: editar(autenticado, lid, data=None),
+                    lambda: editar(autenticado, lid, hora="09:00"))
+
+    assert status == [200, 422]

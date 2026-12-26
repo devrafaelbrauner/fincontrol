@@ -1,7 +1,9 @@
 -- Lembretes pessoais. Não confundir com lembretes_enviados (007), que é o registro
 -- das notificações financeiras já enviadas.
 CREATE TABLE lembretes (
-  id INTEGER PRIMARY KEY,
+  -- AUTOINCREMENT: reabrir apaga a sucessora, e o id dela não pode voltar em outro
+  -- lembrete (um aparelho desatualizado agiria no errado, com If-Match aceito).
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
   titulo TEXT NOT NULL,
   nota TEXT,
   data TEXT,                 -- YYYY-MM-DD
