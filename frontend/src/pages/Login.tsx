@@ -144,7 +144,7 @@ export default function Login() {
     setPasskeyMsg(null);
     setOcupado(true);
     try {
-      await cadastrarPasskey("Este aparelho");
+      await cadastrarPasskey("Este aparelho", { senha: novaSenha });
       setPasskeyMsg("Passkey cadastrada — da próxima vez, entre com um toque.");
     } catch (err) {
       setPasskeyMsg((err as Error).message);

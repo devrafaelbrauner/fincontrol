@@ -8,6 +8,7 @@ const m = vi.hoisted(() => ({
   isBackendLocal: vi.fn(() => false),
   contaConfigurada: vi.fn(async (): Promise<boolean | null> => true),
   entrarComPasskey: vi.fn(async (): Promise<void> => {}),
+  cadastrarPasskey: vi.fn(async (): Promise<void> => {}),
 }));
 
 vi.mock("../plataforma", async (original) => ({
@@ -22,7 +23,7 @@ vi.mock("../api", () => ({
   api: async (caminho: string) =>
     caminho === "/auth/mfa/iniciar" ? { secret: "SEGREDO", otpauth_uri: "otpauth://totp/FinControl?secret=SEGREDO" } : {},
 }));
-vi.mock("../passkeys", () => ({ entrarComPasskey: m.entrarComPasskey, cadastrarPasskey: async () => {} }));
+vi.mock("../passkeys", () => ({ entrarComPasskey: m.entrarComPasskey, cadastrarPasskey: m.cadastrarPasskey }));
 vi.mock("qrcode", () => ({ default: { toDataURL: async () => "data:image/png;base64," } }));
 
 // Mesma fixture de main.test.tsx (convenção do repo: fixtures inline por arquivo).
@@ -155,5 +156,16 @@ describe.each([
     expect(await screen.findByText(`Primeiro acesso: os dados ficam só ${onde}.`)).toBeTruthy();
     await criarConta();
     expect(screen.queryByRole("button", { name: "Cadastrar passkey neste aparelho" }) !== null).toBe(passkey);
+  });
+});
+
+describe("passkey logo após criar a conta", () => {
+  it("manda a senha recém-criada como prova", async () => {
+    emPlataforma("servidor");
+    m.contaConfigurada.mockResolvedValueOnce(false);
+    render(<Login />);
+    await criarConta();
+    fireEvent.click(screen.getByRole("button", { name: "Cadastrar passkey neste aparelho" }));
+    await waitFor(() => expect(m.cadastrarPasskey).toHaveBeenCalledWith("Este aparelho", { senha: "senha-forte-123!" }));
   });
 });

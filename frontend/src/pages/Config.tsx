@@ -49,6 +49,8 @@ export default function Config() {
   const [passkeys, setPasskeys] = useState<Passkey[] | null>(null);
   const [passkeyMsg, setPasskeyMsg] = useState<string | null>(null);
   const [passkeyNome, setPasskeyNome] = useState("");
+  const [passkeySenha, setPasskeySenha] = useState("");
+  const [passkeyCodigo, setPasskeyCodigo] = useState("");
 
   // Servidor (só nativo): a URL efetiva é cofre > VITE_API_BASE > "".
   const [servidor, setServidor] = useState(getApiBase());
@@ -152,11 +154,15 @@ export default function Config() {
     e.preventDefault();
     setPasskeyMsg(null);
     try {
-      await cadastrarPasskey(passkeyNome.trim() || undefined);
+      await cadastrarPasskey(passkeyNome.trim() || undefined, {
+        senha: passkeySenha,
+        ...(mfaAtivo !== false && passkeyCodigo ? { codigo_totp: passkeyCodigo } : {}),
+      });
       setPasskeyNome("");
       setPasskeyMsg("Passkey cadastrada neste aparelho.");
       carregarPasskeys();
     } catch (err) { setPasskeyMsg((err as Error).message); }
+    finally { setPasskeySenha(""); setPasskeyCodigo(""); }
   }
 
   async function removerPasskey(id: string) {
@@ -354,10 +360,19 @@ export default function Config() {
               ))}
             </ul>
           )}
-          <form onSubmit={adicionarPasskey} className="linha-form" style={{ marginTop: "0.5rem" }}>
-            <input placeholder="Nome deste aparelho (ex.: iPhone)" value={passkeyNome}
-              onChange={(e) => setPasskeyNome(e.target.value)} style={{ maxWidth: 240 }} />
-            <button className="btn btn-primario" type="submit">Cadastrar passkey aqui</button>
+          <form onSubmit={adicionarPasskey} className="campos" style={{ marginTop: "0.5rem" }}>
+            <p className="sub">Para cadastrar, confirme que é você.</p>
+            <div className="campo"><label htmlFor="cfg-pk-nome">Nome deste aparelho</label>
+              <input id="cfg-pk-nome" placeholder="ex.: iPhone" value={passkeyNome} onChange={(e) => setPasskeyNome(e.target.value)} /></div>
+            <div className="campo"><label htmlFor="cfg-pk-senha">Senha atual</label>
+              <input id="cfg-pk-senha" type="password" autoComplete="current-password" value={passkeySenha}
+                onChange={(e) => setPasskeySenha(e.target.value)} required /></div>
+            {mfaAtivo !== false && (
+              <div className="campo"><label htmlFor="cfg-pk-codigo">Código do app autenticador</label>
+                <input id="cfg-pk-codigo" inputMode="numeric" autoComplete="one-time-code" value={passkeyCodigo}
+                  onChange={(e) => setPasskeyCodigo(e.target.value)} required={mfaAtivo === true} /></div>
+            )}
+            <button className="btn btn-primario" type="submit" style={{ alignSelf: "flex-start" }}>Cadastrar passkey aqui</button>
           </form>
           {passkeyMsg && <p style={{ marginTop: "0.5rem" }}>{passkeyMsg}</p>}
         </section>

@@ -9,6 +9,10 @@ descrito em [`README.md`](README.md#versionamento).
 
 Correções do code review (auth, If-Match da IA, offline, nativo).
 
+### Segurança
+
+- Cadastrar passkey passa a exigir a senha atual e, com MFA ativo, o código do app autenticador (`POST /api/auth/webauthn/register/begin`, 5 por minuto; falha é 403). Antes bastava a sessão, e uma sessão roubada podia cadastrar uma passkey, que substitui senha e TOTP. Passkeys já cadastradas não mudam: confira a lista em Configurações e remova as que não reconhecer.
+
 ### Adicionado
 
 - Painel de vida, etapa 1A (só no modo servidor; no desktop e no Android com backend embutido as rotas novas dão 404 e o app segue como antes). **Os lembretes aparecem na tela, mas ainda não notificam**: nada avisa no celular.
