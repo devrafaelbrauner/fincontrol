@@ -158,7 +158,7 @@ export interface ResultadoMfa {
  *  tela de login. Sem essa prova o servidor não devolve token algum e o cliente
  *  vai ao login.
  *
- *  Desativar exige também a senha atual (`senha`). Senha errada volta como 403,
+ *  Desativar e a primeira ativação exigem também a senha atual (`senha`). Senha errada volta como 403,
  *  que chega aqui como erro comum e NÃO derruba a sessão (um 401 derrubaria). */
 export async function mfaAlterar(acao: "confirmar" | "desativar", codigo: string, senha?: string): Promise<ResultadoMfa> {
   const r = await api<{ ativo: boolean; token?: string; refresh_token?: string; sessoes_encerradas?: boolean }>(

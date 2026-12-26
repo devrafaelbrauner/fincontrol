@@ -6,8 +6,9 @@
  *  passkey cadastrada (o backend responde 404 no begin) — aí o chamador cai para
  *  senha+TOTP sem tratar como erro.
  *
- *  `cadastrarPasskey()` roda LOGADO (pós-login/cadastro): begin autenticado ->
- *  navigator -> finish autenticado. O nome do aparelho vai junto para a lista de
+ *  `cadastrarPasskey()` roda LOGADO (pós-login/cadastro): begin autenticado, com a
+ *  prova do dono (senha atual e, com MFA ativo, o código TOTP) -> navigator ->
+ *  finish autenticado. O nome do aparelho vai junto para a lista de
  *  Configurações saber "qual é qual".
  *
  *  Sem `navigator.credentials` (HTTP sem localhost, browser antigo) as funções
@@ -107,11 +108,13 @@ export async function entrarComPasskey(): Promise<void> {
   window.location.href = "/";
 }
 
-/** Cadastra a passkey deste aparelho (logado). */
-export async function cadastrarPasskey(nome?: string): Promise<void> {
+/** Cadastra a passkey deste aparelho (logado). A sessão sozinha não basta. */
+export async function cadastrarPasskey(
+  nome: string | undefined, prova: { senha: string; codigo_totp?: string },
+): Promise<void> {
   exigirWebauthn();
   const inicio = await api<{ token: string; opcoes: Record<string, unknown> }>(
-    "/auth/webauthn/register/begin", { method: "POST", body: JSON.stringify({ nome: nome ?? null }) });
+    "/auth/webauthn/register/begin", { method: "POST", body: JSON.stringify({ nome: nome ?? null, ...prova }) });
   const cred = await navigator.credentials.create({
     publicKey: opcoesParaRegistro(inicio.opcoes),
   }) as PublicKeyCredential | null;

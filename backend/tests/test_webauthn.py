@@ -12,12 +12,14 @@ import hashlib
 import json
 import os
 import struct
+import time
 
+import pyotp
 import pytest
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from app import auth
+from app import auth, totp_segredo
 from app import webauthn_routes
 from app.db import connect
 
@@ -139,7 +141,7 @@ def _fazer_assertion(chave, cred_id: bytes, challenge: bytes, rp_id: str = RP_ID
 
 
 def _registrar(c, token: str, chave=None, nome="Mac do Rafael"):
-    r = c.post("/api/auth/webauthn/register/begin", json={"nome": nome}, headers=_auth(token))
+    r = c.post("/api/auth/webauthn/register/begin", json={"nome": nome, "senha": SENHA}, headers=_auth(token))
     assert r.status_code == 200, r.text
     corpo = r.json()
     challenge = _b64url_dec(corpo["opcoes"]["challenge"])
@@ -249,7 +251,7 @@ def test_register_duplicado_e_409(cliente):
     chave, cred_id = _registrar(cliente, token)
     # Novo desafio, mas a resposta carrega o MESMO credential_id: reconstruir o
     # registro com o id já gravado (a lib só verifica attestation, não unicidade).
-    r = cliente.post("/api/auth/webauthn/register/begin", json={}, headers=_auth(token))
+    r = cliente.post("/api/auth/webauthn/register/begin", json={"senha": SENHA}, headers=_auth(token))
     assert r.status_code == 200, r.text
     challenge2 = _b64url_dec(r.json()["opcoes"]["challenge"])
     # Re-assina um attestation válido para o novo desafio, reutilizando a chave —
@@ -358,19 +360,20 @@ def test_producao_exige_rpid_e_origin(cliente, monkeypatch):
     monkeypatch.setattr(webauthn_routes, "RP_ID", None)
     monkeypatch.setattr(webauthn_routes, "ORIGIN", None)
     token = _login_token(cliente)
-    r = cliente.post("/api/auth/webauthn/register/begin", json={}, headers=_auth(token))
+    r = cliente.post("/api/auth/webauthn/register/begin", json={"senha": SENHA}, headers=_auth(token))
     assert r.status_code == 500, r.text
 
 
 def test_patch_delete_passkey_inexistente_e_404(autenticado):
     assert autenticado.patch("/api/auth/webauthn/credenciais/nao-existe", json={"nome": "x"}).status_code == 404
-    assert autenticado.delete("/api/auth/webauthn/credenciais/nao-existe").status_code == 404
+    r = autenticado.request("DELETE", "/api/auth/webauthn/credenciais/nao-existe", json={"senha": SENHA})
+    assert r.status_code == 404
 
 
 def test_opcoes_pedem_verificacao_do_usuario(cliente):
     """O navegador só pede biometria/PIN se as opções disserem `required`."""
     token = _login_token(cliente)
-    r = cliente.post("/api/auth/webauthn/register/begin", json={}, headers=_auth(token))
+    r = cliente.post("/api/auth/webauthn/register/begin", json={"senha": SENHA}, headers=_auth(token))
     assert r.json()["opcoes"]["authenticatorSelection"]["userVerification"] == "required"
     _registrar(cliente, token)
     r = cliente.post("/api/auth/webauthn/login/begin", json={})
@@ -380,7 +383,7 @@ def test_opcoes_pedem_verificacao_do_usuario(cliente):
 def test_registro_sem_verificacao_do_usuario_e_recusado(cliente):
     """Passkey cadastrada sem UV entraria só com o toque no aparelho destravado."""
     token = _login_token(cliente)
-    r = cliente.post("/api/auth/webauthn/register/begin", json={}, headers=_auth(token))
+    r = cliente.post("/api/auth/webauthn/register/begin", json={"senha": SENHA}, headers=_auth(token))
     corpo = r.json()
     _, _, registro = _fazer_credencial(_b64url_dec(corpo["opcoes"]["challenge"]), uv=False)
     r2 = cliente.post("/api/auth/webauthn/register/finish",
@@ -402,3 +405,142 @@ def test_login_sem_verificacao_do_usuario_e_recusado(cliente):
     assert r.status_code == 401, r.text
     # e o fluxo legítimo (com UV) segue valendo
     assert _logar(cliente, chave, cred_id).status_code == 200
+
+
+def _pedir(c, token: str, **prova):
+    return c.post("/api/auth/webauthn/register/begin", json=prova, headers=_auth(token))
+
+
+def _ativar_mfa() -> pyotp.TOTP:
+    segredo = pyotp.random_base32()
+    db = connect()
+    totp_segredo.gravar(db, segredo)
+    db.commit()
+    db.close()
+    return pyotp.TOTP(segredo)
+
+
+def _desafios_de_registro() -> int:
+    db = connect()
+    n = db.execute("SELECT COUNT(*) c FROM webauthn_desafios WHERE tipo = 'register'").fetchone()["c"]
+    db.close()
+    return n
+
+
+@pytest.mark.parametrize("prova", [{}, {"senha": ""}, {"senha": "senha-errada-123!"}])
+def test_register_sem_senha_certa_e_403_sem_desafio(cliente, prova):
+    """Sessão roubada não tem a senha. 403, nunca 401 (o frontend leria sessão expirada)."""
+    r = _pedir(cliente, _login_token(cliente), **prova)
+    assert r.status_code == 403, r.text
+    assert "enha" in r.json()["detail"]
+    assert _desafios_de_registro() == 0
+
+
+@pytest.mark.parametrize("codigo", [None, "", "errado"])
+def test_register_com_mfa_sem_codigo_certo_e_403_sem_desafio(cliente, codigo):
+    token = _login_token(cliente)
+    totp = _ativar_mfa()
+    if codigo == "errado":
+        codigo = "000000" if not totp.verify("000000", valid_window=1) else "111111"
+    r = _pedir(cliente, token, senha=SENHA, codigo_totp=codigo)
+    assert r.status_code == 403, r.text
+    assert "autenticador" in r.json()["detail"]
+    assert _desafios_de_registro() == 0
+
+
+def test_register_senha_errada_nao_gasta_o_codigo(cliente):
+    token = _login_token(cliente)
+    codigo = _ativar_mfa().now()
+    assert _pedir(cliente, token, senha="senha-errada-123!", codigo_totp=codigo).status_code == 403
+    assert _pedir(cliente, token, senha=SENHA, codigo_totp=codigo).status_code == 200
+
+
+def test_register_com_mfa_senha_e_codigo_funciona_e_codigo_nao_repete(cliente):
+    token = _login_token(cliente)
+    codigo = _ativar_mfa().now()
+    r = _pedir(cliente, token, senha=SENHA, codigo_totp=f" {codigo} ")
+    assert r.status_code == 200, r.text
+    _, _, registro = _fazer_credencial(_b64url_dec(r.json()["opcoes"]["challenge"]))
+    r2 = cliente.post("/api/auth/webauthn/register/finish",
+                      json={"token": r.json()["token"], "credencial": registro}, headers=_auth(token))
+    assert r2.status_code == 201, r2.text
+    r3 = _pedir(cliente, token, senha=SENHA, codigo_totp=codigo)
+    assert r3.status_code == 403, r3.text
+    assert "já foi usado" in r3.json()["detail"]
+    assert _desafios_de_registro() == 0
+
+
+def test_register_com_totp_ilegivel_e_503(cliente, monkeypatch):
+    token = _login_token(cliente)
+    _ativar_mfa()
+
+    def ilegivel(*args, **kwargs):
+        raise totp_segredo.TotpIndisponivel()
+
+    monkeypatch.setattr(totp_segredo, "ler", ilegivel)
+    r = _pedir(cliente, token, senha=SENHA, codigo_totp="123456")
+    assert r.status_code == 503, r.text
+    assert _desafios_de_registro() == 0
+
+
+def test_register_begin_tem_rate_limit(cliente, limiter_ligado):
+    token = _login_token(cliente)
+    respostas = [_pedir(cliente, token, senha="senha-errada-123!").status_code for _ in range(6)]
+    assert respostas == [403] * 5 + [429]
+
+
+def _remover(c, token: str, cred_id: bytes, prova: dict | None = None):
+    return c.request("DELETE", f"/api/auth/webauthn/credenciais/{_b64url(cred_id)}", json=prova, headers=_auth(token))
+
+
+def _total_credenciais() -> int:
+    db = connect()
+    n = db.execute("SELECT COUNT(*) c FROM webauthn_credenciais").fetchone()["c"]
+    db.close()
+    return n
+
+
+@pytest.mark.parametrize("prova", [None, {}, {"senha": "senha-errada-123!"}])
+def test_remover_sem_senha_certa_e_403(cliente, prova):
+    token = _login_token(cliente)
+    _, cred_id = _registrar(cliente, token)
+    r = _remover(cliente, token, cred_id, prova)
+    assert r.status_code == 403, r.text
+    assert "enha" in r.json()["detail"]
+    assert _total_credenciais() == 1
+
+
+def test_remover_com_senha_funciona_sem_mfa(cliente):
+    token = _login_token(cliente)
+    _, cred_id = _registrar(cliente, token)
+    r = _remover(cliente, token, cred_id, {"senha": SENHA})
+    assert r.status_code == 200, r.text
+    assert _total_credenciais() == 0
+
+
+def test_remover_com_mfa_exige_codigo_sem_replay(cliente):
+    token = _login_token(cliente)
+    _, cred_id = _registrar(cliente, token)
+    totp = _ativar_mfa()
+    codigo = totp.now()
+    assert _remover(cliente, token, cred_id, {"senha": SENHA}).status_code == 403
+    assert _pedir(cliente, token, senha=SENHA, codigo_totp=codigo).status_code == 200
+    r = _remover(cliente, token, cred_id, {"senha": SENHA, "codigo_totp": codigo})
+    assert r.status_code == 403, r.text
+    assert _total_credenciais() == 1
+    r = _remover(cliente, token, cred_id, {"senha": SENHA, "codigo_totp": totp.at(time.time() + 30)})
+    assert r.status_code == 200, r.text
+    assert _total_credenciais() == 0
+
+
+def test_remover_tem_rate_limit(cliente, limiter_ligado):
+    token = _login_token(cliente)
+    respostas = [_remover(cliente, token, b"x", {"senha": "senha-errada-123!"}).status_code for _ in range(6)]
+    assert respostas == [403] * 5 + [429]
+
+
+def test_remover_rate_limit_nao_reinicia_a_cada_id(cliente, limiter_ligado):
+    """O teto é da rota: variar o id no caminho não abre um balde novo para chutar a senha."""
+    token = _login_token(cliente)
+    respostas = [_remover(cliente, token, bytes([i]), {"senha": "senha-errada-123!"}).status_code for i in range(6)]
+    assert respostas == [403] * 5 + [429]
