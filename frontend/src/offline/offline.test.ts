@@ -305,4 +305,16 @@ describe("update otimista", () => {
     const r = await lerGet<{ itens: { descricao: string }[] }>("/variaveis?de=2026-03-01&ate=2026-03-31");
     expect(r?.dados.itens[0].descricao).toBe("Editada");
   });
+
+  it("lembretes: localiza o recurso e o POST entra no snapshot com id negativo", async () => {
+    expect(localizarRecurso("/lembretes/3")).toMatchObject({ id: 3, ehGrupo: false });
+    await guardarGet("/lembretes", [{ id: 1, titulo: "A" }]);
+    const item = await enfileirar({ method: "POST", path: "/lembretes", body: JSON.stringify({ titulo: "Nova" }) });
+
+    await aplicarOtimista(item);
+
+    const r = await lerGet<{ id: number; titulo: string }[]>("/lembretes");
+    expect(r?.dados[0]).toMatchObject({ id: -item.id, titulo: "Nova" });
+    expect(r?.dados).toHaveLength(2);
+  });
 });

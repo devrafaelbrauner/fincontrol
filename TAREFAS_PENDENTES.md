@@ -318,3 +318,27 @@ Cada PR abaixo foi aberto por um implementador, revisado por revisor novo (appse
 - [ ] Primeiro deploy na VPS: instalar `age` e pôr `FINCONTROL_BACKUP_PUBKEY` (sem aspas) em `backend/.env`; o preflight bloqueia deploys até lá.
 - [ ] Dependabot: após o merge na main, conferir os 4 ecossistemas em Insights > Dependency graph > Dependabot.
 - [ ] Criar o secret `RELEASES_PAT` (contents:write só em `fincontrol-releases`) antes da próxima release; o job `release` falhou por falta dele no rc.1.
+
+# TAREFAS — painel de vida (etapas 0 e 1A)
+
+Plano `docs/superpowers/plans/2026-12-25-painel-de-vida-etapas-0-e-1a.md`. Spec (ainda não está no repositório): `docs/superpowers/specs/2026-12-25-painel-de-vida-design.md`.
+
+## Teste da autorização do Google (resultado: pendente, o teste ainda não foi rodado)
+
+- [ ] (dono) Criar o projeto no Google Cloud, publicar o app e guardar o JSON do cliente fora do repositório (Tarefa 3, passo 1 do plano).
+- [ ] (dono) Dia 0: `python3 scripts/teste_google.py autorizar`, depois `ensaio` e `verificar`.
+- [ ] (dono) A partir do 8º dia: rodar **só** `verificar`. Repetir `autorizar` zera a contagem. Registrar aqui o resultado, sem colar a mensagem de erro do Google.
+- [ ] Ao fim da 1B: revogar o acesso na conta Google e remover `scripts/teste_google.py`.
+
+## Servidor e publicação
+
+- [ ] (dono) Tarefa 2 do plano: confirmar o servidor no ar e testar a restauração de um backup.
+- [ ] Primeiro deploy depois do PR #112: o `deploy.sh` que está no servidor é o antigo e é ele que roda, mesmo que o `git pull` de dentro dele traga o novo. Fazer o `git pull` antes: `cd /opt/fincontrol && sudo -u fincontrol -H git pull --ff-only && sudo ./deploy/deploy.sh`.
+- **Voltar de versão sobre o banco já migrado desliga o 2FA** (o build antigo não lê o TOTP cifrado da migration `024`). Para voltar, restaurar o backup feito antes do deploy.
+
+## Próximas etapas
+
+- [ ] **1B** (plano próprio, escrito com o resultado do teste): Google Agenda e Google Tarefas ou, se a autorização expirar, push e agenda por iCal. Até lá os lembretes não avisam no celular.
+- [ ] **Etapa 2:** projetos, "Para rever", notas e ideias de projeto.
+- [ ] **Etapa 3:** marcar como pago a partir da tela "Hoje".
+- [ ] **Etapa 4:** escopo definido na spec; detalhar quando ela estiver no repositório.

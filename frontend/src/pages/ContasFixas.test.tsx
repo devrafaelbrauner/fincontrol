@@ -7,6 +7,10 @@ import { EstadoProvider } from "../estado";
 import ContasFixas from "./ContasFixas";
 
 const m = vi.hoisted(() => ({ api: vi.fn() }));
+const plataforma = vi.hoisted(() => ({ local: false }));
+vi.mock("../plataforma", async (original) => ({
+  ...(await original<Record<string, unknown>>()), isBackendLocal: () => plataforma.local,
+}));
 // Só `api` é trocada: brl/paraCents/ehConflito seguem os reais.
 vi.mock("../api", async (original) => ({ ...(await original<Record<string, unknown>>()), api: m.api }));
 
@@ -96,6 +100,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date("2026-08-15T12:00:00"));
   lista = [internet(), aluguel(), luz()];
   falhaEscrita = null;
+  plataforma.local = false;
   m.api.mockImplementation(rotear);
 });
 
@@ -129,6 +134,17 @@ describe("ContasFixas", () => {
     expect(await screen.findByText(/Nenhuma conta fixa\./)).toBeTruthy();
     expect(screen.queryByText("Total do mês")).toBeNull();
     expect(screen.queryByText("Em aberto")).toBeNull();
+  });
+
+  it.each([
+    [false, "Adicione uma pelo botão “Adicionar”, opção “Transação”."],
+    [true, "Adicione uma pelo botão “Transação”."],
+  ])("o aviso de vazio nomeia o botão que existe (modo local: %s)", async (local, texto) => {
+    plataforma.local = local;
+    lista = [];
+    abrir();
+
+    expect((await screen.findByText(/Nenhuma conta fixa\./)).textContent).toBe(`Nenhuma conta fixa. ${texto}`);
   });
 
   it("pagar manda POST com If-Match da versão do lançamento e recarrega", async () => {

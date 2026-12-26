@@ -75,7 +75,7 @@ TABELAS_MOVIMENTO = (
     # sair ANTES da conta (mesma disciplina das outras FKs abaixo).
     "importacoes",
     "saldos_conta", "transferencias", "contas_bancarias",
-    "lembretes_enviados", "push_subscriptions", "insights_cache",
+    "lembretes", "lembretes_enviados", "push_subscriptions", "insights_cache",
     "conversa_mensagens",
     # Regras reescrevem lançamento na criação: quem afirme algo global sobre
     # lançamentos precisa partir de um motor zerado, senão uma regra criada por

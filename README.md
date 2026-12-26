@@ -1,6 +1,6 @@
 # FinControl
 
-App pessoal de finanças — contas fixas, variáveis, entradas, metas, anexos e IA.
+App pessoal de finanças (contas fixas, variáveis, entradas, metas, anexos e IA) que começa a virar um painel de vida: no modo servidor, a tela inicial também mostra os lembretes do dia.
 Plano completo em [PLANO.md](PLANO.md).
 
 ## Stack

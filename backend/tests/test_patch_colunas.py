@@ -101,6 +101,19 @@ def _meta(autenticado):
     return r.json()["id"]
 
 
+def test_lembrete_recusa_chave_injetada(db, autenticado, monkeypatch):
+    from app.routers.lembretes_pessoais import LembretePatch
+
+    lid = autenticado.post("/api/lembretes", json={"titulo": "patch-colunas-lembrete"}).json()["id"]
+    antes = _linha(db, "lembretes", lid)
+
+    _injetar_versao(monkeypatch, LembretePatch)
+    with pytest.raises(ColunaNaoPermitida):
+        autenticado.patch(f"/api/lembretes/{lid}", json={"titulo": "Novo título"})
+
+    assert _linha(db, "lembretes", lid) == antes
+
+
 def test_meta_recusa_chave_injetada(db, autenticado, monkeypatch):
     from app.routers.metas import MetaPatch
 
@@ -306,8 +319,8 @@ def test_patch_legitimo_continua_funcionando(db, autenticado):
 def _sitios():
     """(tabela, lista permitida, modelo Patch, campos que o modelo NÃO precisa cobrir)."""
     from app.routers import (
-        categorias, compromissos, contas_bancarias, contas_fixas, lote, metas,
-        regras, transferencias, variaveis,
+        categorias, compromissos, contas_bancarias, contas_fixas, lembretes_pessoais, lote,
+        metas, regras, transferencias, variaveis,
     )
 
     por_tabela = lote.COLUNAS_EDITAVEIS_POR_TABELA
@@ -316,6 +329,8 @@ def _sitios():
         ("compromissos", compromissos.COLUNAS_EDITAVEIS, compromissos.CompromissoPatch, set()),
         ("contas_bancarias", contas_bancarias.COLUNAS_EDITAVEIS, contas_bancarias.ContaPatch, set()),
         ("contas_fixas", contas_fixas.COLUNAS_EDITAVEIS, contas_fixas.ContaFixaPatch, set()),
+        # `concluido` não é coluna: vira `concluido_em` fora do helper.
+        ("lembretes", lembretes_pessoais.COLUNAS_EDITAVEIS, lembretes_pessoais.LembretePatch, {"concluido"}),
         ("metas", metas.COLUNAS_EDITAVEIS_META, metas.MetaPatch, set()),
         ("metas_itens", metas.COLUNAS_EDITAVEIS, metas.ItemPatch, set()),
         ("regras", regras.COLUNAS_EDITAVEIS, regras.RegraPatch, set()),
@@ -327,7 +342,7 @@ def _sitios():
     ]
 
 
-@pytest.mark.parametrize("indice", range(11))
+@pytest.mark.parametrize("indice", range(12))
 def test_lista_permitida_igual_ao_schema_e_ao_modelo(db, indice):
     tabela, lista, modelo, sem_coluna = _sitios()[indice]
     # a tabela vem da lista fixa acima, nunca de entrada
@@ -411,6 +426,6 @@ def test_guarda_ast_todo_set_interpolado_do_backend_usa_montar_set():
 
     sem_helper = [(arq, nome) for arq, nome, usa in todas if not usa]
     assert sem_helper == [], f"SET interpolado sem montar_set: {sem_helper}"
-    # Não vacuosa: os 10 sítios conhecidos (lote conta como um só). Sítio novo
+    # Não vacuosa: os 11 sítios conhecidos (lote conta como um só). Sítio novo
     # exige classificação consciente aqui, junto com a lista e o teste de injeção.
-    assert len(todas) == 10, sorted((arq, nome) for arq, nome, _ in todas)
+    assert len(todas) == 11, sorted((arq, nome) for arq, nome, _ in todas)

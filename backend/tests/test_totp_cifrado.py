@@ -312,11 +312,10 @@ def test_gatilhos_nao_atrapalham_outras_chaves_nem_delete():
         db.close()
 
 
-def test_024_e_a_unica_migration_nova_e_idempotente(banco_antigo):
+def test_024_mantem_a_posicao_e_e_idempotente(banco_antigo):
     _, copia = banco_antigo
     nomes = sorted(p.name for p in db_mod.MIGRATIONS_DIR.glob("*.sql"))
     assert nomes.index("024_totp_cifrado.sql") == 23
-    assert nomes[-1] == "024_totp_cifrado.sql"
 
     db_mod.migrate()
     db_mod.migrate()

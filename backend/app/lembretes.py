@@ -245,7 +245,7 @@ def _mensagem_resumo(db: sqlite3.Connection, competencia: str, gerar_ia: bool = 
     if destaque:
         linhas.append(destaque)
     return {"titulo": f"Resumo de {mes} de {competencia[:4]}", "corpo": "\n".join(linhas),
-            "url": "/", "chaves": [f"resumo:{competencia}"]}
+            "url": "/financas", "chaves": [f"resumo:{competencia}"]}
 
 
 # ---------- orçamentos estourados ----------

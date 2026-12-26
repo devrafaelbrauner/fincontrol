@@ -1,8 +1,9 @@
 import { NavLink } from "react-router-dom";
 import {
   IcAnalises, IcCalendario, IcChat, IcCompromissos, IcConfig, IcEntradas, IcFixas,
-  IcImportar, IcMetas, IcRecursos, IcRegras, IcVariaveis, IcVisao,
+  IcImportar, IcMetas, IcOk, IcRecursos, IcRegras, IcSino, IcVariaveis, IcVisao,
 } from "./icones";
+import { isBackendLocal } from "../plataforma";
 
 /** Atalhos do hub: grade de destinos acima do resumo financeiro.
  *
@@ -26,11 +27,21 @@ export const ATALHOS = [
   { para: "/config", rotulo: "Configurações", icone: <IcConfig /> },
 ];
 
-/** Grade de atalhos do hub. Renderizada pelo Dashboard acima do resumo. */
+/** Com servidor o início é a tela "Hoje" e o resumo vai para /financas.
+ *  Lembretes só existe aí (a rota dá 404 no backend embutido). */
+const DO_SERVIDOR = [
+  { para: "/", rotulo: "Hoje", icone: <IcOk /> },
+  { para: "/financas", rotulo: "Finanças", icone: <IcVisao /> },
+  { para: "/lembretes", rotulo: "Lembretes", icone: <IcSino /> },
+];
+
+/** Grade de atalhos do hub: na tela "Hoje" ou, no modo local, acima do resumo. */
 export default function Atalhos() {
+  // O primeiro de ATALHOS é o resumo em "/", que só vale no modo local.
+  const atalhos = isBackendLocal() ? ATALHOS : [...DO_SERVIDOR, ...ATALHOS.slice(1)];
   return (
     <nav className="hub-atalhos" aria-label="Atalhos">
-      {ATALHOS.map((a) => (
+      {atalhos.map((a) => (
         <NavLink key={a.para} to={a.para} end={a.para === "/"} className="hub-atalho">
           {a.icone}
           <span>{a.rotulo}</span>

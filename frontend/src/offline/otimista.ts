@@ -30,6 +30,7 @@ const RECURSOS: Recurso[] = [
   { prefixo: "/categorias", campoId: "id", container: null, aceitaPost: true },
   { prefixo: "/orcamentos", campoId: "categoria_id", container: null, aceitaPost: false },
   { prefixo: "/compromissos", campoId: "id", container: null, aceitaPost: true },
+  { prefixo: "/lembretes", campoId: "id", container: null, aceitaPost: true },
 ];
 
 export interface Alvo {

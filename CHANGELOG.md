@@ -11,6 +11,13 @@ Correções do code review (auth, If-Match da IA, offline, nativo).
 
 ### Adicionado
 
+- Painel de vida, etapa 1A (só no modo servidor; no desktop e no Android com backend embutido as rotas novas dão 404 e o app segue como antes). **Os lembretes aparecem na tela, mas ainda não notificam**: nada avisa no celular.
+  - Tela **Hoje** em `/`: lembretes de hoje e atrasados e as contas que vencem nos próximos 7 dias, com "Falta pagar no mês".
+  - **Lembretes** próprios (`/lembretes`, `/api/lembretes`, migration `025`, só aditiva): com ou sem data e hora, repetição diária, semanal, mensal ou anual, concluir e reabrir, e criação sem internet.
+  - **Vencimentos** (`/api/vencimentos`): contas fixas e compromissos em aberto, inclusive atrasados; só lê, não gera lançamentos.
+  - Botão "Adicionar" (lembrete ou transação) e lembretes na busca.
+- O resumo financeiro que ficava em `/` passa para `/financas` no modo servidor.
+
 - `.github/dependabot.yml`: atualização semanal e agrupada das dependências de GitHub Actions, cargo, npm e pip (PRs só abertos; cada um passa pelos gates de `Testes` e `Security`). Em pip, o Dependabot só atualiza os `requirements*.txt`: o PR precisa regenerar `requirements.lock` e `requirements-dev.lock` (`uv pip compile --universal --python-version 3.12 --generate-hashes`) antes de passar.
 - Teste que trava o escopo da chave de assinatura do updater: ela só pode aparecer no `env` dos passos `tauri build` do `release.yml`.
 

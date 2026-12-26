@@ -5,12 +5,15 @@ import AddTransacaoModal from "./components/AddTransacaoModal";
 import { useSairComAviso } from "./components/AvisoSair";
 import BannerVersao from "./components/BannerVersao";
 import BuscaGlobal from "./components/BuscaGlobal";
+import LembreteModal from "./components/LembreteModal";
 import Logo from "./components/Logo";
+import MenuAdicionar from "./components/MenuAdicionar";
 import OfflineBar from "./components/OfflineBar";
 import {
   IcBusca, IcExpandir, IcLua, IcMais, IcRecolher, IcSair, IcSol,
 } from "./components/icones";
-import { useCompetencia } from "./estado";
+import { useAtualizacao, useCompetencia } from "./estado";
+import { isBackendLocal } from "./plataforma";
 
 /** Rótulo do atalho da busca, decidido pela plataforma.
  *
@@ -34,16 +37,19 @@ import Config from "./pages/Config";
 import ContasFixas from "./pages/ContasFixas";
 import Dashboard from "./pages/Dashboard";
 import Entradas from "./pages/Entradas";
+import Hoje from "./pages/Hoje";
 import Importar from "./pages/Importar";
+import Lembretes from "./pages/Lembretes";
 import Login from "./pages/Login";
 import Metas from "./pages/Metas";
 import Recursos from "./pages/Recursos";
 import Regras from "./pages/Regras";
 import Variaveis from "./pages/Variaveis";
 
-/** Título por rota: o hub (/) usa o próprio nome; as internas mostram de onde voltar. */
+/** Título por rota: o hub (/) tem título próprio; as internas mostram de onde voltar. */
 const TITULOS: Record<string, string> = {
   "/": "FinControl",
+  "/financas": "Finanças",
   "/analises": "Análises",
   "/assistente": "Assistente",
   "/importar": "Importar",
@@ -53,6 +59,7 @@ const TITULOS: Record<string, string> = {
   "/metas": "Metas",
   "/compromissos": "Compromissos",
   "/calendario": "Calendário",
+  "/lembretes": "Lembretes",
   "/recursos": "Recursos",
   "/regras": "Regras",
   "/config": "Configurações",
@@ -88,6 +95,8 @@ export default function App() {
   const navegar = useNavigate();
   const [tema, alternarTema] = useTema();
   const [addAberto, setAddAberto] = useState(false);
+  const [menuAberto, setMenuAberto] = useState(false);
+  const [lembreteAberto, setLembreteAberto] = useState(false);
   const [buscaAberta, setBuscaAberta] = useState(false);
 
   // Ctrl/Cmd+K abre a busca global de qualquer tela — exceto no login, onde o
@@ -105,12 +114,20 @@ export default function App() {
     return () => window.removeEventListener("keydown", atalho);
   }, [pathname]);
   const { competencia, setCompetencia } = useCompetencia();
+  // Sem usar o valor: a cada atualização o cabeçalho relê a data do dia.
+  useAtualizacao();
   const { sair, dialogo: dialogoSair } = useSairComAviso();
 
   if (!getToken() && pathname !== "/login") return <Navigate to="/login" replace />;
   if (pathname === "/login") return <Login />;
 
   const ehHub = pathname === "/";
+  const inicioHoje = !isBackendLocal();
+  // No modo local não há lembretes: o botão vai direto para a transação.
+  const adicionar = () => (isBackendLocal() ? setAddAberto(true) : setMenuAberto(true));
+  const rotuloAdicionar = isBackendLocal() ? "Transação" : "Adicionar";
+  // "Hoje" e Lembretes não são recortados por mês.
+  const temCompetencia = pathname !== "/lembretes" && !(ehHub && inicioHoje);
   // Rota desconhecida cai no hub em vez de tela em branco: as rotas atuais
   // permanecem, e qualquer resto é erro de digitação — não página.
   const tituloTela = TITULOS[pathname] ?? "FinControl";
@@ -132,15 +149,17 @@ export default function App() {
             </NavLink>
           </div>
           <div className="eyebrow">{ehHub ? hoje.toUpperCase() : tituloTela.toUpperCase()}</div>
-          {ehHub && <h1 className="tela-titulo">Visão geral</h1>}
+          {ehHub && <h1 className="tela-titulo">{inicioHoje ? "Hoje" : "Visão geral"}</h1>}
         </div>
         <div className="espaco" />
         <div className="acoes">
-          <div className="competencia-seletor" role="group" aria-label="Competência">
-            <button className="btn btn-icone" onClick={() => setCompetencia(passoCompetencia(competencia, -1))} aria-label="Mês anterior"><IcRecolher /></button>
-            <span className="competencia-rotulo num">{competencia.slice(5, 7)}/{competencia.slice(0, 4)}</span>
-            <button className="btn btn-icone" onClick={() => setCompetencia(passoCompetencia(competencia, 1))} aria-label="Próximo mês"><IcExpandir /></button>
-          </div>
+          {temCompetencia && (
+            <div className="competencia-seletor" role="group" aria-label="Competência">
+              <button className="btn btn-icone" onClick={() => setCompetencia(passoCompetencia(competencia, -1))} aria-label="Mês anterior"><IcRecolher /></button>
+              <span className="competencia-rotulo num">{competencia.slice(5, 7)}/{competencia.slice(0, 4)}</span>
+              <button className="btn btn-icone" onClick={() => setCompetencia(passoCompetencia(competencia, 1))} aria-label="Próximo mês"><IcExpandir /></button>
+            </div>
+          )}
           {/* Chip em vez de lupa: o atalho é o caminho principal, e mostrá-lo
               escrito é o que ensina que ele existe. */}
           <button className="chip-atalho" onClick={() => setBuscaAberta(true)}
@@ -152,8 +171,8 @@ export default function App() {
             {tema === "dark" ? <IcSol /> : <IcLua />}
           </button>
           <button className="btn btn-icone btn-perigo" onClick={() => void sair()} aria-label="Sair"><IcSair /></button>
-          <button className="btn btn-primario" onClick={() => setAddAberto(true)}>
-            <IcMais /><span className="btn-adicionar-texto">Transação</span>
+          <button className="btn btn-primario" onClick={adicionar} aria-label={rotuloAdicionar}>
+            <IcMais /><span className="btn-adicionar-texto">{rotuloAdicionar}</span>
           </button>
         </div>
       </header>
@@ -163,7 +182,8 @@ export default function App() {
         <OfflineBar />
         <LimiteErro>
         <Routes>
-          <Route path="/" element={<Dashboard />} />
+          <Route path="/" element={inicioHoje ? <Hoje /> : <Dashboard />} />
+          <Route path="/financas" element={<Dashboard />} />
           <Route path="/analises" element={<Analises />} />
           <Route path="/assistente" element={<Assistente />} />
           <Route path="/importar" element={<Importar />} />
@@ -174,6 +194,7 @@ export default function App() {
           <Route path="/compromissos" element={<Compromissos />} />
           <Route path="/recursos" element={<Recursos />} />
           <Route path="/calendario" element={<Calendario />} />
+          {!isBackendLocal() && <Route path="/lembretes" element={<Lembretes />} />}
           <Route path="/regras" element={<Regras />} />
           <Route path="/config" element={<Config />} />
           <Route path="*" element={<Navigate to="/" replace />} />
@@ -181,7 +202,12 @@ export default function App() {
         </LimiteErro>
       </main>
 
-      <button className="fab fab-hub" onClick={() => setAddAberto(true)} aria-label="Adicionar transação"><IcMais /></button>
+      <button className="fab fab-hub" onClick={adicionar} data-rotulo={rotuloAdicionar}
+        aria-label={isBackendLocal() ? "Adicionar transação" : "Adicionar"}><IcMais /></button>
+
+      <MenuAdicionar aberto={menuAberto} aoFechar={() => setMenuAberto(false)}
+        aoLembrete={() => setLembreteAberto(true)} aoTransacao={() => setAddAberto(true)} />
+      <LembreteModal aberto={lembreteAberto} aoFechar={() => setLembreteAberto(false)} lembrete={null} />
 
       <AddTransacaoModal aberto={addAberto} aoFechar={() => setAddAberto(false)} />
       <BuscaGlobal aberto={buscaAberta} aoFechar={() => setBuscaAberta(false)} />
