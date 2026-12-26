@@ -237,12 +237,13 @@ describe("atalho de lembretes", () => {
     return screen.getAllByRole("link").map((a) => a.textContent);
   };
 
-  it("entra logo depois de Visão geral", () => {
-    expect(rotulos().slice(0, 2)).toEqual(["Visão geral", "Lembretes"]);
+  it("com servidor, entra depois de Hoje e Finanças", () => {
+    expect(rotulos().slice(0, 3)).toEqual(["Hoje", "Finanças", "Lembretes"]);
   });
 
   it("não existe com o backend embutido", () => {
     vi.stubGlobal("isTauri", true);
     expect(rotulos()).not.toContain("Lembretes");
+    expect(screen.getAllByRole("link")[0].textContent).toBe("Visão geral");
   });
 });

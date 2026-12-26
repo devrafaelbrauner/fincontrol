@@ -41,6 +41,8 @@ export default function LembreteLinha({ lembrete, aoEditar, mostrarData, atrasad
   }
 
   const detalhes = [
+    // Por extenso: só a cor não diz a quem não a enxerga.
+    atrasado ? "atrasado" : "",
     mostrarData && lembrete.data ? dataBR(lembrete.data) : "",
     lembrete.hora ?? "",
     ROTULO_REPETICAO[lembrete.repeticao ?? "nenhuma"],

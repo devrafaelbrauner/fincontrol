@@ -10,7 +10,7 @@ import OfflineBar from "./components/OfflineBar";
 import {
   IcBusca, IcExpandir, IcLua, IcMais, IcRecolher, IcSair, IcSol,
 } from "./components/icones";
-import { useCompetencia } from "./estado";
+import { useAtualizacao, useCompetencia } from "./estado";
 import { isBackendLocal } from "./plataforma";
 
 /** Rótulo do atalho da busca, decidido pela plataforma.
@@ -35,6 +35,7 @@ import Config from "./pages/Config";
 import ContasFixas from "./pages/ContasFixas";
 import Dashboard from "./pages/Dashboard";
 import Entradas from "./pages/Entradas";
+import Hoje from "./pages/Hoje";
 import Importar from "./pages/Importar";
 import Lembretes from "./pages/Lembretes";
 import Login from "./pages/Login";
@@ -43,9 +44,10 @@ import Recursos from "./pages/Recursos";
 import Regras from "./pages/Regras";
 import Variaveis from "./pages/Variaveis";
 
-/** Título por rota: o hub (/) usa o próprio nome; as internas mostram de onde voltar. */
+/** Título por rota: o hub (/) tem título próprio; as internas mostram de onde voltar. */
 const TITULOS: Record<string, string> = {
   "/": "FinControl",
+  "/financas": "Finanças",
   "/analises": "Análises",
   "/assistente": "Assistente",
   "/importar": "Importar",
@@ -108,12 +110,17 @@ export default function App() {
     return () => window.removeEventListener("keydown", atalho);
   }, [pathname]);
   const { competencia, setCompetencia } = useCompetencia();
+  // Sem usar o valor: a cada atualização o cabeçalho relê a data do dia.
+  useAtualizacao();
   const { sair, dialogo: dialogoSair } = useSairComAviso();
 
   if (!getToken() && pathname !== "/login") return <Navigate to="/login" replace />;
   if (pathname === "/login") return <Login />;
 
   const ehHub = pathname === "/";
+  const inicioHoje = !isBackendLocal();
+  // "Hoje" e Lembretes não são recortados por mês.
+  const temCompetencia = pathname !== "/lembretes" && !(ehHub && inicioHoje);
   // Rota desconhecida cai no hub em vez de tela em branco: as rotas atuais
   // permanecem, e qualquer resto é erro de digitação — não página.
   const tituloTela = TITULOS[pathname] ?? "FinControl";
@@ -135,15 +142,17 @@ export default function App() {
             </NavLink>
           </div>
           <div className="eyebrow">{ehHub ? hoje.toUpperCase() : tituloTela.toUpperCase()}</div>
-          {ehHub && <h1 className="tela-titulo">Visão geral</h1>}
+          {ehHub && <h1 className="tela-titulo">{inicioHoje ? "Hoje" : "Visão geral"}</h1>}
         </div>
         <div className="espaco" />
         <div className="acoes">
-          <div className="competencia-seletor" role="group" aria-label="Competência">
-            <button className="btn btn-icone" onClick={() => setCompetencia(passoCompetencia(competencia, -1))} aria-label="Mês anterior"><IcRecolher /></button>
-            <span className="competencia-rotulo num">{competencia.slice(5, 7)}/{competencia.slice(0, 4)}</span>
-            <button className="btn btn-icone" onClick={() => setCompetencia(passoCompetencia(competencia, 1))} aria-label="Próximo mês"><IcExpandir /></button>
-          </div>
+          {temCompetencia && (
+            <div className="competencia-seletor" role="group" aria-label="Competência">
+              <button className="btn btn-icone" onClick={() => setCompetencia(passoCompetencia(competencia, -1))} aria-label="Mês anterior"><IcRecolher /></button>
+              <span className="competencia-rotulo num">{competencia.slice(5, 7)}/{competencia.slice(0, 4)}</span>
+              <button className="btn btn-icone" onClick={() => setCompetencia(passoCompetencia(competencia, 1))} aria-label="Próximo mês"><IcExpandir /></button>
+            </div>
+          )}
           {/* Chip em vez de lupa: o atalho é o caminho principal, e mostrá-lo
               escrito é o que ensina que ele existe. */}
           <button className="chip-atalho" onClick={() => setBuscaAberta(true)}
@@ -166,7 +175,8 @@ export default function App() {
         <OfflineBar />
         <LimiteErro>
         <Routes>
-          <Route path="/" element={<Dashboard />} />
+          <Route path="/" element={inicioHoje ? <Hoje /> : <Dashboard />} />
+          <Route path="/financas" element={<Dashboard />} />
           <Route path="/analises" element={<Analises />} />
           <Route path="/assistente" element={<Assistente />} />
           <Route path="/importar" element={<Importar />} />

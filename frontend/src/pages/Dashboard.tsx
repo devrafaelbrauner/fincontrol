@@ -8,6 +8,7 @@ import { Fio } from "../components/Fio";
 import { AreaChart, BarrasRank, COR_SEM_CATEGORIA, FatiaDonut, ROTULO_SEM_CATEGORIA, SerieMes, Sparkline, dobrarEmOutros, resolverCores } from "../components/graficos";
 import { IcDesceu, IcEstavel, IcExtrair, IcMetas, IcSubiu } from "../components/icones";
 import { useAtualizacao, useCompetencia } from "../estado";
+import { isBackendLocal } from "../plataforma";
 
 type Dash = {
   competencia: string;
@@ -234,9 +235,9 @@ export default function Dashboard() {
 
   return (
     <>
-      {/* Grade de atalhos do hub: ACIMA do resumo, não no lugar dele. O resumo
-          financeiro continua logo abaixo, intacto. */}
-      <Atalhos />
+      {/* No modo local o resumo é o início e leva a grade de atalhos acima dele;
+          com servidor ela mora na tela "Hoje". */}
+      {isBackendLocal() && <Atalhos />}
 
       <p className="sub">Resumo de {mesCurto(competencia)} de {competencia.slice(0, 4)}</p>
 

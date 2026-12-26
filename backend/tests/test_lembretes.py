@@ -155,7 +155,7 @@ def test_resumo_mensal_sai_no_dia_1_com_os_numeros(db, enviados):
     assert len(resumo) == 1
     assert resumo[0]["titulo"] == "Resumo de julho de 2026"
     assert "Saldo R$ 6.500,00" in resumo[0]["corpo"]
-    assert resumo[0]["url"] == "/"
+    assert resumo[0]["url"] == "/financas"
 
     enviados.clear()
     lembretes.enviar_lembretes(db, date(2026, 8, 2))
