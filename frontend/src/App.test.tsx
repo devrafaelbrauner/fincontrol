@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
@@ -15,7 +16,9 @@ vi.mock("./tema", () => ({ useTema: () => ["dark", () => {}] }));
 vi.mock("./components/OfflineBar", () => ({ default: () => null }));
 vi.mock("./components/BannerVersao", () => ({ default: () => null }));
 vi.mock("./components/BuscaGlobal", () => ({ default: () => null }));
-vi.mock("./components/AddTransacaoModal", () => ({ default: () => null }));
+vi.mock("./components/AddTransacaoModal", () => ({
+  default: ({ aberto }: { aberto: boolean }) => (aberto ? <p>modal-transacao</p> : null),
+}));
 vi.mock("./pages/Hoje", () => ({ default: () => <p>pagina-hoje</p> }));
 vi.mock("./pages/Dashboard", () => ({ default: () => <p>pagina-dashboard</p> }));
 vi.mock("./pages/Lembretes", () => ({ default: () => <p>pagina-lembretes</p> }));
@@ -67,5 +70,39 @@ describe("App", () => {
       expect([caminho, seletor() !== null]).toEqual([caminho, visivel]);
       cleanup();
     }
+  });
+
+  it("modo local: o botão abre a transação direto, sem menu", async () => {
+    m.local = true;
+    for (const nome of ["Transação", "Adicionar transação"]) {
+      abrir("/");
+      await userEvent.click(screen.getByRole("button", { name: nome }));
+      expect(screen.getByText("modal-transacao")).toBeTruthy();
+      expect(screen.queryByRole("dialog", { name: "Adicionar" })).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("servidor: os dois botões abrem o menu, que leva à transação", async () => {
+    for (const indice of [0, 1]) {
+      abrir("/");
+      const botoes = screen.getAllByRole("button", { name: "Adicionar" });
+      expect(botoes.map((b) => b.dataset.rotulo)).toEqual([undefined, "Adicionar"]);
+      await userEvent.click(botoes[indice]);
+      expect(screen.queryByText("modal-transacao")).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Transação" }));
+      expect(screen.getByText("modal-transacao")).toBeTruthy();
+      expect(screen.queryByRole("dialog", { name: "Adicionar" })).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("servidor: Lembrete no menu abre um lembrete novo, com foco no título", async () => {
+    abrir("/");
+    await userEvent.click(screen.getAllByRole("button", { name: "Adicionar" })[0]);
+    await userEvent.click(screen.getByRole("button", { name: "Lembrete" }));
+    expect(screen.getByRole("dialog", { name: "Novo lembrete" })).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Adicionar" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByLabelText("Título"));
   });
 });

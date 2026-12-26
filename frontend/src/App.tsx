@@ -5,7 +5,9 @@ import AddTransacaoModal from "./components/AddTransacaoModal";
 import { useSairComAviso } from "./components/AvisoSair";
 import BannerVersao from "./components/BannerVersao";
 import BuscaGlobal from "./components/BuscaGlobal";
+import LembreteModal from "./components/LembreteModal";
 import Logo from "./components/Logo";
+import MenuAdicionar from "./components/MenuAdicionar";
 import OfflineBar from "./components/OfflineBar";
 import {
   IcBusca, IcExpandir, IcLua, IcMais, IcRecolher, IcSair, IcSol,
@@ -93,6 +95,8 @@ export default function App() {
   const navegar = useNavigate();
   const [tema, alternarTema] = useTema();
   const [addAberto, setAddAberto] = useState(false);
+  const [menuAberto, setMenuAberto] = useState(false);
+  const [lembreteAberto, setLembreteAberto] = useState(false);
   const [buscaAberta, setBuscaAberta] = useState(false);
 
   // Ctrl/Cmd+K abre a busca global de qualquer tela — exceto no login, onde o
@@ -119,6 +123,9 @@ export default function App() {
 
   const ehHub = pathname === "/";
   const inicioHoje = !isBackendLocal();
+  // No modo local não há lembretes: o botão vai direto para a transação.
+  const adicionar = () => (isBackendLocal() ? setAddAberto(true) : setMenuAberto(true));
+  const rotuloAdicionar = isBackendLocal() ? "Transação" : "Adicionar";
   // "Hoje" e Lembretes não são recortados por mês.
   const temCompetencia = pathname !== "/lembretes" && !(ehHub && inicioHoje);
   // Rota desconhecida cai no hub em vez de tela em branco: as rotas atuais
@@ -164,8 +171,8 @@ export default function App() {
             {tema === "dark" ? <IcSol /> : <IcLua />}
           </button>
           <button className="btn btn-icone btn-perigo" onClick={() => void sair()} aria-label="Sair"><IcSair /></button>
-          <button className="btn btn-primario" onClick={() => setAddAberto(true)}>
-            <IcMais /><span className="btn-adicionar-texto">Transação</span>
+          <button className="btn btn-primario" onClick={adicionar}>
+            <IcMais /><span className="btn-adicionar-texto">{rotuloAdicionar}</span>
           </button>
         </div>
       </header>
@@ -195,7 +202,12 @@ export default function App() {
         </LimiteErro>
       </main>
 
-      <button className="fab fab-hub" onClick={() => setAddAberto(true)} aria-label="Adicionar transação"><IcMais /></button>
+      <button className="fab fab-hub" onClick={adicionar} data-rotulo={rotuloAdicionar}
+        aria-label={isBackendLocal() ? "Adicionar transação" : "Adicionar"}><IcMais /></button>
+
+      <MenuAdicionar aberto={menuAberto} aoFechar={() => setMenuAberto(false)}
+        aoLembrete={() => setLembreteAberto(true)} aoTransacao={() => setAddAberto(true)} />
+      <LembreteModal aberto={lembreteAberto} aoFechar={() => setLembreteAberto(false)} lembrete={null} />
 
       <AddTransacaoModal aberto={addAberto} aoFechar={() => setAddAberto(false)} />
       <BuscaGlobal aberto={buscaAberta} aoFechar={() => setBuscaAberta(false)} />
