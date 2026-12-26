@@ -11,6 +11,7 @@ import {
   IcBusca, IcExpandir, IcLua, IcMais, IcRecolher, IcSair, IcSol,
 } from "./components/icones";
 import { useCompetencia } from "./estado";
+import { isBackendLocal } from "./plataforma";
 
 /** Rótulo do atalho da busca, decidido pela plataforma.
  *
@@ -35,6 +36,7 @@ import ContasFixas from "./pages/ContasFixas";
 import Dashboard from "./pages/Dashboard";
 import Entradas from "./pages/Entradas";
 import Importar from "./pages/Importar";
+import Lembretes from "./pages/Lembretes";
 import Login from "./pages/Login";
 import Metas from "./pages/Metas";
 import Recursos from "./pages/Recursos";
@@ -53,6 +55,7 @@ const TITULOS: Record<string, string> = {
   "/metas": "Metas",
   "/compromissos": "Compromissos",
   "/calendario": "Calendário",
+  "/lembretes": "Lembretes",
   "/recursos": "Recursos",
   "/regras": "Regras",
   "/config": "Configurações",
@@ -174,6 +177,7 @@ export default function App() {
           <Route path="/compromissos" element={<Compromissos />} />
           <Route path="/recursos" element={<Recursos />} />
           <Route path="/calendario" element={<Calendario />} />
+          {!isBackendLocal() && <Route path="/lembretes" element={<Lembretes />} />}
           <Route path="/regras" element={<Regras />} />
           <Route path="/config" element={<Config />} />
           <Route path="*" element={<Navigate to="/" replace />} />

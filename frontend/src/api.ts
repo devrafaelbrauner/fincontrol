@@ -24,7 +24,7 @@ function ehFalhaDeRede(e: unknown): boolean {
  *  importação e anexos: dependem do servidor na hora (ou são multipart). */
 const ENFILEIRAVEIS = [
   "/variaveis", "/entradas", "/metas", "/categorias", "/orcamentos",
-  "/compromissos", "/contas-fixas", "/contas-bancarias",
+  "/compromissos", "/contas-fixas", "/contas-bancarias", "/lembretes",
 ];
 
 function podeEnfileirar(path: string, method: string): boolean {

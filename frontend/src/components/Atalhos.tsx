@@ -1,8 +1,9 @@
 import { NavLink } from "react-router-dom";
 import {
   IcAnalises, IcCalendario, IcChat, IcCompromissos, IcConfig, IcEntradas, IcFixas,
-  IcImportar, IcMetas, IcRecursos, IcRegras, IcVariaveis, IcVisao,
+  IcImportar, IcMetas, IcRecursos, IcRegras, IcSino, IcVariaveis, IcVisao,
 } from "./icones";
+import { isBackendLocal } from "../plataforma";
 
 /** Atalhos do hub: grade de destinos acima do resumo financeiro.
  *
@@ -26,11 +27,16 @@ export const ATALHOS = [
   { para: "/config", rotulo: "Configurações", icone: <IcConfig /> },
 ];
 
+/** Lembretes só existe com servidor (a rota dá 404 no backend embutido). */
+const LEMBRETES = { para: "/lembretes", rotulo: "Lembretes", icone: <IcSino /> };
+
 /** Grade de atalhos do hub. Renderizada pelo Dashboard acima do resumo. */
 export default function Atalhos() {
+  const [visaoGeral, ...demais] = ATALHOS;
+  const atalhos = isBackendLocal() ? ATALHOS : [visaoGeral, LEMBRETES, ...demais];
   return (
     <nav className="hub-atalhos" aria-label="Atalhos">
-      {ATALHOS.map((a) => (
+      {atalhos.map((a) => (
         <NavLink key={a.para} to={a.para} end={a.para === "/"} className="hub-atalho">
           {a.icone}
           <span>{a.rotulo}</span>
