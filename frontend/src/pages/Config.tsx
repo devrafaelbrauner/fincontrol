@@ -51,6 +51,9 @@ export default function Config() {
   const [passkeyNome, setPasskeyNome] = useState("");
   const [passkeySenha, setPasskeySenha] = useState("");
   const [passkeyCodigo, setPasskeyCodigo] = useState("");
+  const [removendo, setRemovendo] = useState<string | null>(null);
+  const [removerSenha, setRemoverSenha] = useState("");
+  const [removerCodigo, setRemoverCodigo] = useState("");
 
   // Servidor (só nativo): a URL efetiva é cofre > VITE_API_BASE > "".
   const [servidor, setServidor] = useState(getApiBase());
@@ -118,21 +121,23 @@ export default function Config() {
     api<{ ativo: boolean }>("/auth/mfa").then((m) => setMfaAtivo(m.ativo)).catch(() => setMfaAtivo(null));
   }, [local]);
 
-  async function iniciarMfa() {
+  async function iniciarMfa(e: FormEvent) {
+    e.preventDefault();
     setMfaMsg(null);
     try {
-      const d = await api<{ secret: string; otpauth_uri: string }>("/auth/mfa/iniciar", { method: "POST", body: "{}" });
+      const d = await api<{ secret: string; otpauth_uri: string }>("/auth/mfa/iniciar", { method: "POST", body: JSON.stringify({ senha: mfaSenha }) });
       setMfaSecret(d.secret);
       setMfaQr(await QRCode.toDataURL(d.otpauth_uri, { margin: 1, width: 200 }));
-    } catch (e) { setMfaMsg((e as Error).message); }
+    } catch (e) { setMfaSenha(""); setMfaMsg((e as Error).message); }
   }
 
   async function confirmarMfa(e: FormEvent) {
     e.preventDefault();
     setMfaMsg(null);
     try {
-      const r = await mfaAlterar("confirmar", mfaCodigo);
-      setMfaAtivo(true); setMfaQr(null); setMfaCodigo("");
+      // Na falha a senha fica: a tela do código não a pede de novo.
+      const r = await mfaAlterar("confirmar", mfaCodigo, mfaSenha);
+      setMfaAtivo(true); setMfaQr(null); setMfaCodigo(""); setMfaSenha("");
       setMfaMsg("MFA ativado. O código será exigido no próximo login." + (r.sessoesEncerradas ? AVISO_SESSOES : ""));
     } catch (e) { setMfaMsg((e as Error).message); }
   }
@@ -165,10 +170,28 @@ export default function Config() {
     finally { setPasskeySenha(""); setPasskeyCodigo(""); }
   }
 
-  async function removerPasskey(id: string) {
+  function abrirRemocao(id: string | null) {
+    setRemovendo(id);
+    setRemoverSenha(""); setRemoverCodigo("");
+    setPasskeyMsg(null);
+  }
+
+  async function removerPasskey(e: FormEvent, id: string) {
+    e.preventDefault();
     if (!confirm("Remover esta passkey? O aparelho perde o acesso sem senha.")) return;
-    await api(`/auth/webauthn/credenciais/${id}`, { method: "DELETE" });
-    carregarPasskeys();
+    setPasskeyMsg(null);
+    try {
+      await api(`/auth/webauthn/credenciais/${id}`, {
+        method: "DELETE",
+        body: JSON.stringify({
+          senha: removerSenha,
+          ...(mfaAtivo !== false && removerCodigo ? { codigo_totp: removerCodigo } : {}),
+        }),
+      });
+      setRemovendo(null);
+      carregarPasskeys();
+    } catch (err) { setPasskeyMsg((err as Error).message); }
+    finally { setRemoverSenha(""); setRemoverCodigo(""); }
   }
 
   async function ativarPush() {
@@ -310,7 +333,11 @@ export default function Config() {
         {mfaAtivo === false && !mfaQr && (
           <>
             <p className="sub">Adicione um segundo fator (app autenticador) — mesmo com a senha vazada, ninguém entra sem o código.</p>
-            <button className="btn btn-primario" onClick={iniciarMfa}>Ativar MFA</button>
+            <form onSubmit={iniciarMfa} className="campos">
+              <div className="campo"><label htmlFor="cfg-mfa-ativar">Senha atual (para ativar)</label>
+                <input id="cfg-mfa-ativar" type="password" autoComplete="current-password" value={mfaSenha} onChange={(e) => setMfaSenha(e.target.value)} required /></div>
+              <button className="btn btn-primario" type="submit" style={{ alignSelf: "flex-start" }}>Ativar MFA</button>
+            </form>
           </>
         )}
         {mfaAtivo === false && mfaQr && (
@@ -322,7 +349,7 @@ export default function Config() {
               <input id="cfg-mfa" inputMode="numeric" autoComplete="one-time-code" value={mfaCodigo} onChange={(e) => setMfaCodigo(e.target.value)} required /></div>
             <div className="acoes-modal">
               <button className="btn btn-primario" type="submit">Confirmar e ativar</button>
-              <button className="btn" type="button" onClick={() => { setMfaQr(null); setMfaCodigo(""); }}>Cancelar</button>
+              <button className="btn" type="button" onClick={() => { setMfaQr(null); setMfaCodigo(""); setMfaSenha(""); }}>Cancelar</button>
             </div>
           </form>
         )}
@@ -353,9 +380,25 @@ export default function Config() {
                 <li key={p.id}>
                   <strong>{p.nome || "Sem nome"}</strong>
                   {p.ultimo_uso_em ? ` — último uso ${p.ultimo_uso_em}` : " — nunca usada"}{" "}
-                  <button className="auth-secundario" type="button" style={{ height: "auto" }} onClick={() => removerPasskey(p.id)}>
+                  <button className="auth-secundario" type="button" style={{ height: "auto" }} onClick={() => abrirRemocao(p.id)}>
                     remover
                   </button>
+                  {removendo === p.id && (
+                    <form onSubmit={(e) => removerPasskey(e, p.id)} className="campos" style={{ margin: "0.5rem 0" }}>
+                      <div className="campo"><label htmlFor="cfg-pk-rm-senha">Senha atual (para remover)</label>
+                        <input id="cfg-pk-rm-senha" type="password" autoComplete="current-password" value={removerSenha}
+                          onChange={(e) => setRemoverSenha(e.target.value)} required autoFocus /></div>
+                      {mfaAtivo !== false && (
+                        <div className="campo"><label htmlFor="cfg-pk-rm-codigo">Código do app (para remover)</label>
+                          <input id="cfg-pk-rm-codigo" inputMode="numeric" autoComplete="one-time-code" value={removerCodigo}
+                            onChange={(e) => setRemoverCodigo(e.target.value)} required={mfaAtivo === true} /></div>
+                      )}
+                      <div className="acoes-modal">
+                        <button className="btn btn-perigo" type="submit">Remover passkey</button>
+                        <button className="btn" type="button" onClick={() => abrirRemocao(null)}>Cancelar</button>
+                      </div>
+                    </form>
+                  )}
                 </li>
               ))}
             </ul>

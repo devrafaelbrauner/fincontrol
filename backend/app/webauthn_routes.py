@@ -9,6 +9,9 @@ Quatro rotas, duas cerimônias:
   frontend lê como sessão expirada). `finish` verifica a resposta e grava a
   credencial; a prova viaja no desafio one-shot, que só o `begin` provado cria.
 
+  remover (`DELETE credenciais/{id}`) pede a mesma prova do `register/begin`:
+  quem só tem a sessão não apaga a passkey do dono.
+
   login (público, com rate limit): `begin` devolve o desafio (+ a lista de
   credenciais conhecidas, ou um id-isca estável quando não há nenhuma: a
   resposta é a mesma com passkey, sem passkey e sem conta), `finish` verifica a
@@ -39,7 +42,6 @@ import secrets
 import sqlite3
 import time
 
-import pyotp
 from argon2.exceptions import VerificationError
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel
@@ -62,6 +64,7 @@ from .auth import (
     _emitir_refresh,
     _ler_totp,
     _set_cookie,
+    _totp_confere,
     _totp_ja_usado,
     config_get,
     limiter,
@@ -158,6 +161,11 @@ class BeginRegisterBody(BaseModel):
     codigo_totp: str | None = None
 
 
+class ProvaDonoBody(BaseModel):
+    senha: str | None = None
+    codigo_totp: str | None = None
+
+
 class FinishRegisterBody(BaseModel):
     token: str
     credencial: dict
@@ -174,11 +182,11 @@ def _exigir_configurado(db: sqlite3.Connection) -> None:
         raise HTTPException(503, "Usuário não configurado — rode: python -m app.setup_user")
 
 
-def _exigir_prova_do_dono(db: sqlite3.Connection, senha: str | None, codigo_totp: str | None) -> None:
+def _exigir_prova_do_dono(db: sqlite3.Connection, senha: str | None, codigo_totp: str | None, acao: str) -> None:
     """Senha atual e, com MFA ativo, TOTP vigente. A senha vem ANTES do TOTP, como em
     `mfa_desativar`: sem ela o código não é gasto nem vira oráculo."""
     if not senha:
-        raise HTTPException(403, "Informe a senha atual para cadastrar uma passkey")
+        raise HTTPException(403, f"Informe a senha atual para {acao} uma passkey")
     try:
         ph.verify(config_get(db, "senha_hash"), senha)
     except VerificationError:
@@ -188,8 +196,8 @@ def _exigir_prova_do_dono(db: sqlite3.Connection, senha: str | None, codigo_totp
     secret = _ler_totp(db)
     codigo = (codigo_totp or "").strip()
     if not codigo:
-        raise HTTPException(403, "Informe o código atual do app autenticador para cadastrar uma passkey")
-    if not pyotp.TOTP(secret).verify(codigo, valid_window=1):
+        raise HTTPException(403, f"Informe o código atual do app autenticador para {acao} uma passkey")
+    if not _totp_confere(secret, codigo):
         raise HTTPException(403, "Código do app autenticador incorreto")
     if _totp_ja_usado(db, codigo):  # o mesmo anti-replay do login
         raise HTTPException(403, "Esse código já foi usado — espere o app autenticador mostrar o próximo")
@@ -214,7 +222,7 @@ def register_begin(request: Request, body: BeginRegisterBody, db: sqlite3.Connec
     _exigir_configurado(db)
     rp_id, origin = _rp_id(request), _origin(request)
     _rejeitar_localhost_em_prod(rp_id, origin)
-    _exigir_prova_do_dono(db, body.senha, body.codigo_totp)
+    _exigir_prova_do_dono(db, body.senha, body.codigo_totp, "cadastrar")
     existentes = [PublicKeyCredentialDescriptor(id=base64url_to_bytes(r["id"])) for r in _credenciais(db)]
     opcoes = generate_registration_options(
         rp_id=rp_id, rp_name=RP_NOME, user_name=config_get(db, "perfil_email") or "dono",
@@ -354,11 +362,17 @@ def renomear_credencial(cred_id: str, body: RenomearBody, db: sqlite3.Connection
 
 
 @router.delete("/credenciais/{cred_id}")
-def remover_credencial(cred_id: str, db: sqlite3.Connection = Depends(get_db, scope="function"),
+# `shared_limit`: o `limit` comum conta por URL, e cada id no caminho ganharia um balde novo.
+@limiter.shared_limit("5/minute", scope="passkey-remover")
+def remover_credencial(request: Request, cred_id: str, body: ProvaDonoBody | None = None,
+                       db: sqlite3.Connection = Depends(get_db, scope="function"),
                        authorization: str | None = Header(default=None)):
     from .auth import require_auth
 
     require_auth(authorization, db)
+    _exigir_configurado(db)
+    prova = body or ProvaDonoBody()
+    _exigir_prova_do_dono(db, prova.senha, prova.codigo_totp, "remover")
     cur = db.execute("DELETE FROM webauthn_credenciais WHERE id = ?", (cred_id,))
     if cur.rowcount == 0:
         raise HTTPException(404, "Passkey não encontrada")

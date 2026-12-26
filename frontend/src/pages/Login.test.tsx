@@ -9,6 +9,7 @@ const m = vi.hoisted(() => ({
   contaConfigurada: vi.fn(async (): Promise<boolean | null> => true),
   entrarComPasskey: vi.fn(async (): Promise<void> => {}),
   cadastrarPasskey: vi.fn(async (): Promise<void> => {}),
+  api: vi.fn(),
 }));
 
 vi.mock("../plataforma", async (original) => ({
@@ -20,8 +21,10 @@ vi.mock("../api", () => ({
   contaConfigurada: m.contaConfigurada,
   login: async () => {},
   cadastrar: async () => {},
-  api: async (caminho: string) =>
-    caminho === "/auth/mfa/iniciar" ? { secret: "SEGREDO", otpauth_uri: "otpauth://totp/FinControl?secret=SEGREDO" } : {},
+  api: async (caminho: string, opcoes?: RequestInit) => {
+    m.api(caminho, opcoes);
+    return caminho === "/auth/mfa/iniciar" ? { secret: "SEGREDO", otpauth_uri: "otpauth://totp/FinControl?secret=SEGREDO" } : {};
+  },
 }));
 vi.mock("../passkeys", () => ({ entrarComPasskey: m.entrarComPasskey, cadastrarPasskey: m.cadastrarPasskey }));
 vi.mock("qrcode", () => ({ default: { toDataURL: async () => "data:image/png;base64," } }));
@@ -167,5 +170,20 @@ describe("passkey logo após criar a conta", () => {
     await criarConta();
     fireEvent.click(screen.getByRole("button", { name: "Cadastrar passkey neste aparelho" }));
     await waitFor(() => expect(m.cadastrarPasskey).toHaveBeenCalledWith("Este aparelho", { senha: "senha-forte-123!" }));
+  });
+});
+
+describe("MFA logo após criar a conta", () => {
+  it("manda a senha recém-criada em iniciar e confirmar", async () => {
+    emPlataforma("servidor");
+    capturarNavegacao();
+    m.contaConfigurada.mockResolvedValueOnce(false);
+    render(<Login />);
+    await criarConta();
+    expect(m.api).toHaveBeenCalledWith("/auth/mfa/iniciar", { method: "POST", body: JSON.stringify({ senha: "senha-forte-123!" }) });
+    fireEvent.change(screen.getByLabelText("Código do app autenticador"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ativar MFA e entrar" }));
+    await waitFor(() => expect(m.api).toHaveBeenCalledWith("/auth/mfa/confirmar",
+      { method: "POST", body: JSON.stringify({ codigo: "123456", senha: "senha-forte-123!" }) }));
   });
 });

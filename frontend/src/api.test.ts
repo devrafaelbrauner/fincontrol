@@ -433,6 +433,17 @@ describe("desktop: backend local", () => {
       expect(local.href).toBe("/config");
     });
 
+    it.each([
+      ["DELETE", "/auth/webauthn/credenciais/abc"],
+      ["POST", "/auth/webauthn/register/begin"],
+      ["POST", "/auth/mfa/iniciar"],
+      ["POST", "/auth/mfa/confirmar"],
+    ])("%s %s sem rede falha e não guarda a senha na fila", async (method, path) => {
+      vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+      // Entrar na fila daria uma resposta sintética em vez de erro.
+      await expect(api(path, { method, body: JSON.stringify({ senha: "senha-de-teste" }) })).rejects.toThrow("Failed to fetch");
+    });
+
     it("segundo 401 depois da renovação vai ao login, sem laço", async () => {
       const fetchMock = vi.fn()
         .mockResolvedValueOnce(json({ detail: "Não autenticado" }, 401))

@@ -9,6 +9,7 @@ tem a sessão não usa o 400 como oráculo do código.
 import time
 
 import pyotp
+import pytest
 from cryptography.fernet import Fernet
 
 from app import auth, cripto, totp_segredo
@@ -32,8 +33,8 @@ def _sessao(access, refresh):
 
 
 def _ativar(c, headers):
-    secret = c.post("/api/auth/mfa/iniciar", json={}, headers=headers).json()["secret"]
-    r = c.post("/api/auth/mfa/confirmar", json={"codigo": pyotp.TOTP(secret).now()}, headers=headers)
+    secret = c.post("/api/auth/mfa/iniciar", json={"senha": SENHA}, headers=headers).json()["secret"]
+    r = c.post("/api/auth/mfa/confirmar", json={"codigo": pyotp.TOTP(secret).now(), "senha": SENHA}, headers=headers)
     assert r.status_code == 200, r.text
     return secret
 
@@ -62,9 +63,9 @@ def test_fluxo_completo_iniciar_confirmar_status_desativar(cliente):
     H = {"Authorization": f"Bearer {access}"}
     assert _mfa_ativo(cliente, H) is False
 
-    secret = cliente.post("/api/auth/mfa/iniciar", json={}, headers=H).json()["secret"]
+    secret = cliente.post("/api/auth/mfa/iniciar", json={"senha": SENHA}, headers=H).json()["secret"]
     assert _mfa_ativo(cliente, H) is False  # só pendente: ainda não exige nada
-    r = cliente.post("/api/auth/mfa/confirmar", json={"codigo": pyotp.TOTP(secret).now()}, headers=H)
+    r = cliente.post("/api/auth/mfa/confirmar", json={"codigo": pyotp.TOTP(secret).now(), "senha": SENHA}, headers=H)
     assert r.status_code == 200 and r.json() == {"ativo": True}
     assert _mfa_ativo(cliente, H) is True
 
@@ -198,3 +199,78 @@ def test_slot_ilegivel_com_a_senha_certa_e_503_nunca_200(cliente, monkeypatch):
 
     assert r.status_code == 503, r.text
     assert _slot_existe() is True
+
+
+# --- Primeira ativação: a sessão sozinha não basta ---------------------------
+
+@pytest.mark.parametrize("prova", [{}, {"senha": ""}, {"senha": "errada-12345!"}, {"codigo_totp": "123456"}])
+def test_primeira_ativacao_sem_senha_certa_e_403(cliente, prova):
+    """Sessão roubada não liga o MFA do atacante. 403, nunca 401."""
+    access, _ = _entrar(cliente)
+    H = {"Authorization": f"Bearer {access}"}
+    r = cliente.post("/api/auth/mfa/iniciar", json=prova, headers=H)
+    assert r.status_code == 403, r.text
+    assert "senha" in r.json()["detail"]
+    db = connect()
+    assert totp_segredo.existe(db, pendente=True) is False
+    db.close()
+
+
+@pytest.mark.parametrize("prova", [{}, {"senha": "errada-12345!"}])
+def test_primeira_confirmacao_sem_senha_certa_e_403(cliente, prova):
+    """Mesmo com um pendente gerado pelo dono, confirmar exige a senha."""
+    access, _ = _entrar(cliente)
+    H = {"Authorization": f"Bearer {access}"}
+    secret = cliente.post("/api/auth/mfa/iniciar", json={"senha": SENHA}, headers=H).json()["secret"]
+    r = cliente.post("/api/auth/mfa/confirmar",
+                     json={"codigo": pyotp.TOTP(secret).now(), **prova}, headers=H)
+    assert r.status_code == 403, r.text
+    assert _mfa_ativo(cliente, H) is False
+
+
+# --- Só 6 dígitos ASCII: o pyotp normaliza (NFKC) e o anti-replay não ---------
+
+def _largos(codigo: str) -> str:
+    """Dígitos de largura total: o pyotp os aceita como os ASCII."""
+    return codigo.translate(str.maketrans("0123456789", "".join(chr(0xFF10 + i) for i in range(10))))
+
+
+def _semear_mfa() -> str:
+    secret = pyotp.random_base32()
+    db = connect()
+    totp_segredo.gravar(db, secret)
+    db.commit()
+    db.close()
+    return secret
+
+
+def test_codigo_usado_nao_repete_em_digitos_de_largura_total(cliente):
+    codigo = pyotp.TOTP(_semear_mfa()).now()
+    r = cliente.post("/api/auth/login", json={"senha": SENHA, "codigo_totp": codigo})
+    assert r.status_code == 200, r.text
+    r = cliente.post("/api/auth/login", json={"senha": SENHA, "codigo_totp": _largos(codigo)})
+    assert r.status_code == 401, r.text
+    assert r.json()["detail"] == "Código incorreto — confira o app autenticador"
+
+
+@pytest.mark.parametrize("rota,corpo,status", [
+    ("mfa/iniciar", lambda c: {"codigo_totp": c}, 403),
+    ("mfa/confirmar", lambda c: {"codigo": "000000", "codigo_totp": c}, 403),
+    ("mfa/desativar", lambda c: {"codigo": c, "senha": SENHA}, 400),
+    ("webauthn/register/begin", lambda c: {"senha": SENHA, "codigo_totp": c}, 403),
+])
+def test_codigo_em_largura_total_e_recusado_em_toda_rota(cliente, rota, corpo, status):
+    access, _ = _entrar(cliente)
+    codigo = pyotp.TOTP(_semear_mfa()).now()
+    r = cliente.post(f"/api/auth/{rota}", json=corpo(_largos(codigo)),
+                     headers={"Authorization": f"Bearer {access}"})
+    assert r.status_code == status, r.text
+
+
+def test_confirmar_recusa_codigo_do_pendente_em_largura_total(cliente):
+    access, _ = _entrar(cliente)
+    H = {"Authorization": f"Bearer {access}"}
+    secret = cliente.post("/api/auth/mfa/iniciar", json={"senha": SENHA}, headers=H).json()["secret"]
+    r = cliente.post("/api/auth/mfa/confirmar",
+                     json={"codigo": _largos(pyotp.TOTP(secret).now()), "senha": SENHA}, headers=H)
+    assert r.status_code == 400, r.text

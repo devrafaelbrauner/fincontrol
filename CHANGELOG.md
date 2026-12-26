@@ -12,6 +12,8 @@ Correções do code review (auth, If-Match da IA, offline, nativo).
 ### Segurança
 
 - Cadastrar passkey passa a exigir a senha atual e, com MFA ativo, o código do app autenticador (`POST /api/auth/webauthn/register/begin`, 5 por minuto; falha é 403). Antes bastava a sessão, e uma sessão roubada podia cadastrar uma passkey, que substitui senha e TOTP. Passkeys já cadastradas não mudam: confira a lista em Configurações e remova as que não reconhecer.
+- A primeira ativação do MFA passa a exigir a senha atual (`/api/auth/mfa/iniciar` e `/mfa/confirmar`, 403), e remover uma passkey exige a mesma prova do cadastro (senha e, com MFA ativo, o código; 5 por minuto). Antes, uma sessão roubada podia ligar o MFA do atacante e apagar as passkeys, trancando o dono fora.
+- Código TOTP só é aceito com 6 dígitos ASCII, em todas as rotas. Antes, o mesmo código em dígitos de largura total escapava do anti-replay.
 
 ### Adicionado
 

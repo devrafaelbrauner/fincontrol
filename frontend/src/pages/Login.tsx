@@ -182,7 +182,7 @@ export default function Login() {
     try {
       await cadastrar({ nome, telefone, email, senha: novaSenha });
       // Conta criada e sessão aberta — oferece o MFA antes de entrar.
-      const dados = await api<{ secret: string; otpauth_uri: string }>("/auth/mfa/iniciar", { method: "POST", body: "{}" });
+      const dados = await api<{ secret: string; otpauth_uri: string }>("/auth/mfa/iniciar", { method: "POST", body: JSON.stringify({ senha: novaSenha }) });
       setSecret(dados.secret);
       setQr(await QRCode.toDataURL(dados.otpauth_uri, { margin: 1, width: 200 }));
       setModo("mfa-qr");
@@ -208,7 +208,8 @@ export default function Login() {
     setErro(null);
     setOcupado(true);
     try {
-      await api("/auth/mfa/confirmar", { method: "POST", body: JSON.stringify({ codigo }) });
+      await api("/auth/mfa/confirmar", { method: "POST", body: JSON.stringify({ codigo, senha: novaSenha }) });
+      setNovaSenha(""); setConfirmar("");
       marcarLoginPorSenha();
       window.location.href = "/";
     } catch (err) {

@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import struct
+import time
 
 import pyotp
 import pytest
@@ -365,7 +366,8 @@ def test_producao_exige_rpid_e_origin(cliente, monkeypatch):
 
 def test_patch_delete_passkey_inexistente_e_404(autenticado):
     assert autenticado.patch("/api/auth/webauthn/credenciais/nao-existe", json={"nome": "x"}).status_code == 404
-    assert autenticado.delete("/api/auth/webauthn/credenciais/nao-existe").status_code == 404
+    r = autenticado.request("DELETE", "/api/auth/webauthn/credenciais/nao-existe", json={"senha": SENHA})
+    assert r.status_code == 404
 
 
 def test_opcoes_pedem_verificacao_do_usuario(cliente):
@@ -484,4 +486,61 @@ def test_register_com_totp_ilegivel_e_503(cliente, monkeypatch):
 def test_register_begin_tem_rate_limit(cliente, limiter_ligado):
     token = _login_token(cliente)
     respostas = [_pedir(cliente, token, senha="senha-errada-123!").status_code for _ in range(6)]
+    assert respostas == [403] * 5 + [429]
+
+
+def _remover(c, token: str, cred_id: bytes, prova: dict | None = None):
+    return c.request("DELETE", f"/api/auth/webauthn/credenciais/{_b64url(cred_id)}", json=prova, headers=_auth(token))
+
+
+def _total_credenciais() -> int:
+    db = connect()
+    n = db.execute("SELECT COUNT(*) c FROM webauthn_credenciais").fetchone()["c"]
+    db.close()
+    return n
+
+
+@pytest.mark.parametrize("prova", [None, {}, {"senha": "senha-errada-123!"}])
+def test_remover_sem_senha_certa_e_403(cliente, prova):
+    token = _login_token(cliente)
+    _, cred_id = _registrar(cliente, token)
+    r = _remover(cliente, token, cred_id, prova)
+    assert r.status_code == 403, r.text
+    assert "enha" in r.json()["detail"]
+    assert _total_credenciais() == 1
+
+
+def test_remover_com_senha_funciona_sem_mfa(cliente):
+    token = _login_token(cliente)
+    _, cred_id = _registrar(cliente, token)
+    r = _remover(cliente, token, cred_id, {"senha": SENHA})
+    assert r.status_code == 200, r.text
+    assert _total_credenciais() == 0
+
+
+def test_remover_com_mfa_exige_codigo_sem_replay(cliente):
+    token = _login_token(cliente)
+    _, cred_id = _registrar(cliente, token)
+    totp = _ativar_mfa()
+    codigo = totp.now()
+    assert _remover(cliente, token, cred_id, {"senha": SENHA}).status_code == 403
+    assert _pedir(cliente, token, senha=SENHA, codigo_totp=codigo).status_code == 200
+    r = _remover(cliente, token, cred_id, {"senha": SENHA, "codigo_totp": codigo})
+    assert r.status_code == 403, r.text
+    assert _total_credenciais() == 1
+    r = _remover(cliente, token, cred_id, {"senha": SENHA, "codigo_totp": totp.at(time.time() + 30)})
+    assert r.status_code == 200, r.text
+    assert _total_credenciais() == 0
+
+
+def test_remover_tem_rate_limit(cliente, limiter_ligado):
+    token = _login_token(cliente)
+    respostas = [_remover(cliente, token, b"x", {"senha": "senha-errada-123!"}).status_code for _ in range(6)]
+    assert respostas == [403] * 5 + [429]
+
+
+def test_remover_rate_limit_nao_reinicia_a_cada_id(cliente, limiter_ligado):
+    """O teto é da rota: variar o id no caminho não abre um balde novo para chutar a senha."""
+    token = _login_token(cliente)
+    respostas = [_remover(cliente, token, bytes([i]), {"senha": "senha-errada-123!"}).status_code for i in range(6)]
     assert respostas == [403] * 5 + [429]
