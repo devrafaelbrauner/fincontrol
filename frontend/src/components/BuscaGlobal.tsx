@@ -6,13 +6,14 @@ import { IcBusca } from "./icones";
 import Modal from "./Modal";
 
 type Resultado = {
-  tipo: "variavel" | "entrada" | "fixa";
+  tipo: "variavel" | "entrada" | "fixa" | "lembrete";
   id: number;
   descricao: string;
-  valor_cents: number;
-  data: string;
-  categoria: string | null;
+  valor_cents: number | null; // lembrete não tem valor
+  data: string | null;        // lembrete pode não ter data
+  categoria?: string | null;
   pago?: boolean;
+  concluido?: boolean;
   // O lote devolve a versão junto (migration 018): a tela lê, o POST /lote
   // confere — o mesmo contrato do If-Match nos PATCH individuais.
   versao?: number | null;
@@ -22,6 +23,7 @@ const GRUPOS: { tipo: Resultado["tipo"]; rotulo: string; destino: string }[] = [
   { tipo: "variavel", rotulo: "Gastos variáveis", destino: "/variaveis" },
   { tipo: "entrada", rotulo: "Entradas", destino: "/entradas" },
   { tipo: "fixa", rotulo: "Contas fixas", destino: "/fixas" },
+  { tipo: "lembrete", rotulo: "Lembretes", destino: "/lembretes" },
 ];
 
 // O lote do backend aceita só estas duas tabelas (`fixa` tem outra tabela e
@@ -38,7 +40,7 @@ const FORMAS: readonly (readonly [string, string])[] = [
 const chave = (i: Resultado) => `${i.tipo}-${i.id}`;
 
 /** Busca global (Ctrl/Cmd+K): texto, período e/ou faixa de valor sobre tudo.
- *  Clicar num resultado leva à página dele já no mês certo.
+ *  Clicar num resultado leva à página dele já no mês certo (lembretes não têm mês).
  *  Com a seleção ativa, a barra de baixo aplica categoria/data/forma de
  *  pagamento a N lançamentos de uma vez via POST /lote (tudo-ou-nada). */
 export default function BuscaGlobal({ aberto, aoFechar }: { aberto: boolean; aoFechar: () => void }) {
@@ -209,7 +211,8 @@ export default function BuscaGlobal({ aberto, aoFechar }: { aberto: boolean; aoF
   }, [aberto]);
 
   function abrir(item: Resultado, destino: string) {
-    setCompetencia(item.data.slice(0, 7)); // a página abre já no mês do item
+    // A página abre já no mês do item. /lembretes não é por mês: não mexe nele.
+    if (item.tipo !== "lembrete" && item.data) setCompetencia(item.data.slice(0, 7));
     navigate(destino);
     aoFechar();
   }
@@ -281,14 +284,17 @@ export default function BuscaGlobal({ aberto, aoFechar }: { aberto: boolean; aoF
                           )}
                           <button type="button" className="item legenda-item" style={{ flex: 1, minWidth: 0 }} onClick={() => abrir(i, destino)}>
                             <span className="pct num" style={{ marginLeft: 0, minWidth: 74 }}>
-                              {new Date(i.data + "T00:00").toLocaleDateString("pt-BR")}
+                              {i.data ? new Date(i.data + "T00:00").toLocaleDateString("pt-BR") : "sem data"}
                             </span>
                             <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", textAlign: "left" }}>
                               {i.descricao}
                               {i.categoria && <span className="pct" style={{ marginLeft: "0.4rem" }}>{i.categoria}</span>}
                               {i.tipo === "fixa" && !i.pago && <span className="pct" style={{ marginLeft: "0.4rem" }}>em aberto</span>}
+                              {i.concluido && <span className="pct" style={{ marginLeft: "0.4rem" }}>concluído</span>}
                             </span>
-                            <span className={`num ${i.tipo === "entrada" ? "positivo" : "negativo"}`}>{brl(i.valor_cents)}</span>
+                            {i.valor_cents !== null && (
+                              <span className={`num ${i.tipo === "entrada" ? "positivo" : "negativo"}`}>{brl(i.valor_cents)}</span>
+                            )}
                           </button>
                         </li>
                       ))}

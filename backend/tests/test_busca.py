@@ -152,3 +152,84 @@ def test_acento_e_caixa_tambem_na_conta_fixa(db, autenticado):
     for termo in ("água", "ÁGUA", "agua"):
         itens = buscar(autenticado, q=termo)["itens"]
         assert [i["tipo"] for i in itens] == ["fixa"], termo
+
+
+# ---------- lembretes ----------
+
+
+def _lembrete(db, titulo, nota=None, data=None, concluido_em=None):
+    cur = db.execute(
+        "INSERT INTO lembretes (titulo, nota, data, concluido_em) VALUES (?, ?, ?, ?)",
+        (titulo, nota, data, concluido_em),
+    )
+    db.commit()
+    return cur.lastrowid
+
+
+@pytest.fixture
+def agenda(db):
+    db.execute("DELETE FROM lembretes")
+    db.commit()
+    return db
+
+
+def lembretes(autenticado, **params):
+    return [i for i in buscar(autenticado, **params)["itens"] if i["tipo"] == "lembrete"]
+
+
+def test_lembrete_pelo_titulo_e_pela_nota(agenda, autenticado):
+    pelo_titulo = _lembrete(agenda, "Reunião do condomínio", data="2026-08-10")
+    pela_nota = _lembrete(agenda, "Ligar", nota="marcar REUNIÃO", concluido_em="2026-08-02T10:00:00")
+
+    assert lembretes(autenticado, q="reuniao") == [
+        {"tipo": "lembrete", "id": pelo_titulo, "descricao": "Reunião do condomínio",
+         "valor_cents": None, "data": "2026-08-10", "concluido": False},
+        {"tipo": "lembrete", "id": pela_nota, "descricao": "Ligar",
+         "valor_cents": None, "data": None, "concluido": True},
+    ]
+
+
+def test_periodo_recorta_lembretes_e_exclui_os_sem_data(agenda, autenticado):
+    _lembrete(agenda, "antes", data="2026-07-31")
+    _lembrete(agenda, "dentro", data="2026-08-10")
+    _lembrete(agenda, "depois", data="2026-09-01")
+    _lembrete(agenda, "sem data")
+
+    itens = lembretes(autenticado, de="2026-08-01", ate="2026-08-31")
+
+    assert [i["descricao"] for i in itens] == ["dentro"]
+
+
+@pytest.mark.parametrize("faixa", [{"valor_min": 0}, {"valor_max": 10_000_000}])
+def test_filtro_de_valor_nao_devolve_lembretes(agenda, autenticado, faixa):
+    _lembrete(agenda, "Mercado: comprar café", data="2026-08-10")
+
+    itens = buscar(autenticado, q="mercado", **faixa)["itens"]
+
+    assert itens and all(i["tipo"] != "lembrete" for i in itens)
+
+
+def test_lembrete_sem_data_fica_por_ultimo(agenda, autenticado):
+    _lembrete(agenda, "mercado sem data")
+    _lembrete(agenda, "mercado datado", data="2020-01-01")
+
+    itens = buscar(autenticado, q="mercado")["itens"]
+
+    assert [i["descricao"] for i in itens[-2:]] == ["mercado datado", "mercado sem data"]
+
+
+def test_lembretes_respeitam_o_limite(agenda, autenticado):
+    for n in range(51):
+        _lembrete(agenda, f"tarefa {n}")
+
+    r = buscar(autenticado, q="tarefa")
+
+    assert len(r["itens"]) == 50
+    assert r["truncado"] is True
+
+
+def test_modo_embutido_ignora_lembretes(agenda, autenticado, monkeypatch):
+    _lembrete(agenda, "Mercado: comprar café", data="2026-08-10")
+    monkeypatch.setattr("app.routers.busca.MODO_DESKTOP", True)
+
+    assert lembretes(autenticado, q="mercado") == []

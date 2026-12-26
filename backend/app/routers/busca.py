@@ -1,10 +1,11 @@
 """Busca global: texto, período e/ou faixa de valor sobre gastos variáveis,
-entradas e contas fixas — de qualquer tela, numa chamada só."""
+entradas, contas fixas, compromissos e lembretes — de qualquer tela, numa chamada só."""
 
 import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from ..auth import MODO_DESKTOP
 from ..db import get_db
 from ..util import normalizar_busca, validar_data
 
@@ -20,7 +21,7 @@ def _validar_data(rotulo: str, valor: str) -> None:
     except ValueError:
         raise HTTPException(400, f"'{rotulo}' deve ser uma data YYYY-MM-DD válida")
 
-# Teto de linhas devolvidas (após juntar as três fontes). A UI mostra os mais
+# Teto de linhas devolvidas (após juntar as fontes). A UI mostra os mais
 # recentes; quem precisa de tudo refina o filtro.
 LIMITE = 50
 
@@ -202,8 +203,36 @@ def buscar(
             "categoria": r["categoria"],
         })
 
+    # Lembretes não têm valor: qualquer faixa os exclui. No modo embutido não há
+    # lembretes (ROTAS_SO_SERVIDOR), então a busca também não os mostra.
+    if not MODO_DESKTOP and valor_min is None and valor_max is None:
+        where_l, params_l = ["1=1"], []
+        if q:
+            where_l.append("(norm(titulo) LIKE ? ESCAPE '\\' OR norm(COALESCE(nota, '')) LIKE ? ESCAPE '\\')")
+            params_l += [_like(q), _like(q)]
+        if de:
+            where_l.append("data >= ?")
+            params_l.append(de)
+        if ate:
+            where_l.append("data <= ?")
+            params_l.append(ate)
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — where_l são cláusulas fixas com "?"; os valores vão em params_l
+        for r in db.execute(
+            f"""SELECT id, titulo, data, concluido_em FROM lembretes
+                WHERE {' AND '.join(where_l)} ORDER BY data DESC, id DESC LIMIT ?""",
+            (*params_l, LIMITE + 1),
+        ):
+            itens.append({
+                "tipo": "lembrete",
+                "id": r["id"],
+                "descricao": r["titulo"],
+                "valor_cents": None,
+                "data": r["data"],
+                "concluido": r["concluido_em"] is not None,
+            })
+
     # A chave é uma tupla porque `data` pode ser None: compromisso sem prazo
-    # (migration 014) é o único item da busca sem data, e comparar None com None
+    # (migration 014) ou lembrete sem data, e comparar None com None
     # — ou com uma string — levanta TypeError, derrubando a busca inteira.
     # O primeiro elemento agrupa (com reverse=True, `False` vem depois), então os
     # sem data caem no fim; o segundo ordena os datados entre si.
