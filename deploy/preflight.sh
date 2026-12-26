@@ -20,8 +20,15 @@ gerar() {
 	# Chave Fernet = 32 bytes em base64 url-safe.
 	echo "FINCONTROL_FERNET_KEY=$(openssl rand -base64 32 | tr '+/' '-_')"
 	echo
-	echo "   (SECRET_KEY assina os JWT; FERNET_KEY cifra a chave do OpenRouter.)"
-	echo "   Guarde-os: trocar a FERNET_KEY torna a chave do OpenRouter salva ilegível."
+	echo "   (SECRET_KEY assina os JWT; FERNET_KEY cifra a chave do OpenRouter e o segredo do 2FA.)"
+	echo "   Guarde-os: trocar a FERNET_KEY torna ilegíveis a chave do OpenRouter salva e o segredo do 2FA (login)."
+	echo
+	echo "==> Chave do backup (age) — obrigatória; o backup nunca sai em claro:"
+	echo "   1. Numa máquina SUA (não na VPS): age-keygen -o ~/.fincontrol-keys/backup.age"
+	echo "   2. Copie a linha '# public key: age1...' para o $ENV_FILE, SEM aspas:"
+	echo "        FINCONTROL_BACKUP_PUBKEY=age1..."
+	echo "   3. Guarde a chave PRIVADA fora da VPS: só a pública cifra, e restaurar exige a privada."
+	echo "   4. Instale o binário na VPS (apt install age) e teste backup + restore antes do 1º deploy."
 }
 
 validar() {
@@ -34,11 +41,19 @@ validar() {
 	# Lê valores sem exportar/imprimir.
 	get() { grep -E "^$1=" "$ENV_FILE" | tail -1 | cut -d= -f2- || true; }
 
-	local env secret fernet secure erros=0
+	local env secret fernet secure pubkey erros=0
 	env="$(get FINCONTROL_ENV)"
 	secret="$(get FINCONTROL_SECRET_KEY)"
 	fernet="$(get FINCONTROL_FERNET_KEY)"
 	secure="$(get FINCONTROL_COOKIE_SECURE)"
+	pubkey="$(get FINCONTROL_BACKUP_PUBKEY)"
+	# O backup.sh lê o .env com `source`, que remove aspas que envolvem o valor
+	# inteiro; o get() acima não. Aceitar a mesma forma aqui evita travar um deploy
+	# por uma linha que o backup entenderia.
+	case "$pubkey" in
+		\"*\") pubkey="${pubkey#\"}"; pubkey="${pubkey%\"}" ;;
+		\'*\') pubkey="${pubkey#\'}"; pubkey="${pubkey%\'}" ;;
+	esac
 
 	if [ "$env" != "production" ]; then
 		echo "   FALTA: FINCONTROL_ENV=production (achado: '${env:-vazio}')" >&2; erros=$((erros+1))
@@ -52,6 +67,17 @@ validar() {
 		echo "   AVISO: biblioteca 'cryptography' não encontrada — pulando a validação do formato da FERNET_KEY." >&2
 	elif ! FINCONTROL_FERNET_KEY="$fernet" python3 -c "from cryptography.fernet import Fernet; import os; Fernet(os.environ['FINCONTROL_FERNET_KEY'])" 2>/dev/null; then
 		echo "   FALTA: FINCONTROL_FERNET_KEY inválida (precisa ser Fernet válida: 32 bytes em base64 url-safe). Rode: $0 gen" >&2; erros=$((erros+1))
+	fi
+	if [ -z "$pubkey" ]; then
+		echo "   FALTA: FINCONTROL_BACKUP_PUBKEY (chave pública age, obrigatória: o backup nunca sai em claro). Rode: $0 gen" >&2; erros=$((erros+1))
+	# Sem tamanho fixo: a chave clássica tem 62 caracteres, a pós-quântica (age 1.4+) ~1959.
+	elif ! [[ "$pubkey" =~ ^age1[0-9a-z]+$ ]]; then
+		echo "   FALTA: FINCONTROL_BACKUP_PUBKEY inválida (esperado age1..., sem aspas, a linha 'public key' do age-keygen). Rode: $0 gen" >&2; erros=$((erros+1))
+	fi
+	# Roda antes do git pull e do build: sem o binário, o backup.sh abortaria só
+	# no meio do deploy, depois de o código novo já estar na máquina.
+	if ! command -v age >/dev/null 2>&1; then
+		echo "   FALTA: binário \`age\` não encontrado no PATH (apt install age): o backup não consegue cifrar." >&2; erros=$((erros+1))
 	fi
 	if [ "$secure" != "1" ]; then
 		echo "   AVISO: FINCONTROL_COOKIE_SECURE não é 1 (será forçado como Secure em produção)." >&2

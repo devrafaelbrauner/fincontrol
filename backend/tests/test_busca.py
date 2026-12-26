@@ -3,13 +3,13 @@
 import pytest
 
 from app.db import connect
+from .conftest import limpar_movimento
 
 
 @pytest.fixture
 def db():
     conn = connect()
-    for t in ("lancamentos_fixos", "contas_fixas", "lancamentos_variaveis", "entradas"):
-        conn.execute(f"DELETE FROM {t}")
+    limpar_movimento(conn)
     # Massa mínima nas três fontes:
     conn.execute("INSERT INTO lancamentos_variaveis (descricao, valor_cents, data) VALUES ('Mercado Pão de Açúcar', 25_000, '2026-07-10')")
     conn.execute("INSERT INTO lancamentos_variaveis (descricao, valor_cents, data) VALUES ('Farmácia', 8_000, '2026-08-01')")

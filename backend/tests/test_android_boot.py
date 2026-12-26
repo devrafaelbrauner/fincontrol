@@ -64,7 +64,7 @@ sys.stdin.read()
 """
 
 # Um uvicorn.Server que nunca chega ao `started`: "morre" (a thread acaba) ou "nunca_sobe"
-# (preso até o `should_exit`). O import real do `app.main` não é o assunto aqui.
+# (preso até o `should_exit`). O import real do `app.main` e o `inicializar()` não são o assunto aqui.
 FILHO_FALHA = """
 import json, os, socket, sys, threading, time, types
 import uvicorn
@@ -86,6 +86,9 @@ android.PRAZO_PRONTO = 0.5
 falso = types.ModuleType("app.main")
 falso.app = None
 sys.modules["app.main"] = falso
+falso_boot = types.ModuleType("app.inicializacao")
+falso_boot.inicializar = lambda: None
+sys.modules["app.inicializacao"] = falso_boot
 try:
     android.iniciar(sys.argv[1], sys.stdin.readline())
     erro = None
@@ -183,7 +186,7 @@ def test_health_prova_o_token_da_casca(no_ar):
     nonce = secrets.token_hex(16)
     status, _, corpo = pedir(no_ar["porta"], "GET", "/api/health", {"X-FinControl-Nonce": nonce})
     assert status == 200
-    esperado = hmac.new(no_ar["token"].encode(), nonce.encode(), hashlib.sha256).hexdigest()
+    esperado = hmac.new(no_ar["token"].encode(), f"{no_ar['porta']}:{nonce}".encode(), hashlib.sha256).hexdigest()
     assert json.loads(corpo) == {"ok": True, "prova": esperado}
 
 

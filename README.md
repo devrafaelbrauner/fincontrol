@@ -24,6 +24,30 @@ O Tauri é só cliente (o backend mora na VPS, via `VITE_API_BASE`); o wrapper
 AppKit antigo em `macos/` ficou como fallback experimental — ver
 [`macos/README.md`](macos/README.md).
 
+### Recuperação do 2FA (chave de criptografia perdida ou trocada)
+
+A semente do 2FA (TOTP) fica cifrada com a chave Fernet. No desktop essa chave só
+vive no cofre do sistema (se a entrada some, o app gera outra em silêncio) e no
+Android, no AndroidKeyStore (some junto com o app). Sintoma: o login, com a senha
+certa, responde 503 "MFA indisponível".
+
+- **Servidor/VPS:** `python -m app.setup_user` (redefine senha e 2FA), ou restaurar o
+  banco junto com a chave Fernet **da época** do backup.
+- **Desktop e Android:** o app empacotado não tem CLI. Com o app **fechado**,
+  restaure a cópia mais nova de `<pasta de dados>/backups/pre-migracao-*.db` sobre o
+  `fincontrol.db` da pasta de dados, apagando antes `fincontrol.db-wal` e
+  `fincontrol.db-shm`, se existirem (para o SQLite não misturar um WAL antigo com o
+  banco restaurado). O boot seguinte recifra o TOTP com a chave atual do cofre. Isso
+  perde o que foi lançado depois da cópia, e ela só existe enquanto estiver entre as 5
+  mais novas (é criada só quando uma versão traz migration).
+- **Desktop, avançado:** a partir do código-fonte da **mesma** versão,
+  `FINCONTROL_DATA=<pasta de dados> FINCONTROL_ENV=dev python -m app.setup_user`,
+  respondendo "n" ao 2FA (redefine a senha e desativa o 2FA sem precisar da chave
+  perdida). **Não** responda "S": o novo segredo seria cifrado com a chave do ambiente
+  do script e o login seguiria em 503.
+- **Sem cópia e sem o código-fonte**, o 2FA não é recuperável: o único recomeço é
+  apagar o banco da pasta de dados (perde os dados).
+
 ## Rodando em desenvolvimento
 
 ### Backend (porta 8000)
@@ -32,9 +56,12 @@ AppKit antigo em `macos/` ficou como fallback experimental — ver
 cd backend
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-.venv/bin/python -m app.setup_user     # define senha e 2FA (primeira vez)
-.venv/bin/uvicorn app.main:app --reload
+FINCONTROL_ENV=dev .venv/bin/python -m app.setup_user     # define senha e 2FA (primeira vez)
+FINCONTROL_ENV=dev .venv/bin/uvicorn app.main:app --reload
 ```
+
+Em desenvolvimento `FINCONTROL_ENV=dev` é obrigatório: sem a variável, o backend recusa subir
+(só o app desktop/Android, que são modos embutidos, dispensam).
 
 ### Frontend (porta 5173, com proxy para /api)
 
@@ -121,8 +148,9 @@ cd frontend && npm test                   # vitest
 
 O número vive em [`VERSION`](VERSION), na raiz, e é a **única fonte**. Todo o
 resto é espelho: `frontend/package.json` (de onde o Gradle tira o `versionName`
-do APK), o `MARKETING_VERSION` do projeto Xcode e o `FastAPI(version=...)`, que
-lê o arquivo em tempo de execução. `backend/tests/test_versao.py` falha se algum
+do APK), o `MARKETING_VERSION` do projeto Xcode, o `Cargo.toml` **e o `Cargo.lock`** da
+casca Tauri (o `tauri build --locked` quebra se o lock ficar na versão antiga) e o
+`FastAPI(version=...)`, que lê o arquivo em tempo de execução. `backend/tests/test_versao.py` falha se algum
 deles divergir — foi assim que se descobriu que o iOS dizia `1.0` enquanto o
 resto dizia `0.1.0`.
 
@@ -163,6 +191,19 @@ git push && git push origin v1.1.0
 
 A tag é anotada (`-a`), não leve: ela carrega autor e data, aparece em
 `git describe` e é o que o GitHub usa para montar a release.
+
+#### Validar o release antes de uma tag pública (`-rc`)
+
+O smoke do executável do backend no Windows (prova HMAC de `{porta}:{nonce}`, 401/200
+e o 2º bind recusado na porta do sidecar) e o handshake novo só rodam numa tag, no
+`release.yml`. Para validá-los antes de uma versão pública, empurre uma tag de
+pré-release `vX.Y.Z-rc.N` (por exemplo `v1.2.3-rc.1`): o job `guarda` compara só o
+número base (`X.Y.Z`) com o `VERSION`, e a release sai marcada como pré-release.
+Confira o job `build` do `windows-latest` antes de tagar a versão final.
+
+Desktop e APK `local` falam o mesmo protocolo de prontidão: regere os dois juntos
+(`bash frontend/scripts/apk-local.sh debug` para o APK) e abra o APK num aparelho; o
+estado deve chegar a `pronto`.
 
 ## Fases
 

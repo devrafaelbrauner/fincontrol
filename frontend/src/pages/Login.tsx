@@ -4,10 +4,10 @@ import { api, cadastrar, contaConfigurada, login } from "../api";
 import { marcarLoginPorSenha } from "../bloqueio";
 import Logo from "../components/Logo";
 import { IcOk } from "../components/icones";
-import { entrarComPasskey, cadastrarPasskey, temPasskey } from "../passkeys";
+import { entrarComPasskey, cadastrarPasskey } from "../passkeys";
 import { isBackendLocal, isDesktopLocal } from "../plataforma";
 
-type Modo = "carregando" | "login" | "login-mfa" | "login-senha" | "cadastro" | "mfa-qr";
+type Modo = "carregando" | "login" | "login-mfa" | "cadastro" | "mfa-qr";
 
 /** Regras da senha exibidas e validadas em tempo real (o backend revalida).
  *  Espelha SENHA_MINIMA em backend/app/auth.py — mexeu lá, mexa aqui. */
@@ -110,12 +110,12 @@ export default function Login() {
   const [qr, setQr] = useState<string | null>(null);
   const [secret, setSecret] = useState("");
 
-  // passkey: o botão entra primeiro quando há credencial; a senha fica em "Outra forma".
-  // No modo local (desktop e Android) não há passkey (o backend embutido não tem
-  // WebAuthn): sempre senha. E os dados ficam no computador/aparelho, não num servidor.
+  // A senha é o caminho padrão; a passkey é tentada sem consultar booleano algum (o
+  // servidor não revela se há passkey). No modo local (desktop e Android) não há
+  // passkey (o backend embutido não tem WebAuthn): só senha. E os dados ficam no
+  // computador/aparelho, não num servidor.
   const local = isBackendLocal();
   const ondeFicamOsDados = !local ? "no seu servidor" : isDesktopLocal() ? "neste computador" : "neste aparelho";
-  const [comPasskey, setComPasskey] = useState<boolean | null>(local ? false : null);
   // Convite pós-cadastro: mensagem do resultado (não erro fatal — o MFA segue).
   const [passkeyMsg, setPasskeyMsg] = useState<string | null>(null);
 
@@ -126,8 +126,6 @@ export default function Login() {
       // conta à vista, que é o motivo de o helper distinguir os dois casos.
       setJaTemConta(tem === true);
       setModo(tem === false ? "cadastro" : "login");
-      if (tem !== false && !local) temPasskey().then(setComPasskey).catch(() => setComPasskey(false));
-      else setComPasskey(false);
     });
   }, []);
 
@@ -254,21 +252,13 @@ export default function Login() {
             <h2>Bem-vindo de volta</h2>
             <p className="sub">Entre na sua conta para continuar</p>
           </div>
-          {comPasskey !== false && (
-            <>
-              <button className="auth-entrar" type="button" onClick={entrarPasskey} disabled={ocupado}>
-                {ocupado ? "Verificando…" : "Entrar com passkey"}
-              </button>
-              {erro && <div className="auth-erro">{erro}</div>}
-              <button className="auth-secundario" type="button" onClick={() => { setModo("login-senha"); setErro(null); }}>
-                Outra forma: senha + código
-              </button>
-            </>
-          )}
-          {comPasskey === false && (
-            <form onSubmit={entrar} style={{ display: "contents" }}>
-              {formaSenha()}
-            </form>
+          <form onSubmit={entrar} style={{ display: "contents" }}>
+            {formaSenha()}
+          </form>
+          {!local && (
+            <button className="auth-secundario" type="button" onClick={entrarPasskey} disabled={ocupado}>
+              {ocupado ? "Verificando…" : "Entrar com passkey"}
+            </button>
           )}
           {/* Sem conta ainda, o app já abre no cadastro; o link cobre o caso de o
               /status ter falhado e caído no login por precaução. Com conta criada
@@ -277,23 +267,6 @@ export default function Login() {
             <p className="auth-troca">Não tem conta? <a href="#" onClick={(e) => { e.preventDefault(); setErro(null); setModo("cadastro"); }}>Criar conta</a></p>
           )}
         </div>
-      </Shell>
-    );
-  }
-
-  if (modo === "login-senha") {
-    return (
-      <Shell>
-        <form onSubmit={entrar} style={{ display: "contents" }}>
-          <div className="campo" style={{ gap: "0.35rem", marginBottom: "0.3rem" }}>
-            <h2>Entrar com senha</h2>
-            <p className="sub">Senha + código do autenticador (se ativo)</p>
-          </div>
-          {formaSenha()}
-          <button className="auth-secundario" type="button" onClick={() => { setModo("login"); setErro(null); }}>
-            Voltar
-          </button>
-        </form>
       </Shell>
     );
   }
@@ -432,11 +405,6 @@ export default function Login() {
           <p className="sub">Entre na sua conta para continuar</p>
         </div>
         {formaSenha()}
-        {comPasskey && (
-          <button className="auth-secundario" type="button" onClick={() => { setModo("login"); setErro(null); }}>
-            Entrar com passkey
-          </button>
-        )}
       </form>
     </Shell>
   );

@@ -1,0 +1,72 @@
+# Atualização semanal e agrupada das dependências (SEC-09): GitHub Actions, cargo, npm e pip.
+# O Dependabot só abre PRs; quem valida cada um são os gates que já existem
+# (testes.yml, security.yml com pip-audit, npm audit e cargo audit).
+#
+# - As ações continuam fixadas por SHA com o comentário de versão (`uses: x@<sha> # v4`,
+#   AGENTS.md). O Dependabot troca o SHA e o comentário juntos: manter esse formato.
+# - Em pip, o Dependabot lê os `backend/requirements*.txt`, mas NÃO os `.lock` com hash.
+#   Todo PR de pip exige regenerar `requirements.lock` e `requirements-dev.lock` com
+#   `uv pip compile --universal --python-version 3.12 --generate-hashes` (cabeçalho de cada
+#   lock); o passo "Locks em dia com os requirements*.txt" de testes.yml reprova o PR
+#   enquanto o lock estiver defasado.
+# - `ignore` protege os pins exatos que uma atualização automática quebraria (cada um com o
+#   motivo ao lado). O `cooldown` de 7 dias evita subir versões recém-publicadas.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]
+    ignore:
+      # Fixada por SHA com o comentário `# stable` (não é tag de versão), no mesmo SHA em
+      # release.yml e testes.yml: atualizar à mão, os dois arquivos juntos.
+      - dependency-name: "dtolnay/rust-toolchain"
+
+  - package-ecosystem: "cargo"
+    directory: "/frontend/src-tauri"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    groups:
+      cargo:
+        patterns: ["*"]
+    ignore:
+      # Pin exato `=2.4.5`: a 2.5 exige tauri ^2.12 e o CLI do npm está na 2.11.
+      - dependency-name: "tauri-plugin-single-instance"
+      # Pin do plugin de biometria (Android/iOS), validado com a versão atual do Tauri.
+      - dependency-name: "tauri-plugin-biometry"
+
+  - package-ecosystem: "npm"
+    directory: "/frontend"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    groups:
+      npm:
+        patterns: ["*"]
+
+  - package-ecosystem: "pip"
+    directory: "/backend"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    groups:
+      pip:
+        patterns: ["*"]
+    # O requirements-android.txt usa `==` e wheels próprias do Chaquopy (SHA256SUMS).
+    exclude-paths:
+      - "requirements-android.txt"
+    # Redundância deliberada com o exclude-paths (que tem bugs abertos no Dependabot): as
+    # versões destes dois no Android são fixadas por wheel própria (no requirements.txt do
+    # desktop/VPS eles também ficam sem PR automático: subir à mão, com os locks).
+    ignore:
+      - dependency-name: "pydantic-core"
+      - dependency-name: "cryptography"

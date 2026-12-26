@@ -6,19 +6,19 @@ fora da main thread, e recebe a porta:
 - `dados`: pasta privada do app (banco, anexos, cópias de antes de migrar);
 - `segredos`: JSON `{"secret_key", "fernet_key", "token"}`, com as regras do stdin do desktop.
   As chaves vêm do cofre da casca (AndroidKeyStore); o `token` (64 hex) a casca sorteia a cada
-  processo, como o `sidecar.rs` do desktop, e com ele prova o `/api/health` (HMAC do nonce)
+  processo, como o `sidecar.rs` do desktop, e com ele prova o `/api/health` (HMAC de `{porta}:{nonce}`)
   antes de usar a porta. Daqui ele não volta: só a casca e este processo o conhecem.
 
 O resto é o contrato do `desktop.py`, reaproveitado: os segredos ficam no `os.environ` só
-até o import de `app.main` (que os lê), a guarda de Host/Origin/token vale
+até `inicializar()` (que tira o retrato deles), a guarda de Host/Origin/token vale
 (`FINCONTROL_MODO=android`: a do desktop, mais a Origin do WebView do Capacitor) e o bind é só
 em 127.0.0.1, numa porta livre que o sistema escolhe (bind em :0 ANTES do import, porque a
 guarda precisa saber a porta). O uvicorn roda numa thread daemon: o processo do app é o dono,
-e o backend morre com ele. Reiniciar = processo novo (o `app.main` não se importa duas vezes),
-e é também a saída de uma falha aqui: nada fica de pé (a porta é solta), mas a 2ª chamada no
-mesmo processo segue recusada.
+e o backend morre com ele. Reiniciar = processo novo (`inicializar()` roda uma vez por
+processo), e é também a saída de uma falha aqui: nada fica de pé (a porta é solta), mas a 2ª
+chamada no mesmo processo segue recusada.
 
-Antes do `app.main` (que migra no import, cada migração numa transação), um banco existente
+Antes de `inicializar()` (que migra, cada migração numa transação), um banco existente
 passa pelo `PRAGMA quick_check` e, com migração pendente, é copiado para
 `backups/pre-migracao-<versão>-<carimbo>.db` pelas funções do `desktop.py` (ficam as 5 mais
 novas). Banco danificado ou cópia que falhou não migram nem sobem: a casca fica em `falhou`,
@@ -78,7 +78,7 @@ def _conferir_banco(db_path: Path) -> None:
 
 
 def _preparar_banco(db_path: Path, migrations_dir: Path, backups: Path, versao: str) -> None:
-    """Banco existente: confere e, com migração pendente, copia antes de o `app.main` migrar."""
+    """Banco existente: confere e, com migração pendente, copia antes de `inicializar()` migrar."""
     if not db_path.is_file():
         return  # instalação nova: nada a conferir nem a copiar
     _conferir_banco(db_path)
@@ -136,7 +136,10 @@ def iniciar(dados: str | os.PathLike[str], segredos: str) -> int:
 
         import uvicorn
 
-        from .main import app  # roda migrate() na importação e lê os segredos
+        from .inicializacao import inicializar
+        from .main import app  # importar não tem efeito colateral: o boot é o inicializar()
+
+        inicializar()  # retrato dos segredos, validação e migração; falha cai no except abaixo
     except BaseException:
         sock.close()
         raise

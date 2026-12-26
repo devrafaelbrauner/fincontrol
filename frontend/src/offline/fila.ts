@@ -27,14 +27,11 @@ export interface NovoItem {
   ifMatch?: string | null;
 }
 
-async function proximoId(): Promise<number> {
-  const itens = await armazem().listar<ItemFila>(LOJA_FILA);
-  return itens.reduce((maior, i) => Math.max(maior, i.id), 0) + 1;
-}
-
+/** O id é gerado pela própria loja (autoIncrement) dentro da transação de
+ *  escrita: calcular `max+1` lendo a fila antes deixava duas abas com o mesmo id
+ *  e a segunda escrita apagava a primeira em silêncio (BUG-01). */
 export async function enfileirar(novo: NovoItem): Promise<ItemFila> {
-  const item: ItemFila = {
-    id: await proximoId(),
+  const itemSemId: Omit<ItemFila, "id"> = {
     method: novo.method,
     path: novo.path,
     body: novo.body ?? null,
@@ -42,8 +39,7 @@ export async function enfileirar(novo: NovoItem): Promise<ItemFila> {
     criadoEm: new Date().toISOString(),
     status: "pendente",
   };
-  await armazem().gravar(LOJA_FILA, String(item.id), item);
-  return item;
+  return armazem().adicionar<ItemFila>(LOJA_FILA, itemSemId);
 }
 
 /** Ordem de criação — o replay precisa respeitar a sequência das edições. */
@@ -70,6 +66,8 @@ export async function removerItem(id: number): Promise<void> {
   await armazem().apagar(LOJA_FILA, String(id));
 }
 
+// Risco residual (fora do escopo da fase 3): leitura-depois-escrita do status; duas
+// abas atualizando o MESMO item ao mesmo tempo ainda podem perder um dos patches.
 async function atualizarItem(id: number, patch: Partial<ItemFila>): Promise<void> {
   const itens = await listarFila();
   const item = itens.find((i) => i.id === id);

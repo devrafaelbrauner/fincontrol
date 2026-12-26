@@ -6,7 +6,9 @@ name: Release
 # acidente: use workflow_dispatch apenas para uma versão nova, escolhendo a TAG
 # (e não uma branch) em "Use workflow from". O job `guarda` recusa qualquer run
 # que não seja de tag `vX.Y.Z[-sufixo]` ou cuja versão divirja de VERSION e dos
-# espelhos (package.json, Xcode, Tauri Cargo.toml).
+# espelhos (package.json, Xcode, Tauri Cargo.toml e Cargo.lock). O `tauri build`
+# roda com `-- --locked`: o cargo recusa um lock defasado em vez de resolver
+# dependências fora dele.
 on:
   push:
     tags: ["v*"]
@@ -52,7 +54,7 @@ jobs:
             echo "::error::a tag '$REF_NAME' (base $base) diverge do VERSION ($versao)"
             exit 1
           fi
-          # Sem argumento o script só confere package.json, Xcode e Cargo.toml contra o VERSION.
+          # Sem argumento o script só confere package.json, Xcode, Cargo.toml e Cargo.lock contra o VERSION.
           bash scripts/versao.sh
 
   build:
@@ -114,9 +116,12 @@ jobs:
           pyinstaller backend/desktop.spec --noconfirm --distpath frontend/src-tauri/sidecar-dist --workpath backend/build/pyinstaller
 
       # Smoke do executável congelado: sobe com segredos descartáveis (gerados aqui, nunca
-      # um secret do repo), espera o /api/health, confere a prova HMAC do nonce (o health
-      # nunca recebe o token), 401 sem o token local e 200 com ele, e fecha o stdin, que
-      # deve encerrá-lo.
+      # um secret do repo), espera o /api/health, confere a prova HMAC de `{porta}:{nonce}`
+      # (o health nunca recebe o token; a mesma mensagem de desktop_guard.py, sidecar.rs e
+      # RuntimeBackend.kt), exige que um 2º bind com SO_REUSEADDR na porta do sidecar falhe
+      # (bind exclusivo: EADDRINUSE no macOS, WSAEACCES no Windows), 401 sem o token local
+      # e 200 com ele, e fecha o stdin, que deve encerrá-lo. Só roda em tag: valide mudanças
+      # aqui com uma tag de pré-release `vX.Y.Z-rc.N`.
       - name: Smoke do backend (/api/health, prova e token)
         working-directory: .
         shell: bash
@@ -144,12 +149,23 @@ jobs:
           token=$(python -c "import json, sys; print(json.loads(sys.argv[1])['token'], end='')" "$linha")
           nonce=$(python -c "import secrets; print(secrets.token_hex(16), end='')")
           curl -fs -H "X-FinControl-Nonce: $nonce" "http://127.0.0.1:$porta/api/health" > "$dados/prova"
-          python -c "import hashlib, hmac, json, sys; corpo = json.load(open(sys.argv[3])); esperado = hmac.new(sys.argv[1].encode(), sys.argv[2].encode(), hashlib.sha256).hexdigest(); sys.exit(0 if corpo == {'ok': True, 'prova': esperado} else 'a prova do /api/health não confere')" "$token" "$nonce" "$dados/prova"
+          python -c "import hashlib, hmac, json, sys; corpo = json.load(open(sys.argv[3])); esperado = hmac.new(sys.argv[1].encode(), f'{sys.argv[4]}:{sys.argv[2]}'.encode(), hashlib.sha256).hexdigest(); sys.exit(0 if corpo == {'ok': True, 'prova': esperado} else 'a prova do /api/health não confere')" "$token" "$nonce" "$dados/prova" "$porta"
+          # Bind exclusivo: com o sidecar escutando, um 2º bind com SO_REUSEADDR tem de falhar.
+          python - "$porta" <<'PY_BIND' || { echo "a porta $porta aceitou um 2º bind: o sidecar não tem bind exclusivo"; exit 1; }
+          import socket, sys
+          s = socket.socket()
+          s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+          try:
+              s.bind(("127.0.0.1", int(sys.argv[1])))
+          except OSError:
+              sys.exit(0)
+          sys.exit("a porta do sidecar aceitou um 2º bind (SO_REUSEADDR)")
+          PY_BIND
           sem_token=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$porta/api/auth/status")
           [ "$sem_token" = "401" ] || { echo "/api/auth/status sem token: $sem_token (esperado 401)"; exit 1; }
           com_token=$(curl -s -o /dev/null -w '%{http_code}' -H "X-FinControl-Token: $token" "http://127.0.0.1:$porta/api/auth/status")
           [ "$com_token" = "200" ] || { echo "/api/auth/status com token: $com_token (esperado 200)"; exit 1; }
-          echo "guarda ok: prova HMAC confere, 401 sem token e 200 com token"
+          echo "guarda ok: prova HMAC de porta:nonce confere, 2º bind recusado, 401 sem token e 200 com token"
           touch "$dados/fim"  # fecha o stdin: o backend tem de sair em até 3 s
           for _ in $(seq 1 40); do [ -f "$dados/saiu" ] && break; sleep 0.1; done
           [ -f "$dados/saiu" ] || { echo "o backend não saiu com o EOF do stdin"; exit 1; }
@@ -166,7 +182,7 @@ jobs:
           VITE_API_BASE: ${{ secrets.VITE_API_BASE }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+        run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} -- --locked
 
       # Windows: tenta WiX (.msi); se o WiX falhar, cai para NSIS.
       - name: Build (Windows, MSI; NSIS se o WiX falhar)
@@ -177,8 +193,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          npx tauri build --target ${{ matrix.target }} --bundles msi \
-            || npx tauri build --target ${{ matrix.target }} --bundles nsis
+          npx tauri build --target ${{ matrix.target }} --bundles msi -- --locked \
+            || npx tauri build --target ${{ matrix.target }} --bundles nsis -- --locked
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

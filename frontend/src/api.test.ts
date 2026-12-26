@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { abreviarBRL, abrirAnexo, api, cadastrar, competenciaAtual, contaConfigurada, hojeISO, isNativo, mensagemDeErro, mfaAlterar, paraCents, sincronizar } from "./api";
+import { _reiniciarSincronizacaoParaTeste, abreviarBRL, abrirAnexo, api, cadastrar, competenciaAtual, contaConfigurada, hojeISO, isNativo, mensagemDeErro, mfaAlterar, paraCents, sincronizar } from "./api";
 import { _definirBackendParaTeste } from "./backendLocal";
 import { _definirCofreParaTeste } from "./nativo/cofre";
 import { _definirArmazemParaTeste, armazemMemoria } from "./offline/banco";
-import { listarFila } from "./offline/fila";
+import { enfileirar, listarFila } from "./offline/fila";
 import { getRefresh, getToken, guardarRefresh, guardarToken } from "./sessao";
 
 // Só o `invoke` é trocado; o `isTauri` real lê o global, que os testes do
@@ -116,6 +116,21 @@ describe("troca/desativação do 2FA reemite a sessão deste aparelho", () => {
     expect(getToken()).toBe("access-novo");
     expect(fetchMock).toHaveBeenCalledTimes(1); // sem /refresh: a sessão nova já veio na resposta
     expect(fetchMock.mock.calls[0][0]).toContain("/api/auth/mfa/desativar");
+  });
+
+  it("desativar com senha envia {codigo, senha}; sem senha envia só {codigo}", async () => {
+    await guardarToken("access-velho");
+    const fetchMock = vi.fn().mockImplementation(async () => new Response(
+      JSON.stringify({ ativo: false, token: "access-novo", sessoes_encerradas: true }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await mfaAlterar("desativar", "123456", "minha-senha");
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1].body))).toEqual({ codigo: "123456", senha: "minha-senha" });
+
+    await mfaAlterar("confirmar", "654321");
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1].body))).toEqual({ codigo: "654321" });
   });
 
   it("primeira ativação (resposta sem token) mantém o token e não avisa de sessões encerradas", async () => {
@@ -463,5 +478,124 @@ describe("desktop: backend local", () => {
     await contaConfigurada();
 
     expect(fetchMock.mock.calls).toEqual([["/api/auth/status", { credentials: "include" }]]);
+  });
+
+  describe("sincronizar: 429 e Retry-After (BUG-02)", () => {
+    const limitada = (retryAfter?: string) =>
+      new Response("{}", {
+        status: 429,
+        headers: { "Content-Type": "application/json", ...(retryAfter ? { "Retry-After": retryAfter } : {}) },
+      });
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      _reiniciarSincronizacaoParaTeste();
+      vi.useRealTimers();
+      Reflect.deleteProperty(navigator, "locks");
+    });
+
+    it("trava entre abas ocupada: resultado neutro, sem fetch, fila intacta e sem timer; livre, drena", async () => {
+      await enfileirar({ method: "POST", path: "/variaveis", body: "{}" });
+      const fetchMock = vi.fn().mockImplementation(async () => json({ ok: 1 }));
+      vi.stubGlobal("fetch", fetchMock);
+      let ocupada = true;
+      Object.defineProperty(navigator, "locks", {
+        configurable: true,
+        value: { request: async (_n: string, _o: unknown, cb: (t: unknown) => unknown) => cb(ocupada ? null : {}) },
+      });
+
+      const r1 = await sincronizar();
+      expect(r1).toEqual({ aplicados: 0, conflitos: 0, erros: 0, parouPorRede: false, precisaLogin: false });
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect((await listarFila()).map((i) => i.status)).toEqual(["pendente"]);
+      expect(vi.getTimerCount()).toBe(0);
+
+      ocupada = false;
+      expect(await sincronizar()).toMatchObject({ aplicados: 1, erros: 0 });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(await listarFila()).toHaveLength(0);
+    });
+
+    it("lê Retry-After do Response, não reenvia antes do prazo e retoma sozinha depois dele", async () => {
+      await enfileirar({ method: "POST", path: "/variaveis", body: "{}" });
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(limitada("30"))
+        .mockImplementation(async () => json({ ok: 1 }));
+      vi.stubGlobal("fetch", fetchMock);
+
+      const r1 = await sincronizar();
+      expect(r1).toMatchObject({ erros: 1, retryAfterMs: 30_000, parouPorRede: false });
+      expect((await listarFila())[0].status).toBe("erro");
+
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // Gatilho manual (botão, online, foreground) dentro do prazo: nem toca o servidor.
+      const r2 = await sincronizar();
+      expect(r2).toMatchObject({ aplicados: 0, conflitos: 0, erros: 0, parouPorRede: false, precisaLogin: false });
+      expect(r2.retryAfterMs).toBeGreaterThanOrEqual(1);
+      expect(r2.retryAfterMs).toBeLessThanOrEqual(1_000);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(await listarFila()).toHaveLength(0);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("drain sem 429 zera o guarda: o próximo sincronizar() roda normalmente", async () => {
+      await enfileirar({ method: "POST", path: "/variaveis", body: "{}" });
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(limitada("30"))
+        .mockImplementation(async () => json({ ok: 1 }));
+      vi.stubGlobal("fetch", fetchMock);
+
+      await sincronizar();
+      await vi.advanceTimersByTimeAsync(30_000);
+      await enfileirar({ method: "POST", path: "/variaveis", body: "{}" });
+      const r = await sincronizar();
+
+      expect(r).toMatchObject({ aplicados: 1, erros: 0 });
+      expect(r.retryAfterMs).toBeUndefined();
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("429 repetido nunca acumula timers", async () => {
+      await enfileirar({ method: "POST", path: "/variaveis", body: "{}" });
+      const fetchMock = vi.fn().mockImplementation(async () => limitada("30"));
+      vi.stubGlobal("fetch", fetchMock);
+
+      await sincronizar();
+      expect(vi.getTimerCount()).toBe(1);
+
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(vi.getTimerCount()).toBe(1);
+    });
+
+    it("429 sem o header espera o padrão de 60 s", async () => {
+      await enfileirar({ method: "POST", path: "/variaveis", body: "{}" });
+      vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => limitada()));
+
+      expect((await sincronizar()).retryAfterMs).toBe(60_000);
+    });
+
+    it("o item recusado com 429 fica como erro (nunca permanente) e é reenviado no prazo", async () => {
+      await enfileirar({ method: "POST", path: "/variaveis", body: "{}" });
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(limitada("2"))
+        .mockImplementation(async () => json({ ok: 1 }));
+      vi.stubGlobal("fetch", fetchMock);
+
+      await sincronizar();
+      expect((await listarFila()).map((i) => i.status)).toEqual(["erro"]);
+
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await listarFila()).toHaveLength(0);
+    });
   });
 });

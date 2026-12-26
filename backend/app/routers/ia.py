@@ -5,6 +5,7 @@ A chave do OpenRouter é criptografada (Fernet) ao salvar e nunca volta ao front
 """
 
 import json
+import logging
 import sqlite3
 from datetime import date
 from pathlib import Path
@@ -16,11 +17,38 @@ from .. import openrouter
 from ..auth import limiter
 from ..cripto import criptografar
 from ..db import get_db
-from ..openrouter import OpenRouterError
+from ..openrouter import OpenRouterError, OpenRouterNaoConfigurado
 from ..routers.anexos import EXTENSAO_PARA_CONTENT_TYPE, UPLOADS_DIR
 from ..util import hoje, validar_competencia, validar_data, gerar_lancamentos_fixos
 
 router = APIRouter(prefix="/ia", tags=["ia"])
+_log = logging.getLogger("uvicorn.error")
+
+# Mensagem FIXA por rota: o 502 nunca carrega texto do provedor, do modelo, da chave
+# nem do prompt. O detalhe da falha vai só para o log do servidor (`_falha_ia`).
+_MENSAGENS_IA = {
+    "extrair": "Não foi possível ler o documento com a IA agora. Tente de novo em instantes.",
+    "extrair_itens": "Não foi possível extrair os itens do documento com a IA agora. Tente de novo em instantes.",
+    "insights": "Não foi possível gerar os insights com a IA agora. Tente de novo em instantes.",
+    "categorizar": "Não foi possível categorizar com a IA agora. Tente de novo em instantes.",
+    "categorizar_lote": "Não foi possível categorizar os gastos com a IA agora. Tente de novo em instantes.",
+    "estrategia_meta": "Não foi possível gerar a estratégia da meta com a IA agora. Tente de novo em instantes.",
+    "planejar_meta": "Não foi possível planejar a meta com a IA agora. Tente de novo em instantes.",
+    "interpretar": "Não foi possível interpretar o texto com a IA agora. Tente de novo em instantes.",
+    "perguntar": "Não foi possível responder com a IA agora. Tente de novo em instantes.",
+    "orientacao_compromisso": "Não foi possível gerar a orientação com a IA agora. Tente de novo em instantes.",
+    "priorizar_compromissos": "Não foi possível priorizar os compromissos com a IA agora. Tente de novo em instantes.",
+    "plano_compromisso": "Não foi possível montar o plano de quitação com a IA agora. Tente de novo em instantes.",
+}
+_MENSAGEM_SEM_CHAVE = "Configure a chave de IA em Configurações."
+
+
+def _falha_ia(rota: str, erro: OpenRouterError) -> HTTPException:
+    """502 com texto fixo; o detalhe (já sanitizado na origem) fica só no log."""
+    _log.warning("IA (%s) falhou: %s", rota, erro)
+    if isinstance(erro, OpenRouterNaoConfigurado):
+        return HTTPException(502, _MENSAGEM_SEM_CHAVE)
+    return HTTPException(502, _MENSAGENS_IA[rota])
 
 
 def _data_ok(valor: str | None) -> bool:
@@ -189,7 +217,7 @@ def extrair(request: Request, anexo_id: int, db: sqlite3.Connection = Depends(ge
     try:
         dados = openrouter.extrair_de_anexo(db, caminho.read_bytes(), mime, row["tipo"], cats)
     except OpenRouterError as e:
-        raise HTTPException(502, str(e))
+        raise _falha_ia("extrair", e)
     db.execute("UPDATE anexos SET extraido_por_ia = 1, dados_extraidos_json = ? WHERE id = ?",
                (json.dumps(dados, ensure_ascii=False), anexo_id))
     return dados
@@ -210,7 +238,7 @@ def extrair_itens(request: Request, anexo_id: int, db: sqlite3.Connection = Depe
     try:
         dados = openrouter.extrair_itens_de_anexo(db, caminho.read_bytes(), mime, row["tipo"], cats)
     except OpenRouterError as e:
-        raise HTTPException(502, str(e))
+        raise _falha_ia("extrair_itens", e)
     itens = dados.get("itens")
     if not isinstance(itens, list):
         raise HTTPException(502, "A IA não retornou a lista de itens esperada")
@@ -245,7 +273,7 @@ def insights(request: Request, competencia: str, db: sqlite3.Connection = Depend
     try:
         dados = openrouter.gerar_insights(db, _contexto_financeiro(db, competencia))
     except OpenRouterError as e:
-        raise HTTPException(502, str(e))
+        raise _falha_ia("insights", e)
     db.execute(
         "INSERT INTO insights_cache (competencia, dados_json, criado_em) VALUES (?, ?, CURRENT_TIMESTAMP) "
         "ON CONFLICT(competencia) DO UPDATE SET dados_json = excluded.dados_json, criado_em = CURRENT_TIMESTAMP",
@@ -269,7 +297,7 @@ def categorizar(request: Request, body: CategorizarIn, db: sqlite3.Connection = 
     try:
         return {"categoria": openrouter.categorizar(db, body.descricao, categorias)}
     except OpenRouterError as e:
-        raise HTTPException(502, str(e))
+        raise _falha_ia("categorizar", e)
 
 
 @router.post("/categorizar-lote")
@@ -288,7 +316,7 @@ def categorizar_lote(request: Request, db: sqlite3.Connection = Depends(get_db, 
     try:
         mapa = openrouter.categorizar_lote(db, [dict(r) for r in sem_cat], list(nome_para_id))
     except OpenRouterError as e:
-        raise HTTPException(502, str(e))
+        raise _falha_ia("categorizar_lote", e)
     aplicados = 0
     for lanc_id, nome in mapa.items():
         cid = nome_para_id.get(nome)
@@ -328,7 +356,7 @@ def estrategia_meta(request: Request, meta_id: int, db: sqlite3.Connection = Dep
     try:
         texto = openrouter.estrategia_meta(db, meta, _contexto_financeiro(db, comp, meta_id))
     except OpenRouterError as e:
-        raise HTTPException(502, str(e))
+        raise _falha_ia("estrategia_meta", e)
     db.execute(
         "UPDATE metas SET estrategia_texto = ?, atualizado_em = CURRENT_TIMESTAMP, versao = versao + 1 WHERE id = ?",
         (texto, meta_id),
@@ -377,7 +405,7 @@ def planejar_meta(request: Request, meta_id: int, db: sqlite3.Connection = Depen
     try:
         dados = openrouter.planejar_meta(db, meta, itens, _contexto_financeiro(db, comp, meta_id))
     except OpenRouterError as e:
-        raise HTTPException(502, str(e))
+        raise _falha_ia("planejar_meta", e)
     sugestoes = []
     for i in dados.get("itens", []):
         if not isinstance(i, dict) or not str(i.get("nome", "")).strip():
@@ -406,7 +434,7 @@ def interpretar(request: Request, body: InterpretarIn, db: sqlite3.Connection = 
     try:
         return openrouter.interpretar_transacao(db, body.texto, hoje().isoformat(), cats)
     except OpenRouterError as e:
-        raise HTTPException(502, str(e))
+        raise _falha_ia("interpretar", e)
 
 
 # ---------- assistente / chat ----------
@@ -492,7 +520,7 @@ def perguntar(request: Request, body: PerguntarIn, db: sqlite3.Connection = Depe
         # A pergunta NÃO é gravada antes da resposta, de propósito: uma chamada
         # que falha deixaria uma fala do usuário pendurada sem par, que na
         # próxima pergunta iria para o modelo como se tivesse sido respondida.
-        raise HTTPException(502, str(e))
+        raise _falha_ia("perguntar", e)
 
     if not resposta:
         # Resposta vazia (completion só de espaço, ou cortada no max_tokens) é
@@ -564,7 +592,7 @@ def orientacao_compromisso(request: Request, compromisso_id: int, db: sqlite3.Co
         texto = openrouter.orientacao_compromisso(
             db, comp, _contexto_financeiro(db, f"{h.year:04d}-{h.month:02d}"))
     except OpenRouterError as e:
-        raise HTTPException(502, str(e))
+        raise _falha_ia("orientacao_compromisso", e)
     db.execute(
         "UPDATE compromissos SET orientacao_texto = ?, atualizado_em = CURRENT_TIMESTAMP, versao = versao + 1 WHERE id = ?",
         (texto, compromisso_id),
@@ -595,7 +623,7 @@ def priorizar_compromissos(request: Request, db: sqlite3.Connection = Depends(ge
         dados = openrouter.priorizar_compromissos(
             db, itens, _contexto_financeiro(db, f"{h.year:04d}-{h.month:02d}"))
     except OpenRouterError as e:
-        raise HTTPException(502, str(e))
+        raise _falha_ia("priorizar_compromissos", e)
     # O modelo pode inventar id ou esquecer algum: só passa o que existe, e a
     # ordem é reconstruída aqui em vez de confiar no `posicao` que ele mandou.
     validos = {i["id"] for i in itens}
@@ -623,7 +651,7 @@ def plano_compromisso(request: Request, compromisso_id: int, db: sqlite3.Connect
         dados = openrouter.plano_compromisso(
             db, comp, _contexto_financeiro(db, f"{h.year:04d}-{h.month:02d}"))
     except OpenRouterError as e:
-        raise HTTPException(502, str(e))
+        raise _falha_ia("plano_compromisso", e)
     parcelas = []
     for p in dados.get("parcelas", []):
         if not isinstance(p, dict):

@@ -9,6 +9,7 @@ from ..util import (
     conferir_versao,
     gerar_lancamentos_fixos,
     hoje,
+    montar_set,
     status_lancamento,
     validar_competencia,
     vencimento,
@@ -63,6 +64,14 @@ def criar(body: ContaFixaIn, db: sqlite3.Connection = Depends(get_db, scope="fun
     return {"id": cur.lastrowid}
 
 
+# O SET do UPDATE é interpolado: o nome da coluna nunca pode vir de fora. A lista
+# fecha isso na origem e montar_set recusa (em vez de ignorar) qualquer outra chave.
+COLUNAS_EDITAVEIS = frozenset({
+    "nome", "categoria_id", "dia_vencimento", "valor_estimado_cents",
+    "lembrete_dias_antes", "ativa",
+})
+
+
 @router.patch("/{conta_id}")
 def editar(conta_id: int, body: ContaFixaPatch, db: sqlite3.Connection = Depends(get_db, scope="function"),
            if_match: str | None = Header(default=None, alias="If-Match")):
@@ -70,11 +79,11 @@ def editar(conta_id: int, body: ContaFixaPatch, db: sqlite3.Connection = Depends
     campos = body.model_dump(exclude_unset=True)
     if not campos:
         raise HTTPException(400, "Nada para atualizar")
-    sets = ", ".join(f"{c} = ?" for c in campos)
-    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — colunas = campos do ContaFixaPatch (o Pydantic descarta extras); valores via "?"
+    sets, valores = montar_set(campos, COLUNAS_EDITAVEIS)
+    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query — colunas via montar_set + COLUNAS_EDITAVEIS; valores via "?"
     cur = db.execute(
         f"UPDATE contas_fixas SET {sets}, versao = versao + 1, atualizado_em = CURRENT_TIMESTAMP WHERE id = ?",
-        (*campos.values(), conta_id),
+        (*valores, conta_id),
     )
     if cur.rowcount == 0:
         raise HTTPException(404, "Conta fixa não encontrada")

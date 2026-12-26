@@ -58,7 +58,10 @@ echo "==> Backend: venv + dependências"
 cd "$RAIZ/backend"
 [ -d .venv ] || como_app python3 -m venv .venv
 como_app .venv/bin/pip install -q --upgrade pip
-como_app .venv/bin/pip install -q -r requirements.txt
+# requirements.lock é a fonte de instalação da VPS: gerado por `uv pip compile
+# --generate-hashes` (Python 3.12, que a VPS precisa ter) e instalado com
+# --require-hashes, então um pacote adulterado ou trocado no PyPI não entra.
+como_app .venv/bin/pip install -q --require-hashes -r requirements.lock
 
 echo "==> Frontend: build de produção"
 cd "$RAIZ/frontend"

@@ -6,22 +6,24 @@ para observar de fora do processo filho (segredos fora do `os.environ`, o `/abri
 o arquivo) é testado aqui, em processo, nos helpers que o `desktop.py` e o `anexos.py` usam.
 """
 
-import inspect
 import json
 import os
 import secrets
+import socket
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
+from fastapi.routing import iter_route_contexts
 
 from app import cripto, desktop
 from app.db import connect
 from app.main import app as app_web
 from app.routers import anexos
-from tests.test_desktop_boot import BACKEND, Sidecar, _linha, _segredos, pedir
+from tests.test_android_boot import _filho
+from tests.test_desktop_boot import BACKEND, Sidecar, _linha, _porta_livre, _segredos, pedir
 
 TAURI = "http://tauri.localhost"
 SENHA = "Senha-forte-do-dono-123!"
@@ -127,16 +129,25 @@ def test_cadastro_sem_token_401(desktop_no_ar):
     assert status == 401
 
 
-def test_cadastro_so_com_banco_vazio_e_sem_cookie(desktop_no_ar):
-    corpo = json.dumps({"nome": "Dono", "email": "dono@exemplo.com", "senha": SENHA}).encode()
-    headers = _com_token(desktop_no_ar, Origin=TAURI, **{"Content-Type": "application/json"})
-    status, h, resposta = pedir(desktop_no_ar.porta, "POST", "/api/auth/cadastro", headers, corpo)
-    assert status == 201, resposta
-    dados = _json(resposta)
-    assert dados["token"] and dados["refresh_token"]  # desktop = cliente nativo: refresh no JSON
-    assert "set-cookie" not in h  # sem cookie: ele não separaria por porta em 127.0.0.1
-    status, _, _ = pedir(desktop_no_ar.porta, "POST", "/api/auth/cadastro", headers, corpo)
-    assert status == 409
+def test_cadastro_so_com_banco_vazio_e_sem_cookie(tmp_path):
+    # Sidecar próprio: com o compartilhado, "banco vazio" dependia de quem criou a conta antes.
+    segredos = _segredos()
+    s = Sidecar(tmp_path / "app-data", _linha(segredos))
+    s.token = segredos["token"]
+    try:
+        s.esperar_pronto()
+        corpo = json.dumps({"nome": "Dono", "email": "dono@exemplo.com", "senha": SENHA}).encode()
+        headers = _com_token(s, Origin=TAURI, **{"Content-Type": "application/json"})
+        status, h, resposta = pedir(s.porta, "POST", "/api/auth/cadastro", headers, corpo)
+        assert status == 201, resposta
+        dados = _json(resposta)
+        assert dados["token"] and dados["refresh_token"]  # desktop = cliente nativo: refresh no JSON
+        assert "set-cookie" not in h  # sem cookie: ele não separaria por porta em 127.0.0.1
+        status, _, _ = pedir(s.porta, "POST", "/api/auth/cadastro", headers, corpo)
+        assert status == 409
+    finally:
+        s.fechar_stdin()
+        s.encerrar()
 
 
 @pytest.fixture(scope="module")
@@ -167,7 +178,8 @@ def test_modo_desktop_sem_segredos_nao_sobe(tmp_path, chave, valor):
         del env[chave]
     else:
         env[chave] = valor
-    r = subprocess.run([sys.executable, "-c", "import app.main"], cwd=BACKEND, env=env, capture_output=True, timeout=60)
+    comando = "from app.main import app; from app.inicializacao import inicializar; inicializar()"
+    r = subprocess.run([sys.executable, "-c", comando], cwd=BACKEND, env=env, capture_output=True, timeout=60)
     assert r.returncode != 0
     assert b"modo desktop" in r.stderr and chave.encode() in r.stderr
     assert not (tmp_path / "app-data" / "fincontrol.db").exists()  # falhou antes do migrate()
@@ -225,19 +237,127 @@ def test_remover_segredos_limpa_o_os_environ(monkeypatch):
     assert not set(desktop.SEGREDOS_ENV) & set(os.environ)
 
 
-def test_desktop_remove_os_segredos_depois_de_importar_o_app_e_sem_proxy_headers():
-    fonte = inspect.getsource(desktop.main)
-    importa, remove, sobe = (fonte.index("from app.main import app"), fonte.index("remover_segredos_do_ambiente()"),
-                             fonte.index("uvicorn.run("))
-    assert importa < remove < sobe
-    assert "proxy_headers=False" in fonte[sobe:]
+# `desktop.main()` num filho, com `uvicorn.Server.run` e `inicializar` trocados por gravadores: o
+# filho só imprime nomes de variável e booleanos, nunca valores de segredo.
+FILHO_BOOT = """
+import json, os, sys, threading
+data, porta = sys.argv[1], sys.argv[2]
+os.environ.update(FINCONTROL_DATA=data, FINCONTROL_PORTA=porta, FINCONTROL_AGENDADOR="0",
+                  FINCONTROL_MODO="desktop")
+import uvicorn
+from app import desktop, inicializacao
+
+def segredos_no_ambiente():
+    return sorted(k for k in desktop.SEGREDOS_ENV if k in os.environ)
+
+rec = {"ordem": [], "no_init": None, "no_run": None, "cfg": None}
+real = inicializacao.inicializar
+
+def inicializar_gravado():
+    rec["ordem"].append("inicializar")
+    rec["no_init"] = segredos_no_ambiente()
+    return real()
+
+def run_gravado(self, sockets=None):
+    rec["ordem"].append("Server.run")
+    rec["no_run"] = segredos_no_ambiente()
+    rec["cfg"] = {"proxy_headers": self.config.proxy_headers, "host": self.config.host,
+                  "port": self.config.port, "workers": self.config.workers,
+                  "bind": list(sockets[0].getsockname())}
+
+inicializacao.inicializar = inicializar_gravado
+uvicorn.Server.run = run_gravado
+desktop.main()
+rec["banco"] = os.path.isfile(os.path.join(data, "fincontrol.db"))
+print(json.dumps(rec), flush=True)
+threading.Event().wait()  # o stdin aberto mantém o filho vivo; o EOF o encerra (_vigiar_stdin)
+"""
+
+
+def test_desktop_inicializa_antes_de_limpar_o_ambiente_e_sobe_com_o_socket_pre_ligado(tmp_path):
+    porta = _porta_livre()
+    with _filho(FILHO_BOOT, tmp_path / "app-data", _linha(_segredos()), str(porta)) as (rec, _, _):
+        assert rec["ordem"] == ["inicializar", "Server.run"]
+        # A inicialização lê os segredos do ambiente; ao subir o servidor, nenhum sobrou nele.
+        assert rec["no_init"] == sorted(desktop.SEGREDOS_ENV)
+        assert rec["no_run"] == []
+        assert rec["cfg"]["proxy_headers"] is False
+        assert rec["cfg"]["host"] == "127.0.0.1"
+        assert rec["cfg"]["port"] == porta
+        assert rec["cfg"]["workers"] == 1
+        assert rec["cfg"]["bind"] == ["127.0.0.1", porta]  # o socket pré-ligado chegou ao servidor
+        assert rec["banco"] is True  # inicializar() migrou o banco novo
+
+
+# ---------- criar_socket (SEC-12) ----------
+
+class _SocketFalso:
+    def __init__(self, falha_no_bind: bool = False):
+        self.opcoes: list[tuple[int, int, int]] = []
+        self.ligado = None
+        self.fechado = False
+        self._falha = falha_no_bind
+
+    def setsockopt(self, nivel, opcao, valor):
+        self.opcoes.append((nivel, opcao, valor))
+
+    def bind(self, endereco):
+        if self._falha:
+            raise OSError("em uso")
+        self.ligado = endereco
+
+    def close(self):
+        self.fechado = True
+
+
+def test_saida_porta_ocupada_e_4():
+    assert desktop.SAIDA_PORTA_OCUPADA == 4
+
+
+def test_criar_socket_no_windows_usa_so_exclusiveaddruse(monkeypatch):
+    monkeypatch.setattr(socket, "SO_EXCLUSIVEADDRUSE", -5, raising=False)  # valor numérico do Windows
+    falso = _SocketFalso()
+    assert desktop.criar_socket(52431, windows=True, fabrica=lambda *_: falso) is falso
+    assert falso.opcoes == [(socket.SOL_SOCKET, -5, 1)]
+    assert falso.ligado == ("127.0.0.1", 52431)
+
+
+def test_criar_socket_fora_do_windows_usa_so_reuseaddr():
+    falso = _SocketFalso()
+    desktop.criar_socket(52431, windows=False, fabrica=lambda *_: falso)
+    assert falso.opcoes == [(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)]
+    assert falso.ligado == ("127.0.0.1", 52431)
+
+
+@pytest.mark.parametrize("windows", [True, False])
+def test_criar_socket_fecha_e_propaga_quando_o_bind_falha(monkeypatch, windows):
+    monkeypatch.setattr(socket, "SO_EXCLUSIVEADDRUSE", -5, raising=False)
+    falso = _SocketFalso(falha_no_bind=True)
+    with pytest.raises(OSError):
+        desktop.criar_socket(52431, windows=windows, fabrica=lambda *_: falso)
+    assert falso.fechado
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="o 2º bind com SO_REUSEADDR só falha por causa do listen no POSIX")
+def test_criar_socket_real_segura_a_porta_contra_um_segundo_bind():
+    porta = _porta_livre()
+    sock = desktop.criar_socket(porta)
+    try:
+        assert sock.getsockname() == ("127.0.0.1", porta)
+        sock.listen()
+        with socket.socket() as outro:
+            outro.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            with pytest.raises(OSError):
+                outro.bind(("127.0.0.1", porta))
+    finally:
+        sock.close()
 
 
 def test_cripto_segue_funcionando_sem_as_variaveis(monkeypatch):
-    chave = cripto._MASTER_KEY
+    chave = cripto.chave_mestra()
     monkeypatch.delenv("FINCONTROL_FERNET_KEY", raising=False)
     monkeypatch.delenv("FINCONTROL_SECRET_KEY", raising=False)
-    assert cripto._MASTER_KEY == chave
+    assert cripto.chave_mestra() == chave
     assert cripto.descriptografar(cripto.criptografar("sk-teste")) == "sk-teste"
 
 
@@ -317,7 +437,11 @@ def test_abrir_sucesso_204_chama_o_abridor_uma_vez(anexo_db, abridor):
 
 
 def test_abrir_nao_existe_fora_do_desktop(autenticado):
-    assert not any(getattr(r, "path", "").endswith("/abrir") for r in app_web.routes)
+    caminhos = [c.path for c in iter_route_contexts(app_web.routes)]
+    # Sanidade: a varredura precisa enxergar as rotas incluídas (um getattr em `app.routes` não via).
+    assert any(p.startswith("/api/") for p in caminhos)
+    assert "/api/anexos/{anexo_id}" in caminhos
+    assert not any(p.endswith("/abrir") for p in caminhos)
     r = autenticado.post("/api/anexos/1/abrir")
     # Sem a rota: 404, ou 405 quando o frontend/dist local registra o catch-all GET do SPA.
     assert r.status_code in (404, 405)

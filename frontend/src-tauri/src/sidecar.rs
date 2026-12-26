@@ -567,8 +567,11 @@ fn porta_livre() -> std::io::Result<u16> {
 }
 
 /// `GET /api/health` com um nonce novo: pronto só com 200, `ok == true` e
-/// `prova` == HMAC-SHA256(token, nonce). O token nunca vai no pedido: quem
-/// ocupasse a porta não o aprende, e sem ele não forja a prova.
+/// `prova` == HMAC-SHA256(token, "{porta}:{nonce}"). O token nunca vai no
+/// pedido: quem ocupasse a porta não o aprende, e sem ele não forja a prova.
+/// A porta entra na mensagem (SEC-12) para que a prova de outra porta ou
+/// instância não seja reaproveitada; é a mesma mensagem de `desktop_guard.py`,
+/// do `RuntimeBackend.kt` e do smoke do `release.yml`.
 fn saudavel(porta: u16, token: &str) -> bool {
     let mut aleatorio = [0u8; 16];
     if getrandom::fill(&mut aleatorio).is_err() {
@@ -600,11 +603,11 @@ fn saudavel(porta: u16, token: &str) -> bool {
         .lines()
         .next()
         .is_some_and(|l| l.split_whitespace().nth(1) == Some("200"));
-    status_ok && resposta_valida(corpo, token, &nonce)
+    status_ok && resposta_valida(corpo, token, porta, &nonce)
 }
 
-/// Corpo `{"ok": true, "prova": "<hex>"}` com a prova certa para `nonce`.
-fn resposta_valida(corpo: &str, token: &str, nonce: &str) -> bool {
+/// Corpo `{"ok": true, "prova": "<hex>"}` com a prova certa para `porta` e `nonce`.
+fn resposta_valida(corpo: &str, token: &str, porta: u16, nonce: &str) -> bool {
     let Ok(json) = serde_json::from_str::<serde_json::Value>(corpo.trim()) else {
         return false;
     };
@@ -612,7 +615,7 @@ fn resposta_valida(corpo: &str, token: &str, nonce: &str) -> bool {
         && json
             .get("prova")
             .and_then(serde_json::Value::as_str)
-            .is_some_and(|prova| prova_valida(token, nonce, prova))
+            .is_some_and(|prova| prova_valida(token, porta, nonce, prova))
 }
 
 /// SECRET_KEY e FERNET_KEY do cofre. Gera e grava só quando a entrada não existe
@@ -688,16 +691,17 @@ fn de_hex(texto: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-/// `prova` == HMAC-SHA256(chave = token, msg = nonce) em hex minúsculo,
-/// comparada em tempo constante (`verify_slice`).
-fn prova_valida(token: &str, nonce: &str, prova: &str) -> bool {
+/// `prova` == HMAC-SHA256(chave = token, msg = "{porta}:{nonce}") em hex
+/// minúsculo, comparada em tempo constante (`verify_slice`). A fórmula antiga
+/// (msg = nonce) é recusada de propósito: aceitá-la seria downgrade de protocolo.
+fn prova_valida(token: &str, porta: u16, nonce: &str, prova: &str) -> bool {
     let Some(recebida) = de_hex(prova) else {
         return false;
     };
     let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(token.as_bytes()) else {
         return false;
     };
-    mac.update(nonce.as_bytes());
+    mac.update(format!("{porta}:{nonce}").as_bytes());
     mac.verify_slice(&recebida).is_ok()
 }
 
@@ -788,8 +792,16 @@ mod testes {
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     const NONCE: &str = "00112233445566778899aabbccddeeff";
-    // hmac.new(TOKEN.encode(), NONCE.encode(), "sha256").hexdigest() no Python.
-    const PROVA: &str = "030ffc11ec49be148af4e692ad06ac01633f5fcae141bab99873e78ab06db975";
+    const PORTA: u16 = 52431;
+    // Vetores fixos, conferidos por `backend/tests/test_prova_porta_nonce.py` contra
+    // `app.desktop_guard.prova_de(TOKEN, NONCE, porta)`:
+    // hmac.new(TOKEN.encode(), f"{porta}:{NONCE}".encode(), "sha256").hexdigest()
+    const PROVA: &str = "be025e558651c4f9c94463ee9b219f1a056f6756fbd65d32889c8af80dfb9a5e";
+    const PROVA_49152: &str = "4bbac0bd21431d4f54a173f628c3028b96e5ecc6505d3059cb73ae97ad703ed4";
+    const PROVA_1: &str = "3e864450df0350042ddc96ace6ee02affc68b32ecadb3ca37d236bd618c8b229";
+    const PROVA_65535: &str = "d4e61ec05120ddda6212567110d982866fc40089df6e99ac338e932a8b25a7f9";
+    // Protocolo antigo, HMAC(TOKEN, NONCE) sem a porta: tem de ser recusado.
+    const PROVA_ANTIGA: &str = "030ffc11ec49be148af4e692ad06ac01633f5fcae141bab99873e78ab06db975";
 
     #[cfg(windows)]
     #[test]
@@ -832,23 +844,42 @@ mod testes {
 
     #[test]
     fn prova_confere_com_hmac_do_python() {
-        assert!(prova_valida(TOKEN, NONCE, PROVA));
+        assert!(prova_valida(TOKEN, PORTA, NONCE, PROVA));
+        assert!(prova_valida(TOKEN, 49152, NONCE, PROVA_49152));
+        assert!(prova_valida(TOKEN, 1, NONCE, PROVA_1));
+        assert!(prova_valida(TOKEN, 65535, NONCE, PROVA_65535));
         let corpo = format!(r#"{{"ok": true, "prova": "{PROVA}"}}"#);
-        assert!(resposta_valida(&corpo, TOKEN, NONCE));
+        assert!(resposta_valida(&corpo, TOKEN, PORTA, NONCE));
+    }
+
+    #[test]
+    fn prova_do_protocolo_antigo_e_recusada() {
+        assert!(!prova_valida(TOKEN, PORTA, NONCE, PROVA_ANTIGA));
+        let corpo = format!(r#"{{"ok": true, "prova": "{PROVA_ANTIGA}"}}"#);
+        assert!(!resposta_valida(&corpo, TOKEN, PORTA, NONCE));
+    }
+
+    #[test]
+    fn prova_de_outra_porta_e_recusada() {
+        assert!(!prova_valida(TOKEN, PORTA, NONCE, PROVA_49152));
+        assert!(!prova_valida(TOKEN, 49152, NONCE, PROVA));
+        assert!(!prova_valida(TOKEN, PORTA + 1, NONCE, PROVA));
+        let corpo = format!(r#"{{"ok": true, "prova": "{PROVA_49152}"}}"#);
+        assert!(!resposta_valida(&corpo, TOKEN, PORTA, NONCE));
     }
 
     #[test]
     fn prova_errada_e_recusada() {
         let trocada = format!("{}0", &PROVA[..63]);
-        assert!(!prova_valida(TOKEN, NONCE, &trocada));
-        assert!(!prova_valida(TOKEN, NONCE, &PROVA.to_uppercase()));
-        assert!(!prova_valida(TOKEN, NONCE, &PROVA[..62]));
-        assert!(!prova_valida(TOKEN, NONCE, ""));
-        assert!(!prova_valida(TOKEN, "ffeeddccbbaa99887766554433221100", PROVA));
-        assert!(!prova_valida(&TOKEN.replace('0', "1"), NONCE, PROVA));
+        assert!(!prova_valida(TOKEN, PORTA, NONCE, &trocada));
+        assert!(!prova_valida(TOKEN, PORTA, NONCE, &PROVA.to_uppercase()));
+        assert!(!prova_valida(TOKEN, PORTA, NONCE, &PROVA[..62]));
+        assert!(!prova_valida(TOKEN, PORTA, NONCE, ""));
+        assert!(!prova_valida(TOKEN, PORTA, "ffeeddccbbaa99887766554433221100", PROVA));
+        assert!(!prova_valida(&TOKEN.replace('0', "1"), PORTA, NONCE, PROVA));
         let sem_ok = format!(r#"{{"ok": false, "prova": "{PROVA}"}}"#);
-        assert!(!resposta_valida(&sem_ok, TOKEN, NONCE));
-        assert!(!resposta_valida(r#"{"ok": true}"#, TOKEN, NONCE));
+        assert!(!resposta_valida(&sem_ok, TOKEN, PORTA, NONCE));
+        assert!(!resposta_valida(r#"{"ok": true}"#, TOKEN, PORTA, NONCE));
     }
 
     #[test]

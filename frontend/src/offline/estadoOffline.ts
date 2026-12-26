@@ -9,11 +9,13 @@ export interface EstadoOffline {
   offline: boolean;
   pendentes: number;
   conflitos: number;
+  /** Itens `permanente`: escrita recusada pelo servidor (4xx de payload). */
+  recusadas: number;
   /** ISO do último snapshot servido do cache (null = nada do cache em uso). */
   cacheEm: string | null;
 }
 
-let estado: EstadoOffline = { offline: false, pendentes: 0, conflitos: 0, cacheEm: null };
+let estado: EstadoOffline = { offline: false, pendentes: 0, conflitos: 0, recusadas: 0, cacheEm: null };
 const ouvintes = new Set<() => void>();
 
 function notificar(): void {
@@ -38,9 +40,11 @@ export async function atualizarContadores(): Promise<void> {
   const itens = await listarFila();
   definir({
     // "Pendentes" inclui os que voltaram com erro 5xx: para quem olha a tela,
-    // ambos são escrita que ainda não chegou ao servidor.
+    // ambos são escrita que ainda não chegou ao servidor. `permanente` não conta
+    // aqui (nem como conflito): é a escrita recusada, contada em `recusadas`.
     pendentes: itens.filter((i) => i.status === "pendente" || i.status === "erro").length,
     conflitos: itens.filter((i) => i.status === "conflito").length,
+    recusadas: itens.filter((i) => i.status === "permanente").length,
   });
 }
 

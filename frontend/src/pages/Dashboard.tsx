@@ -180,6 +180,8 @@ export default function Dashboard() {
     } finally {
       if (id === requisicao.current) setCarregando(false);
     }
+    // `versao` (de useAtualizacao) só serve de gatilho para recarregar; o corpo não a lê.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [competencia, versao]);
 
   useEffect(() => { carregar(); }, [carregar]);
@@ -224,6 +226,9 @@ export default function Dashboard() {
   const diasBase = ehMesAtual ? agora.getDate() : new Date(anoC, mesC, 0).getDate();
   const mediaDia = Math.round(atual.variaveis_cents / Math.max(diasBase, 1));
   const varSaldo = ant ? variacao(atual.saldo_cents, ant.saldo_cents) : null;
+  // Mês sem nenhum lançamento: não é economia nem falta. Olha os TRÊS valores,
+  // não `saldo_cents === 0`: entradas iguais às despesas ainda é um mês com movimento.
+  const zerado = atual.entradas_cents === 0 && atual.fixas_cents === 0 && atual.variaveis_cents === 0;
   // "MAR — AGO": diz de quando a quando o gráfico fala, sem ocupar um eixo.
   const periodoFluxo = meses.length > 1 ? `${mesCurto(meses[0].competencia)} — ${mesCurto(atual.competencia)}` : "";
 
@@ -237,9 +242,9 @@ export default function Dashboard() {
 
       <div className="visao-topo surgir">
         <div className="visao-hero">
-          <div className="eyebrow">{atual.saldo_cents >= 0 ? "Economia mensal" : "Faltando no mês"}</div>
+          <div className="eyebrow">{zerado ? "Saldo do mês" : atual.saldo_cents >= 0 ? "Economia mensal" : "Faltando no mês"}</div>
           <div className="hero-linha">
-            <span className="hero-valor num" style={{ color: atual.saldo_cents >= 0 ? "var(--positive)" : "var(--negative)" }}>
+            <span className="hero-valor num" style={{ color: zerado ? "var(--content)" : atual.saldo_cents >= 0 ? "var(--positive)" : "var(--negative)" }}>
               <ValorHero cents={atual.saldo_cents} />
             </span>
             {varSaldo != null && (
@@ -248,13 +253,17 @@ export default function Dashboard() {
               </span>
             )}
           </div>
-          <p className="leitura">
-            Você recebeu <b className="num">{brl(atual.entradas_cents)}</b>
-            {atual.entradas_cents > 0 && <> e comprometeu <b>{Math.round((despesas(atual) / atual.entradas_cents) * 100)}%</b> disso</>}
-            {" "}com contas fixas e gastos variáveis.{" "}
-            {atual.saldo_cents >= 0 ? "No ritmo atual, fecha o mês com economia." : "No ritmo atual, o mês fecha no vermelho."}
-          </p>
-          <FioDoMes entradas={atual.entradas_cents} fixas={atual.fixas_cents} variaveis={atual.variaveis_cents} />
+          {zerado ? (
+            <p className="leitura">Nenhuma entrada nem gasto registrado neste mês. Quando houver lançamentos, o resumo aparece aqui.</p>
+          ) : (
+            <p className="leitura">
+              Você recebeu <b className="num">{brl(atual.entradas_cents)}</b>
+              {atual.entradas_cents > 0 && <> e comprometeu <b>{Math.round((despesas(atual) / atual.entradas_cents) * 100)}%</b> disso</>}
+              {" "}com contas fixas e gastos variáveis.{" "}
+              {atual.saldo_cents >= 0 ? "No ritmo atual, fecha o mês com economia." : "No ritmo atual, o mês fecha no vermelho."}
+            </p>
+          )}
+          {!zerado && <FioDoMes entradas={atual.entradas_cents} fixas={atual.fixas_cents} variaveis={atual.variaveis_cents} />}
         </div>
 
         <div className="visao-divisor" />

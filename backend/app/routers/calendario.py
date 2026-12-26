@@ -3,7 +3,8 @@
 Duas superfícies:
 - `/api/calendario/*`  — autenticado; consulta/regenera o token e devolve a URL de assinatura.
 - `/calendar/{token}.ics` — público (capability URL); o token secreto é a única credencial.
-  A URL expõe os dados financeiros e deve ser tratada como senha.
+  A URL expõe os dados financeiros e deve ser tratada como senha. Teto de 10
+  requisições por minuto por IP (os 404 de token errado também contam).
 """
 
 import secrets
@@ -12,6 +13,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 
+from ..auth import limiter
 from ..db import get_db
 from ..ics import gerar_feed
 
@@ -63,7 +65,8 @@ def regenerar(request: Request, db: sqlite3.Connection = Depends(get_db, scope="
 
 
 @feed_router.get("/calendar/{token}.ics")
-def feed(token: str, db: sqlite3.Connection = Depends(get_db, scope="function")):
+@limiter.limit("10/minute")
+def feed(request: Request, token: str, db: sqlite3.Connection = Depends(get_db, scope="function")):
     atual = _get_token(db)
     # compare_digest sobre bytes: com str, um token não-ASCII na URL viraria 500.
     if not atual or not secrets.compare_digest(token.encode(), atual.encode()):

@@ -9,7 +9,7 @@ import time
 import jwt
 import pyotp
 
-from app import auth
+from app import auth, segredos
 from app.db import connect
 
 from .conftest import SENHA
@@ -84,7 +84,7 @@ def test_access_sem_claim_de_versao_e_recusado_e_o_refresh_resolve(cliente):
     devolve um access novo — a atualização não desloga ninguém."""
     _, refresh = _login(cliente)
     antigo = jwt.encode({"sub": "dono", "type": "access", "exp": int(time.time()) + 600},
-                        auth.SECRET_KEY, algorithm="HS256")
+                        segredos.secret_key(), algorithm="HS256")
     assert _get(cliente, antigo).status_code == 401
     novo = _refresh(cliente, refresh).json()["token"]
     assert _get(cliente, novo).status_code == 200
@@ -152,7 +152,7 @@ def test_desativar_o_2fa_derruba_as_outras_sessoes_e_reemite_a_atual(cliente):
     assert cliente.get("/api/auth/mfa", headers=H).status_code == 200
 
     r = cliente.post("/api/auth/mfa/desativar",
-                     json={"codigo": pyotp.TOTP(secret).at(time.time() + 30)},
+                     json={"codigo": pyotp.TOTP(secret).at(time.time() + 30), "senha": SENHA},
                      headers=_com_sessao(access, refresh))
     assert r.status_code == 200, r.text
     corpo = r.json()
@@ -175,7 +175,7 @@ def test_access_roubado_sem_o_refresh_da_sessao_nao_ganha_sessao_nova(cliente):
 
     # NATIVO forjado (Origin capacitor://localhost), mas sem X-Refresh-Token.
     r = cliente.post("/api/auth/mfa/desativar",
-                     json={"codigo": pyotp.TOTP(secret).at(time.time() + 30)},
+                     json={"codigo": pyotp.TOTP(secret).at(time.time() + 30), "senha": SENHA},
                      headers={"Authorization": f"Bearer {access}", **NATIVO})
     assert r.status_code == 200, r.text
     assert r.json() == {"ativo": False, "sessoes_encerradas": True}
@@ -190,10 +190,10 @@ def test_refresh_forjado_ou_de_sessao_revogada_nao_vale_como_prova(cliente):
     secret, _ = _ativar(cliente, {"Authorization": f"Bearer {access}"})
     # Refresh assinado com a chave certa, mas de um jti que nunca existiu.
     forjado = jwt.encode({"sub": "dono", "type": "refresh", "ver": 0, "jti": "x" * 32,
-                          "exp": int(time.time()) + 600}, auth.SECRET_KEY, algorithm="HS256")
+                          "exp": int(time.time()) + 600}, segredos.secret_key(), algorithm="HS256")
 
     r = cliente.post("/api/auth/mfa/desativar",
-                     json={"codigo": pyotp.TOTP(secret).at(time.time() + 30)},
+                     json={"codigo": pyotp.TOTP(secret).at(time.time() + 30), "senha": SENHA},
                      headers=_com_sessao(access, forjado))
     assert r.status_code == 200, r.text
     assert "token" not in r.json()
@@ -208,7 +208,7 @@ def test_codigo_totp_repetido_em_desativar_e_recusado(cliente):
     r = cliente.post("/api/auth/login", json={"senha": SENHA, "codigo_totp": codigo}, headers=NATIVO)
     assert r.status_code == 200, r.text
 
-    r = cliente.post("/api/auth/mfa/desativar", json={"codigo": codigo},
+    r = cliente.post("/api/auth/mfa/desativar", json={"codigo": codigo, "senha": SENHA},
                      headers=_com_sessao(access, refresh))
     assert r.status_code == 400
     assert cliente.get("/api/auth/mfa", headers={"Authorization": f"Bearer {access}"}).json()["ativo"] is True
@@ -222,7 +222,7 @@ def test_sexta_tentativa_de_desativar_no_minuto_e_429(cliente):
     auth.limiter.reset()
     auth.limiter.enabled = True
     try:
-        codigos = [cliente.post("/api/auth/mfa/desativar", json={"codigo": "000000"}, headers=H).status_code
+        codigos = [cliente.post("/api/auth/mfa/desativar", json={"codigo": "000000", "senha": SENHA}, headers=H).status_code
                    for _ in range(6)]
     finally:
         auth.limiter.reset()
@@ -239,7 +239,7 @@ def test_reemissao_na_web_usa_so_o_cookie_httponly(cliente):
     antigo = cliente.cookies.get(auth.COOKIE_NOME)
 
     r = cliente.post("/api/auth/mfa/desativar",
-                     json={"codigo": pyotp.TOTP(secret).at(time.time() + 30)}, headers=H)
+                     json={"codigo": pyotp.TOTP(secret).at(time.time() + 30), "senha": SENHA}, headers=H)
     assert r.status_code == 200, r.text
     assert "refresh_token" not in r.json()
     assert "httponly" in r.headers["set-cookie"].lower()
@@ -258,7 +258,7 @@ def test_na_web_sem_o_cookie_da_sessao_nao_ha_reemissao(cliente):
     cliente.cookies.clear()  # atacante com o access, sem o cookie httpOnly
 
     r = cliente.post("/api/auth/mfa/desativar",
-                     json={"codigo": pyotp.TOTP(secret).at(time.time() + 30)}, headers=H)
+                     json={"codigo": pyotp.TOTP(secret).at(time.time() + 30), "senha": SENHA}, headers=H)
     assert r.status_code == 200, r.text
     assert r.json() == {"ativo": False, "sessoes_encerradas": True}
     assert auth.COOKIE_NOME not in cliente.cookies
@@ -271,5 +271,5 @@ def test_access_sem_exp_e_recusado(cliente):
     db = connect()
     ver = auth._refresh_version(db)
     db.close()
-    eterno = jwt.encode({"sub": "dono", "type": "access", "ver": ver}, auth.SECRET_KEY, algorithm="HS256")
+    eterno = jwt.encode({"sub": "dono", "type": "access", "ver": ver}, segredos.secret_key(), algorithm="HS256")
     assert _get(cliente, eterno).status_code == 401

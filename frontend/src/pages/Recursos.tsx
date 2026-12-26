@@ -197,6 +197,8 @@ export default function Recursos() {
     } finally {
       setCarregando(false);
     }
+    // `versao` (de useAtualizacao) só serve de gatilho para recarregar; o corpo não a lê.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [verArquivadas, versao]);
 
   useEffect(() => { carregar(); }, [carregar]);

@@ -1,7 +1,7 @@
 """Boot do backend embutido no app desktop (`python -m app.desktop`, do código-fonte).
 
 Exercita o contrato com a casca Rust: segredos numa linha JSON no stdin, bind só em
-127.0.0.1, `/api/health` pronto (e a prova HMAC do nonce), 401 sem o token local e 200
+127.0.0.1, `/api/health` pronto (e a prova HMAC de `{porta}:{nonce}`), 401 sem o token local e 200
 com ele, EOF no stdin encerrando o processo, segredos fora da saída e do app-data, e a
 cópia do banco antes de migração pendente (guarda 5).
 O executável congelado (PyInstaller) passa pelo mesmo smoke na CI (release.yml).
@@ -130,9 +130,9 @@ def _ip_fora_do_loopback() -> str | None:
     return validos[0] if validos else None
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def no_ar(tmp_path_factory):
-    """Um sidecar com app-data vazio, de pé para os testes do caminho feliz."""
+    """Um sidecar com app-data vazio por teste (dois testes encerram o processo pelo stdin)."""
     data = tmp_path_factory.mktemp("desktop-boot") / "app-data"
     segredos = _segredos()
     s = Sidecar(data, _linha(segredos))
@@ -164,7 +164,9 @@ def test_health_prova_o_token_sem_entrega_lo(no_ar):
     nonce = secrets.token_hex(16)
     status, _, corpo = pedir(no_ar.porta, "GET", "/api/health", {"X-FinControl-Nonce": nonce})
     assert status == 200
-    esperado = hmac.new(no_ar.segredos["token"].encode(), nonce.encode(), hashlib.sha256).hexdigest()
+    esperado = hmac.new(
+        no_ar.segredos["token"].encode(), f"{no_ar.porta}:{nonce}".encode(), hashlib.sha256
+    ).hexdigest()
     assert json.loads(corpo) == {"ok": True, "prova": esperado}
     assert no_ar.segredos["token"].encode() not in corpo
 
@@ -228,6 +230,36 @@ def test_stdin_invalido_sai_com_erro_rapido(tmp_path, linha):
         assert not (tmp_path / "app-data" / "fincontrol.db").exists()  # nem chegou ao app
     finally:
         s.encerrar()
+
+
+def test_porta_ocupada_sai_com_codigo_4(tmp_path):
+    segredos = _segredos()
+    # O `listen()` é o que faz o 2º bind falhar com EADDRINUSE em macOS/Linux.
+    with socket.socket() as ocupante:
+        ocupante.bind(("127.0.0.1", 0))
+        ocupante.listen()
+        porta = ocupante.getsockname()[1]
+        s = Sidecar(tmp_path / "app-data", _linha(segredos), porta=porta)
+        try:
+            inicio = time.monotonic()
+            s.proc.wait(timeout=15)
+            assert time.monotonic() - inicio < 15
+            assert s.proc.returncode == 4
+            saida = s.texto_saida()
+            assert "fincontrol-backend:" in saida
+            assert "indisponível" in saida
+            for v in segredos.values():
+                assert v not in saida
+            assert not (tmp_path / "app-data" / "fincontrol.db").exists()  # bind antes do banco
+        finally:
+            s.encerrar()
+
+
+def test_segundo_bind_na_porta_do_sidecar_falha(no_ar):
+    with socket.socket() as outro:
+        outro.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        with pytest.raises(OSError):
+            outro.bind(("127.0.0.1", no_ar.porta))
 
 
 def _banco_antigo(db_path: Path, aplicar: int) -> None:

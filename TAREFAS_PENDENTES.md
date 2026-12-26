@@ -148,8 +148,9 @@ antes da 5, H6 na 6.
     rate limit;
   - [x] segredos fora do `os.environ` depois do import do app (`cripto.py` lê a
     chave Fernet uma vez);
-  - [x] prontidão por nonce/HMAC: `/api/health` devolve `HMAC-SHA256(token, nonce)`
-    e a casca (`sidecar.rs`) confere a prova sem mandar o token;
+  - [x] prontidão por nonce/HMAC: `/api/health` devolve a prova e a casca
+    (`sidecar.rs`) a confere sem mandar o token (hoje `HMAC-SHA256(token, "{porta}:{nonce}")`;
+    a forma inicial, só do nonce, foi substituída na fase 6);
   - [x] smoke da CI e `test_desktop_boot` com token (200), sem token (401) e prova;
   - [x] app-data, logs e credenciais `backend_*` dos smokes das etapas 2 e 3a apagados no PC
     (`%APPDATA%`/`%LOCALAPPDATA%\com.rafaelbrauner.fincontrol`, `cmdkey /delete`).
@@ -257,8 +258,8 @@ S9, Q2 antes de S11a.
 
 # TAREFAS — onda de correções 2026-12 (verificação completa de prontidão nativa)
 
-Run NEXUS (perfil `patch`/`feature` por PR; revisores novos; nenhum PR mesclado). Detalhes e decisões em
-`docs/runs/onda-1-2026-12/DECISIONS.md`. Ordem de merge (feita até o #94; ficam o #98 e os drafts): **#87** (react-router; zera o
+Run NEXUS (perfil `patch`/`feature` por PR; revisores novos). Detalhes e decisões em
+`docs/runs/onda-1-2026-12/DECISIONS.md`. Ordem de merge (feita até o #94; o #98 também foi mesclado e ficam só os drafts #97, #96 e #92): **#87** (react-router; zera o
 `npm audit`) → #91 (CI) → #88 → #95 (regerar o `package-lock.json` depois do #87, em vez de resolver à mão) → #89 → #93/#90 → #94 →
 #97, #96 e #92 só depois de fechar os MÉDIOs / validar (draft).
 
@@ -270,22 +271,50 @@ Run NEXUS (perfil `patch`/`feature` por PR; revisores novos; nenhum PR mesclado)
 - [x] **#93** (mesclado, 2792b5c) `fix(auth)` access token revogável + passkey com UV.
 - [x] **#90** (mesclado, f63e06d) `fix(seguranca)` limites de IA, OFX com defusedxml, `foreign_key_check`, backup offsite.
 - [x] **#94** (mesclado, ce67448) `fix(tauri)` Job Object obrigatório (decisão em aberto).
-- [ ] **#97** (draft) `feat(backend)` backup em zip: exportar, analisar, aplicar (S4a; sem UI). 3 revisões appsec; 2 MÉDIOs abertos (ver MELHORIAS).
-- [ ] **#96** (draft) Android S3a parcial — **NOT_TESTED**, não compila neste host.
-- [ ] **#92** (draft) CSP estrita do Tauri — **NOT_TESTED** com o app aberto.
+- [x] **#98** (mesclado, 19fa490) `docs` registra a onda de correções 2026-12 (PRs #87–#97).
+- [ ] **#97** (draft, fora da `main`; branch `origin/nx/backend-backup-zip`) `feat(backend)` backup em zip: exportar, analisar, aplicar (S4a; sem UI). 4 rodadas appsec: sem ALTO aberto; resta importar uma cópia real e os pré-requisitos da UI (ver MELHORIAS).
+- [ ] **#96** (draft, fora da `main`; branch `origin/nx/android-s3a-estatico`) Android S3a parcial — **NOT_TESTED**, não compila neste host; segue sem validação em aparelho.
+- [ ] **#92** (draft, fora da `main`; branch `origin/nx/tauri-csp-estrita`) CSP estrita do Tauri — **NOT_TESTED** com o app aberto; segue sem validação em aparelho.
 - [ ] **H7** (humano) marcar `Testes` como check obrigatório na `main`; secrets `RELEASES_PAT` e `VITE_API_BASE`;
   certificados (Authenticode, Developer ID) e keystore Android de release; decisões de `DECISIONS.md`.
 
 # TAREFAS — onda 3 (respostas do dono ao arquivo de pendências, 2026-12-01)
 
-Cada PR abaixo foi aberto por um implementador, revisado por revisor novo (appsec nos de auth/CORS/backup) e tem os 4 checks obrigatórios verdes. **Nenhum foi mesclado**: o dono autorizou só a lista da onda 1; estes aguardam "pode mesclar o #N". Ordem sugerida: #100 → #102 → #101 → #99 → #104 → #103 (só depois dos builds novos do iOS e do APK `nuvem`).
+Cada PR abaixo foi aberto por um implementador, revisado por revisor novo (appsec nos de auth/CORS/backup) e tem os 4 checks obrigatórios verdes. Mesclados na `main` (2026-12-01). Ordem de publicação: #100 → #102 → #101 → #99 → #104 → #103 (só depois dos builds novos do iOS e do APK `nuvem`).
 
-- [ ] **#99** `feat(front)` aviso antes de "Sair" com fila pendente (+ sessão vencida preserva a fila).
-- [ ] **#100** `ci` semgrep pinado (a SAST antiga não rodava), `cargo-audit`, locks com hash.
-- [ ] **#101** `fix` `comAuth` renova em rotas webauthn; 429 em português com `Retry-After`.
-- [ ] **#102** `fix(db)` `foreign_key_check` por tabela e mensagem legível no boot.
-- [ ] **#103** `fix(seguranca)` claims do refresh, CORS sem credenciais para apps, tetos do importador, `nosemgrep`. Ordem de publicação: apps primeiro, VPS depois.
-- [ ] **#104** `fix(auth)` reemissão de sessão no aparelho atual ao trocar/desativar o 2FA (só com o refresh da sessão).
-- [ ] **#97** (draft) backup em zip, 4 rodadas appsec: sem ALTO aberto; resta importar uma cópia real e os pré-requisitos da UI (ver MELHORIAS).
-- [ ] **#96** (draft) Android S3a parcial e **#92** (draft) CSP estrita: seguem sem validação em aparelho.
+- [x] **#99** (mesclado, e800ac2) `feat(front)` aviso antes de "Sair" com fila pendente (+ sessão vencida preserva a fila).
+- [x] **#100** (mesclado, bc8a3ca) `ci` semgrep pinado (a SAST antiga não rodava), `cargo-audit`, locks com hash.
+- [x] **#101** (mesclado, 63534b1) `fix` `comAuth` renova em rotas webauthn; 429 em português com `Retry-After`.
+- [x] **#102** (mesclado, 46967c6) `fix(db)` `foreign_key_check` por tabela e mensagem legível no boot.
+- [x] **#103** (mesclado, 9991d4e) `fix(seguranca)` claims do refresh, CORS sem credenciais para apps, tetos do importador, `nosemgrep`. Ordem de publicação: apps primeiro, VPS depois.
+- [x] **#104** (mesclado, f91d2db) `fix(auth)` reemissão de sessão no aparelho atual ao trocar/desativar o 2FA (só com o refresh da sessão).
 - [ ] Fora desta onda por exigir ambiente: biometria no cofre (Android Keystore com autenticação; Mac/Windows precisam de código nativo), `file_paths.xml` e `minifyEnabled` do Android (precisam de SDK), S3a restante, S3b, UI do backup (Open Design), sync (canal C), release (RELEASES_PAT, VITE_API_BASE).
+
+# TAREFAS — fase 3 (bugs conhecidos do cliente)
+
+- [ ] **BUG-02 backend** `backend/app/main.py` constrói o `CORSMiddleware` sem `expose_headers=["Retry-After"]`; sem isso o `Retry-After` do 429 não é legível cross-origin em apps nativos (Capacitor) e no modo local, e o cliente usa o padrão de 60 s (`esperaDoRetryAfter`). Corrigir no backend e cobrir com teste de CORS (`backend/tests/test_cors_nativo.py` é o molde).
+
+# TAREFAS — fase 4 (refatoração do backend)
+
+- [ ] **IA-VERSAO** endurecer `POST /api/ia/categorizar-lote`, `POST /api/ia/estrategia-meta/{meta_id}` e `POST /api/ia/orientacao-compromisso/{compromisso_id}` (atualizam linha versionada sem `If-Match`; `ia.py:275-297,307-333,553-569`) e `POST /api/lote` (versão por item no corpo) para conferirem a versão; ao fazê-lo, remover as exceções `ia_adiado`/`lote_versao_no_corpo` de `backend/tests/test_if_match_rotas.py` e registrar as rotas no `REGISTRO`.
+- [ ] **IF-MATCH-428** tornar o header `If-Match` obrigatório (428 quando ausente), tela a tela; hoje é opcional por contrato (`backend/tests/test_concorrencia.py::test_sem_cabecalho_continua_passando`).
+- [ ] **FASE2-ACHADOS** seguem no backlog da fase 2: analisar sem `MAX_LINHAS`, `DTSTAMP`, OFX.
+- [ ] **ROTAS-COLECAO** a varredura de `test_if_match_rotas.py` só classifica POST com parâmetro de caminho; um POST de coleção que atualize linha versionada (como `lote` e `categorizar-lote`) precisa ser listado à mão em `EXCECOES` ou ganhar `If-Match`.
+
+# TAREFAS — fase 6 (cadeia de deploy, release e sidecar)
+
+- [ ] **NPM-MIN-RELEASE-AGE** o `min-release-age=7` de `frontend/.npmrc` é ignorado pelo npm 10 da CI (Node 22); lá só o lockfile segura a cadeia. Fora do escopo da fase 6; resolver subindo o npm da CI (≥ 11.10) ou aceitando que a chave só vale no ambiente do dono.
+- [ ] **DEPENDABOT-PIP-LOCKS** um PR do Dependabot em pip só atualiza `backend/requirements*.txt`; é preciso regenerar `requirements.lock` e `requirements-dev.lock` com `uv pip compile --universal --python-version 3.12 --generate-hashes` (o passo "Locks em dia" de `testes.yml` reprova o PR até lá).
+- [ ] **ACTIONLINT-WHEELS-ANDROID** exceção conhecida de lint: `actionlint` acusa `.github/workflows/wheels-android.yml:93` SC2035 (info). Achado pré-existente (vermelho em HEAD) e fora do escopo da fase 6; por isso a bateria da fase roda `actionlint` só em `release.yml`, `testes.yml` e `security.yml`.
+- [ ] **SEC-12-VALIDACAO-HUMANA** (humano) o handshake `{porta}:{nonce}` e o bind exclusivo no Windows só se provam numa tag: empurrar uma pré-release `vX.Y.Z-rc.N` e conferir o job `build` (windows-latest). O APK `local` precisa ser regerado (`bash frontend/scripts/apk-local.sh debug`), instalado e aberto: o estado deve chegar a `pronto`. Desktop e APK `local` saem juntos.
+
+# TAREFAS — fase 3 (gap-closure da trava entre abas)
+
+- [ ] **BUG-02 teste do guarda `RESULTADO_OUTRA_ABA`**: falta teste em `frontend/src/api.test.ts` que prove que `sincronizar()` não chama `agendarRetry` quando outra aba segura a trava e há um timer de 429 pendente (mutar `r !== RESULTADO_OUTRA_ABA` não derruba nenhum teste hoje; efeito pequeno, só entre o prazo do Retry-After e o disparo do timer).
+
+# Dívida aceita — fase 6 (verificação humana)
+
+- [ ] APK `local` num aparelho: backend embutido chega a `pronto` (RuntimeBackend.kt sem teste automatizado).
+- [ ] Primeiro deploy na VPS: instalar `age` e pôr `FINCONTROL_BACKUP_PUBKEY` (sem aspas) em `backend/.env`; o preflight bloqueia deploys até lá.
+- [ ] Dependabot: após o merge na main, conferir os 4 ecossistemas em Insights > Dependency graph > Dependabot.
+- [ ] Criar o secret `RELEASES_PAT` (contents:write só em `fincontrol-releases`) antes da próxima release; o job `release` falhou por falta dele no rc.1.

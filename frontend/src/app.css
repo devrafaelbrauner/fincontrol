@@ -1156,5 +1156,9 @@ tfoot td {
 .offline-conflitos ul { list-style: none; margin: 0.4rem 0 0; padding: 0; display: flex; flex-direction: column; gap: 0.4rem; }
 .offline-conflitos li { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; color: var(--content); }
 .offline-conflitos li > span { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.offline-erro { display: block; margin-top: 4px; font-size: 0.78rem; line-height: 1.4; font-weight: 400; color: var(--content-2); }
+.offline-recusadas ul { max-height: 40vh; overflow-y: auto; }
+.offline-recusadas .offline-confirma { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+@media (pointer: coarse) { .offline-barra .btn { min-height: 44px; } }
 
 } /* fim @layer components */
