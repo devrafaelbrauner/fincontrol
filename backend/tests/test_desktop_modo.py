@@ -194,6 +194,7 @@ def test_modo_desktop_sem_segredos_nao_sobe(tmp_path, chave, valor):
     ("POST", "/api/calendario/regenerar"),
     ("GET", "/api/lembretes"),
     ("POST", "/api/lembretes"),
+    ("GET", "/api/vencimentos"),
     ("GET", "/calendar/qualquer.ics"),
     ("GET", "/docs"),
     ("GET", "/redoc"),

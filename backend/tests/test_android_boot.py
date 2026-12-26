@@ -426,6 +426,7 @@ def test_rota_comum_responde_com_a_sessao(com_conta):
     ("POST", "/api/calendario/regenerar"),
     ("GET", "/api/lembretes"),
     ("POST", "/api/lembretes"),
+    ("GET", "/api/vencimentos"),
     ("GET", "/calendar/qualquer.ics"),
     ("GET", "/docs"),
     ("GET", "/openapi.json"),
