@@ -76,7 +76,7 @@ v1 "Endurecimento" concluído em 2026-12-23: 6 fases, 29 planos, 29/29 requisito
 
 - **Compatibilidade**: manter os quatro caminhos de execução do backend (VPS, desktop sidecar, Android embutido, Capacitor remoto) funcionando — correções não podem quebrar um modo que a CI não cobre
 - **Dados**: sem perda de dados nem migração destrutiva; migrations só aditivas e testadas com cópia de banco real/descartável
-- **Escopo**: sem features novas; mudanças de comportamento só quando corrigem um item do CONCERNS.md/MELHORIAS.md
+- **Escopo**: o marco v1 (sem features novas) terminou. O marco atual é o painel de vida pessoal, conforme `docs/superpowers/specs/2026-12-25-painel-de-vida-design.md`
 - **Idioma**: UI e domínio em pt-BR
 - **Segurança de release**: assinatura de código (Developer ID/Authenticode) está fora do marco; qualquer tag pública depende de fechar os itens de release listados
 
