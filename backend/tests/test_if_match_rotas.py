@@ -124,6 +124,8 @@ REGISTRO = {
     ("DELETE", "/api/compromissos/{compromisso_id}"): "compromissos",
     ("PUT", "/api/orcamentos/{categoria_id}"): "orcamentos",
     ("DELETE", "/api/orcamentos/{categoria_id}"): "orcamentos",
+    ("PATCH", "/api/lembretes/{lembrete_id}"): "lembretes",
+    ("DELETE", "/api/lembretes/{lembrete_id}"): "lembretes",
 }
 
 # `metas_aportes` é versionada, mas só existe o POST de criação (não há rota de
@@ -245,8 +247,8 @@ def test_o_app_real_esta_totalmente_classificado():
     assert verificar(rotas_efetivas(), REGISTRO, EXCECOES, TABELAS_VERSIONADAS, SEM_ROTA_MUTAVEL) == []
 
 
-def test_o_registro_tem_as_26_rotas_esperadas():
-    assert len(REGISTRO) == 26
+def test_o_registro_tem_as_28_rotas_esperadas():
+    assert len(REGISTRO) == 28
 
 
 # ---------- controles negativos: o verificador acusa o que deve acusar ----------
