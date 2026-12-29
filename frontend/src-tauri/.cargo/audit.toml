@@ -18,4 +18,10 @@ ignore = [
     "RUSTSEC-2026-0429",
     "RUSTSEC-2026-0545",
     "RUSTSEC-2026-0548",
+    # zbus 4.4.0 (sem correção na linha 4.x): só está no Cargo.lock por causa da feature
+    # opcional `secret-service?/crypto-rust` do keyring 3, que não usamos (o cofre no Linux é
+    # o dbus-secret-service); nenhum target a compila (`cargo tree --target all -i zbus@4.4.0`
+    # sai vazio). A exceção vale pelo ID: o zbus 5 usado pelos plugins do Tauri tem de ficar
+    # em >= 5.19.1. Sai quando o keyring deixar de trazer o zbus 4.
+    "RUSTSEC-2026-0724",
 ]
