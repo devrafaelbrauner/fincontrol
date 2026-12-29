@@ -7,7 +7,10 @@
   - nome próprio na gaveta (o rótulo da activity é o que o launcher mostra);
   - FileProvider: o do main, substituído inteiro, com o `res/xml/file_paths.xml` deste sabor
     (só `uploads/` e `exportacoes/` da pasta de dados). É por ele que a casca entrega um anexo
-    ao app padrão (`abrirAnexo` do BackendLocalPlugin), com leitura só para aquela abertura.
+    ao app padrão (`abrirAnexo` do BackendLocalPlugin), com leitura só para aquela abertura;
+  - dataExtractionRules (API 31+) e fullBackupContent (API ≤ 30): o cofre e a pasta de dados
+    (banco, anexos) ficam fora da cópia na nuvem e da transferência entre aparelhos. O cofre
+    depende de uma chave do AndroidKeyStore que não sai do aparelho; o app novo abre vazio.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
@@ -16,6 +19,8 @@
         android:name=".FinControlApp"
         android:label="@string/nome_sabor_local"
         android:networkSecurityConfig="@xml/network_security_config"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         tools:replace="android:label">
 
         <activity

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Sabor `local`, Android 12+ (API 31+): o que o sistema NÃO leva do aparelho para outro, nem na
+  cópia na nuvem nem na transferência entre aparelhos.
+
+  - sharedpref/fincontrol_cofre.xml: o cofre do CofreBackend. Os segredos dele estão cifrados com
+    uma chave do AndroidKeyStore, que não sai do aparelho: no aparelho novo o cofre chegaria sem
+    a chave, e o app ficaria em `falhou` para sempre;
+  - file/fincontrol/: o banco, os anexos (uploads/) e as cópias de backups/. Sem o cofre, o banco
+    não abre (os campos cifrados dependem dos segredos dele).
+
+  O app novo abre vazio ("sem dados"), como numa instalação nova. A saída para levar os dados é
+  a exportação (programa android-local, S4). Os mesmos caminhos valem em backup_rules.xml (API ≤ 30).
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="fincontrol_cofre.xml" />
+        <exclude domain="file" path="fincontrol/" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="fincontrol_cofre.xml" />
+        <exclude domain="file" path="fincontrol/" />
+    </device-transfer>
+</data-extraction-rules>

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { EstadoBackend } from "../backendLocal";
+import { textoDaFalha, type EstadoBackend } from "../backendLocal";
 import { isAndroidLocal } from "../plataforma";
 import Logo from "./Logo";
 
@@ -60,7 +60,7 @@ export default function TelaBackend({ estado, aoTentarDeNovo, aoAbrirPasta }: Pr
             <div role="alert" className="campo" style={{ gap: "0.35rem" }}>
               <h2 className="tela-backend-titulo">Não foi possível iniciar o FinControl.</h2>
               <p className="sub">Seus dados não foram alterados.</p>
-              <p className="tela-backend-motivo">{estado.motivo}</p>
+              <p className="tela-backend-motivo">{textoDaFalha(estado)}</p>
             </div>
           ) : (
             <div role="status" className="tela-backend-status">

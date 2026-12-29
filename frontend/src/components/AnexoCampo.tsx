@@ -28,14 +28,24 @@ export default function AnexoCampo({ anexoId, onChange }: Props) {
     }
   }
 
+  /** Abre o anexo no app padrão; se não der (ex.: aparelho sem leitor de PDF), avisa aqui. */
+  async function abrir(id: number) {
+    setErro(null);
+    try {
+      await abrirAnexo(id);
+    } catch (err) {
+      setErro((err as Error).message);
+    }
+  }
+
   return (
     <span className="anexo-campo">
       {anexoId ? (
         <>
-          <button type="button" className="anexo-link" onClick={() => abrirAnexo(anexoId)}>
+          <button type="button" className="anexo-link" onClick={() => abrir(anexoId)}>
             📎 ver anexo
           </button>
-          <button type="button" className="anexo-remover" onClick={() => onChange(null)} title="Remover anexo" aria-label="Remover anexo">
+          <button type="button" className="anexo-remover" onClick={() => { setErro(null); onChange(null); }} title="Remover anexo" aria-label="Remover anexo">
             <IcFechar width={15} height={15} />
           </button>
         </>

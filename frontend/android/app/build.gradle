@@ -166,8 +166,9 @@ def copiarBackend = tasks.register("copiarBackendLocal", Sync) {
 
 // As wheels de wheels/ entram no APK pelo `--find-links` do pip, e o lock não tem --hash:
 // conferir o SHA256SUMS aqui vale para todo build do `local`, não só pelo apk-local.sh. Hash
-// diferente, arquivo listado e ausente ou .whl fora da lista (o pip o acharia) = build
-// vermelho antes do pip. Sem outputs declarados: roda sempre (são poucos MB).
+// diferente, arquivo listado e ausente, .whl fora da lista ou sdist (.tar.gz/.zip) em qualquer
+// caso (o pip o acharia) = build vermelho antes do pip. Sem outputs declarados: roda sempre
+// (são poucos MB).
 def conferirWheels = tasks.register("conferirWheelsLocal") {
     def pasta = file("wheels")
     doLast {
@@ -206,6 +207,11 @@ def conferirWheels = tasks.register("conferirWheelsLocal") {
         }
         pasta.listFiles().findAll { it.name.endsWith(".whl") && !listadas.containsKey(it.name) }.each {
             problemas << "${it.name}: wheel fora do SHA256SUMS"
+        }
+        // sdist (.tar.gz/.zip): o `--find-links` também o acharia, e o pip o compilaria no build
+        // (rodaria o setup.py dele) fora do SHA256SUMS e do lock. Só wheel entra aqui.
+        pasta.listFiles().findAll { it.name.endsWith(".tar.gz") || it.name.endsWith(".zip") }.each {
+            problemas << "${it.name}: sdist não entra; só wheel (.whl) listada no SHA256SUMS"
         }
         if (problemas) {
             throw new GradleException(

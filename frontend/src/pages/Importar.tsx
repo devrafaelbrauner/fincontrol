@@ -284,7 +284,11 @@ function FluxoIA() {
               <span className="sub" style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem", minWidth: 0 }}>
                 <IcAnexo />
                 {i.anexoId ? (
-                  <button type="button" className="anexo-link" onClick={() => abrirAnexo(i.anexoId!)}>{i.nomeArquivo}</button>
+                  <button
+                    type="button"
+                    className="anexo-link"
+                    onClick={() => { abrirAnexo(i.anexoId!).catch((err: unknown) => mudar(i.key, { erro: (err as Error).message })); }}
+                  >{i.nomeArquivo}</button>
                 ) : (
                   <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{i.nomeArquivo}</span>
                 )}

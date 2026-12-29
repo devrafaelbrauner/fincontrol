@@ -1,17 +1,14 @@
 #!/usr/bin/env bash
 # Gera e instala o APK do sabor `local`: o backend Python roda DENTRO do app (Chaquopy) e o
 # WebView fala com ele em http://127.0.0.1:<porta sorteada a cada processo>.
-#
-# É o spike S0 do programa android-local (docs/runs/android-local/). Ainda não há tela do
-# modo local: o app abre o front de sempre, e a prova de vida do backend sai no logcat
-# (adb logcat -s FinControlLocal). Os irmãos:
+# Prova de vida do backend: adb logcat -s FinControlLocal. Os irmãos:
 #
 #   apk-teste.sh   → sabor nuvem, debug: backend do Mac na rede local ("FinControl teste").
 #   apk-release.sh → sabor nuvem, release: a VPS, o app de verdade ("FinControl").
 #   este           → sabor local, pacote .local ("FinControl local"), instala AO LADO dos dois.
 #
 # Uso: bash scripts/apk-local.sh [release|debug]
-#   release (padrão): só arm64-v8a, assinado com a chave de DEBUG (spike: nada vai ao usuário).
+#   release (padrão): só arm64-v8a, assinado com a chave de DEBUG (não é o APK de distribuição).
 #   debug: pacote .local.teste, WebView inspecionável no chrome://inspect.
 set -euo pipefail
 
@@ -67,7 +64,7 @@ fi
 # --- Build ------------------------------------------------------------------
 # Sem FINCONTROL_ANDROID_TESTE_LOCAL, de propósito: o allowMixedContent fica false. O
 # WebView alcança o 127.0.0.1 pela network_security_config do sabor, não por liberar
-# mixed content. Sem VITE_API_BASE: o front ainda não conhece o modo local (S1).
+# mixed content. Sem VITE_API_BASE: o front detecta o sabor `local` e fala com o backend do aparelho.
 echo "==> Web: build + cap sync android"
 env -u FINCONTROL_ANDROID_TESTE_LOCAL -u FINCONTROL_BUILD_LOCAL -u VITE_API_BASE npm run android
 
