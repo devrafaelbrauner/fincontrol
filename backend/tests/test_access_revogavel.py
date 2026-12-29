@@ -92,8 +92,8 @@ def test_access_sem_claim_de_versao_e_recusado_e_o_refresh_resolve(cliente):
 
 def _ativar(cliente, H):
     """Primeira ativação do 2FA; devolve o secret."""
-    secret = cliente.post("/api/auth/mfa/iniciar", json={}, headers=H).json()["secret"]
-    r = cliente.post("/api/auth/mfa/confirmar", json={"codigo": pyotp.TOTP(secret).now()}, headers=H)
+    secret = cliente.post("/api/auth/mfa/iniciar", json={"senha": SENHA}, headers=H).json()["secret"]
+    r = cliente.post("/api/auth/mfa/confirmar", json={"codigo": pyotp.TOTP(secret).now(), "senha": SENHA}, headers=H)
     assert r.status_code == 200, r.text
     return secret, r.json()
 

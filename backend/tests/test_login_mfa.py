@@ -60,11 +60,11 @@ def test_mfa_reenrolment_aceita_totp_atual(autenticado):
     assert r.json()["ativo"] is True
 
 
-def test_mfa_primeira_ativacao_nao_pede_fator(autenticado):
-    r = autenticado.post("/api/auth/mfa/iniciar", json={})
+def test_mfa_primeira_ativacao_pede_a_senha(autenticado):
+    r = autenticado.post("/api/auth/mfa/iniciar", json={"senha": SENHA})
     assert r.status_code == 200, r.text
     novo = pyotp.TOTP(r.json()["secret"])
-    r = autenticado.post("/api/auth/mfa/confirmar", json={"codigo": novo.now()})
+    r = autenticado.post("/api/auth/mfa/confirmar", json={"codigo": novo.now(), "senha": SENHA})
     assert r.status_code == 200, r.text
 
 

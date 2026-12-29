@@ -284,6 +284,13 @@ def _set_cookie(resp: Response, token: str, persistente: bool = True) -> None:
 JANELA_TOTP_SEGUNDOS = 95
 
 
+def _totp_confere(secret: str, codigo: str) -> bool:
+    """Confere o TOTP aceitando só 6 dígitos ASCII. O pyotp aplica NFKC antes de
+    comparar e `_totp_ja_usado` guarda o texto cru: sem este filtro, o mesmo código
+    em dígitos de largura total passaria de novo pelo anti-replay."""
+    return bool(re.fullmatch(r"[0-9]{6}", codigo)) and pyotp.TOTP(secret).verify(codigo, valid_window=1)
+
+
 def _totp_ja_usado(db: sqlite3.Connection, codigo: str) -> bool:
     """Anti-replay: um código TOTP interceptado não vale duas vezes na janela.
 
@@ -432,7 +439,7 @@ def login(request: Request, response: Response, body: LoginBody, db: sqlite3.Con
         if not body.codigo_totp:
             # Senha ok, falta o segundo fator: o frontend troca para a tela do código.
             raise HTTPException(401, "codigo_totp_necessario")
-        if not pyotp.TOTP(totp_secret).verify(body.codigo_totp, valid_window=1):
+        if not _totp_confere(totp_secret, body.codigo_totp):
             raise HTTPException(401, "Código incorreto — confira o app autenticador")
         if _totp_ja_usado(db, body.codigo_totp):
             raise HTTPException(401, "Código incorreto — confira o app autenticador")
@@ -596,16 +603,24 @@ def _ler_totp(db: sqlite3.Connection, pendente: bool = False) -> str | None:
 
 
 def _exigir_fator_vigente(db: sqlite3.Connection, senha: str | None, codigo_totp: str | None) -> None:
-    """Re-enrolment de 2FA exige o TOTP atual (ou a senha) se já houver secret.
+    """Ativar o 2FA exige a senha atual; trocar o autenticador, o TOTP vigente ou a senha.
 
-    Sem isto, uma sessão roubada troca o autenticador sem o código vigente.
+    Sem isto, uma sessão roubada liga o 2FA do atacante (e tranca o dono fora) ou
+    troca o autenticador sem o código vigente.
     """
     if not totp_segredo.existe(db):
-        return
+        senha_hash = config_get(db, "senha_hash")
+        if senha and senha_hash:
+            try:
+                ph.verify(senha_hash, senha)
+                return
+            except VerificationError:
+                pass
+        raise HTTPException(403, "Confirme com a senha atual para ativar o MFA")
     secret = _ler_totp(db)
     if codigo_totp and codigo_totp.strip():
         codigo = codigo_totp.strip()
-        if not pyotp.TOTP(secret).verify(codigo, valid_window=1):
+        if not _totp_confere(secret, codigo):
             raise HTTPException(403, "Confirme com o código atual do autenticador ou com a senha")
         if _totp_ja_usado(db, codigo):
             raise HTTPException(403, "Confirme com o código atual do autenticador ou com a senha")
@@ -679,7 +694,7 @@ def mfa_confirmar(request: Request, response: Response, body: CodigoBody,
     if not secret:
         raise HTTPException(400, "Nenhuma ativação de MFA em andamento")
     codigo = body.codigo.strip()
-    if not pyotp.TOTP(secret).verify(codigo, valid_window=1):
+    if not _totp_confere(secret, codigo):
         raise HTTPException(400, "Código incorreto — confira o app autenticador")
     if _totp_ja_usado(db, codigo):
         raise HTTPException(400, "Código incorreto — confira o app autenticador")
@@ -717,7 +732,7 @@ def mfa_desativar(request: Request, response: Response, body: CodigoBody,
         raise HTTPException(403, "Confirme com a senha atual para desativar o MFA")
     secret = _ler_totp(db)
     codigo = body.codigo.strip()
-    if not pyotp.TOTP(secret).verify(codigo, valid_window=1):
+    if not _totp_confere(secret, codigo):
         raise HTTPException(400, "Código incorreto")
     if _totp_ja_usado(db, codigo):  # o mesmo anti-replay do login
         raise HTTPException(400, "Código incorreto")

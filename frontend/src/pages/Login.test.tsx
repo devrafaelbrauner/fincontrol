@@ -8,6 +8,8 @@ const m = vi.hoisted(() => ({
   isBackendLocal: vi.fn(() => false),
   contaConfigurada: vi.fn(async (): Promise<boolean | null> => true),
   entrarComPasskey: vi.fn(async (): Promise<void> => {}),
+  cadastrarPasskey: vi.fn(async (): Promise<void> => {}),
+  api: vi.fn(),
 }));
 
 vi.mock("../plataforma", async (original) => ({
@@ -19,10 +21,12 @@ vi.mock("../api", () => ({
   contaConfigurada: m.contaConfigurada,
   login: async () => {},
   cadastrar: async () => {},
-  api: async (caminho: string) =>
-    caminho === "/auth/mfa/iniciar" ? { secret: "SEGREDO", otpauth_uri: "otpauth://totp/FinControl?secret=SEGREDO" } : {},
+  api: async (caminho: string, opcoes?: RequestInit) => {
+    m.api(caminho, opcoes);
+    return caminho === "/auth/mfa/iniciar" ? { secret: "SEGREDO", otpauth_uri: "otpauth://totp/FinControl?secret=SEGREDO" } : {};
+  },
 }));
-vi.mock("../passkeys", () => ({ entrarComPasskey: m.entrarComPasskey, cadastrarPasskey: async () => {} }));
+vi.mock("../passkeys", () => ({ entrarComPasskey: m.entrarComPasskey, cadastrarPasskey: m.cadastrarPasskey }));
 vi.mock("qrcode", () => ({ default: { toDataURL: async () => "data:image/png;base64," } }));
 
 // Mesma fixture de main.test.tsx (convenção do repo: fixtures inline por arquivo).
@@ -155,5 +159,31 @@ describe.each([
     expect(await screen.findByText(`Primeiro acesso: os dados ficam só ${onde}.`)).toBeTruthy();
     await criarConta();
     expect(screen.queryByRole("button", { name: "Cadastrar passkey neste aparelho" }) !== null).toBe(passkey);
+  });
+});
+
+describe("passkey logo após criar a conta", () => {
+  it("manda a senha recém-criada como prova", async () => {
+    emPlataforma("servidor");
+    m.contaConfigurada.mockResolvedValueOnce(false);
+    render(<Login />);
+    await criarConta();
+    fireEvent.click(screen.getByRole("button", { name: "Cadastrar passkey neste aparelho" }));
+    await waitFor(() => expect(m.cadastrarPasskey).toHaveBeenCalledWith("Este aparelho", { senha: "senha-forte-123!" }));
+  });
+});
+
+describe("MFA logo após criar a conta", () => {
+  it("manda a senha recém-criada em iniciar e confirmar", async () => {
+    emPlataforma("servidor");
+    capturarNavegacao();
+    m.contaConfigurada.mockResolvedValueOnce(false);
+    render(<Login />);
+    await criarConta();
+    expect(m.api).toHaveBeenCalledWith("/auth/mfa/iniciar", { method: "POST", body: JSON.stringify({ senha: "senha-forte-123!" }) });
+    fireEvent.change(screen.getByLabelText("Código do app autenticador"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ativar MFA e entrar" }));
+    await waitFor(() => expect(m.api).toHaveBeenCalledWith("/auth/mfa/confirmar",
+      { method: "POST", body: JSON.stringify({ codigo: "123456", senha: "senha-forte-123!" }) }));
   });
 });

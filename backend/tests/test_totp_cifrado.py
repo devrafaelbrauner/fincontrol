@@ -91,10 +91,10 @@ def _ativar_mfa_no_banco() -> pyotp.TOTP:
 
 
 def test_ativar_mfa_pela_api_grava_so_ciphertext(autenticado):
-    r = autenticado.post("/api/auth/mfa/iniciar", json={})
+    r = autenticado.post("/api/auth/mfa/iniciar", json={"senha": SENHA})
     assert r.status_code == 200, r.text
     segredo = r.json()["secret"]
-    r = autenticado.post("/api/auth/mfa/confirmar", json={"codigo": pyotp.TOTP(segredo).now()})
+    r = autenticado.post("/api/auth/mfa/confirmar", json={"codigo": pyotp.TOTP(segredo).now(), "senha": SENHA})
     assert r.status_code == 200, r.text
 
     db = connect()

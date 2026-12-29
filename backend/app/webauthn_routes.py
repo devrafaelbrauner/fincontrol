@@ -2,10 +2,15 @@
 
 Quatro rotas, duas cerimônias:
 
-  register (autenticado — exige Bearer): o dono prova quem é com a sessão atual
-  e cadastra o aparelho (`begin` devolve as opções, `finish` verifica a resposta
-  e grava a credencial). Sem sessão não há registro: passkey nova é ato do dono
-  logado, nunca de visitante.
+  register (autenticado — exige Bearer): a passkey substitui senha+TOTP, então a
+  sessão sozinha não basta (ela pode ter sido roubada). `begin` exige também a
+  senha atual e, com MFA ativo, o código TOTP vigente (com anti-replay), e só
+  então devolve as opções e guarda o desafio; falha é 403 (nunca 401, que o
+  frontend lê como sessão expirada). `finish` verifica a resposta e grava a
+  credencial; a prova viaja no desafio one-shot, que só o `begin` provado cria.
+
+  remover (`DELETE credenciais/{id}`) pede a mesma prova do `register/begin`:
+  quem só tem a sessão não apaga a passkey do dono.
 
   login (público, com rate limit): `begin` devolve o desafio (+ a lista de
   credenciais conhecidas, ou um id-isca estável quando não há nenhuma: a
@@ -37,6 +42,7 @@ import secrets
 import sqlite3
 import time
 
+from argon2.exceptions import VerificationError
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel
 from webauthn import (
@@ -56,11 +62,15 @@ from .auth import (
     _cliente_nativo,
     _emitir_access,
     _emitir_refresh,
+    _ler_totp,
     _set_cookie,
+    _totp_confere,
+    _totp_ja_usado,
     config_get,
     limiter,
+    ph,
 )
-from . import segredos
+from . import segredos, totp_segredo
 from .db import get_db
 
 router = APIRouter(prefix="/auth/webauthn", tags=["webauthn"])
@@ -146,6 +156,14 @@ def _credenciais(db: sqlite3.Connection) -> list[sqlite3.Row]:
 
 class BeginRegisterBody(BaseModel):
     nome: str | None = None
+    # Opcionais no schema para a falta virar 403 com mensagem, não 422.
+    senha: str | None = None
+    codigo_totp: str | None = None
+
+
+class ProvaDonoBody(BaseModel):
+    senha: str | None = None
+    codigo_totp: str | None = None
 
 
 class FinishRegisterBody(BaseModel):
@@ -164,6 +182,27 @@ def _exigir_configurado(db: sqlite3.Connection) -> None:
         raise HTTPException(503, "Usuário não configurado — rode: python -m app.setup_user")
 
 
+def _exigir_prova_do_dono(db: sqlite3.Connection, senha: str | None, codigo_totp: str | None, acao: str) -> None:
+    """Senha atual e, com MFA ativo, TOTP vigente. A senha vem ANTES do TOTP, como em
+    `mfa_desativar`: sem ela o código não é gasto nem vira oráculo."""
+    if not senha:
+        raise HTTPException(403, f"Informe a senha atual para {acao} uma passkey")
+    try:
+        ph.verify(config_get(db, "senha_hash"), senha)
+    except VerificationError:
+        raise HTTPException(403, "Senha atual incorreta")
+    if not totp_segredo.existe(db):
+        return
+    secret = _ler_totp(db)
+    codigo = (codigo_totp or "").strip()
+    if not codigo:
+        raise HTTPException(403, f"Informe o código atual do app autenticador para {acao} uma passkey")
+    if not _totp_confere(secret, codigo):
+        raise HTTPException(403, "Código do app autenticador incorreto")
+    if _totp_ja_usado(db, codigo):  # o mesmo anti-replay do login
+        raise HTTPException(403, "Esse código já foi usado — espere o app autenticador mostrar o próximo")
+
+
 @router.get("/status")
 def webauthn_status():
     """Público e constante de propósito: não revela se existe passkey (nem conta).
@@ -173,15 +212,17 @@ def webauthn_status():
 
 
 @router.post("/register/begin")
+@limiter.limit("5/minute")
 def register_begin(request: Request, body: BeginRegisterBody, db: sqlite3.Connection = Depends(get_db, scope="function"),
                    authorization: str | None = Header(default=None)):
-    """Inicia o registro: exige sessão (o dono logado cadastra o aparelho)."""
+    """Inicia o registro: exige sessão E prova do dono (senha + TOTP se houver MFA)."""
     from .auth import require_auth
 
     require_auth(authorization, db)
     _exigir_configurado(db)
     rp_id, origin = _rp_id(request), _origin(request)
     _rejeitar_localhost_em_prod(rp_id, origin)
+    _exigir_prova_do_dono(db, body.senha, body.codigo_totp, "cadastrar")
     existentes = [PublicKeyCredentialDescriptor(id=base64url_to_bytes(r["id"])) for r in _credenciais(db)]
     opcoes = generate_registration_options(
         rp_id=rp_id, rp_name=RP_NOME, user_name=config_get(db, "perfil_email") or "dono",
@@ -321,11 +362,17 @@ def renomear_credencial(cred_id: str, body: RenomearBody, db: sqlite3.Connection
 
 
 @router.delete("/credenciais/{cred_id}")
-def remover_credencial(cred_id: str, db: sqlite3.Connection = Depends(get_db, scope="function"),
+# `shared_limit`: o `limit` comum conta por URL, e cada id no caminho ganharia um balde novo.
+@limiter.shared_limit("5/minute", scope="passkey-remover")
+def remover_credencial(request: Request, cred_id: str, body: ProvaDonoBody | None = None,
+                       db: sqlite3.Connection = Depends(get_db, scope="function"),
                        authorization: str | None = Header(default=None)):
     from .auth import require_auth
 
     require_auth(authorization, db)
+    _exigir_configurado(db)
+    prova = body or ProvaDonoBody()
+    _exigir_prova_do_dono(db, prova.senha, prova.codigo_totp, "remover")
     cur = db.execute("DELETE FROM webauthn_credenciais WHERE id = ?", (cred_id,))
     if cur.rowcount == 0:
         raise HTTPException(404, "Passkey não encontrada")

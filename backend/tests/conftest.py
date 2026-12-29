@@ -45,7 +45,7 @@ def banco_limpo():
     | test_ia_limite.py        | liga via `ia_sem_rede` (depende de `limiter_ligado`) | 11ª chamada de cada endpoint de IA vira 429          |
     | test_importador.py       | liga via `limiter_ligado`           | teto de 10/min de analisar e confirmar               |
     | test_access_revogavel.py | liga inline, com try/finally        | teto de 5/min de /auth/mfa/desativar                 |
-    | test_webauthn.py         | desliga só o login e deixa o limiter LIGADO no resto do teste | `_login_token` e um login avulso precisam passar; as rotas de passkey rodam sob 10/min; a fixture `webauthn_limpo` zera os contadores por teste com `auth.limiter.reset()` |
+    | test_webauthn.py         | desliga só o login e deixa o limiter LIGADO no resto do teste | `_login_token` e um login avulso precisam passar; as rotas de passkey rodam sob 10/min (register/begin: 5/min); a fixture `webauthn_limpo` zera os contadores por teste com `auth.limiter.reset()` |
 
     O teardown daqui religa o limiter, deixando-o como a produção o deixa para
     o teste seguinte.
