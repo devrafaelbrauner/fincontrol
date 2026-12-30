@@ -16,8 +16,23 @@
 	email {$FINCONTROL_ACME_EMAIL}
 }
 
+# Sites extras da mesma VPS (o Jarvis grava o dele em /etc/caddy/sites/). Um glob sem
+# nenhum arquivo, ou numa pasta que nem existe, não é erro (só um aviso no log do Caddy):
+# o FinControl segue válido sem o arquivo do Jarvis.
+import /etc/caddy/sites/*.caddy
+
 {$FINCONTROL_DOMAIN} {
 	encode gzip zstd
+
+	# A integração com o Jarvis NÃO é pública: ele chama o FinControl por 127.0.0.1:8000 na
+	# mesma VPS. Recusar aqui, antes do @backend, faz um token vazado só valer de dentro da
+	# máquina. O matcher `path` compara o caminho decodificado, sem diferenciar maiúsculas e
+	# com barras repetidas unidas, então `//api/integracao`, `/API/Integracao` e
+	# `/api/%69ntegracao` também caem aqui. A rota continua exigindo o token (2ª camada).
+	@integracao path /api/integracao /api/integracao/*
+	handle @integracao {
+		respond 404
+	}
 
 	# API e feed de calendário (.ics) vão para o backend (uvicorn).
 	@backend path /api/* /calendar/*
