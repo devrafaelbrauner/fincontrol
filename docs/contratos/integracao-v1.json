@@ -1,0 +1,288 @@
+{
+  "contrato": "integracao-v1",
+  "versao": "v1",
+  "descricao": "Exemplos dourados da integração do FinControl com o Jarvis: cada caso é uma sequência de passos (requisição e resposta). Os testes do FinControl reproduzem as requisições contra o app real e exigem as respostas escritas aqui; o cliente do Jarvis lê o mesmo arquivo. Só dados inventados. Marcadores nos cabeçalhos: '<token de leitura>', '<token de pagamento>' (trocados pelo token gerado na hora), '<chave>' e '<chave-2>' (chaves de idempotência geradas na hora). 'gerado_em' vale só pelo formato. Uma resposta tem 'corpo' (igual) ou 'erro_de_validacao' (422 do Pydantic: só o 'loc' do primeiro erro é contrato); 'cabecalhos' precisam estar na resposta e 'cabecalhos_ausentes' não.",
+  "casos": [
+    {
+      "nome": "vencimentos_lista",
+      "preparo": "fixa_e_compromisso",
+      "hoje": "2026-06-15",
+      "passos": [
+        {
+          "requisicao": {
+            "metodo": "GET",
+            "caminho": "/api/integracao/v1/vencimentos?dias=30&atraso_dias=30",
+            "cabecalhos": {"Authorization": "Bearer <token de leitura>"}
+          },
+          "resposta": {
+            "status": 200,
+            "corpo": {
+              "gerado_em": "2026-06-15T12:00:00Z",
+              "hoje": "2026-06-15",
+              "falta_pagar_mes_cents": 180000,
+              "avisos_vencimento_ativos": true,
+              "itens": [
+                {
+                  "id": "fixa:1:2026-06",
+                  "tipo": "fixa",
+                  "nome": "Aluguel de teste",
+                  "credor": null,
+                  "valor_cents": 120000,
+                  "valor_total_cents": null,
+                  "vencimento": "2026-06-20",
+                  "status": "pendente",
+                  "lembrete_dias_antes": 3,
+                  "parcial": false
+                },
+                {
+                  "id": "compromisso:1",
+                  "tipo": "compromisso",
+                  "nome": "IPVA de teste",
+                  "credor": "Governo de teste",
+                  "valor_cents": 60000,
+                  "valor_total_cents": 90000,
+                  "vencimento": "2026-06-25",
+                  "status": "pendente",
+                  "lembrete_dias_antes": 3,
+                  "parcial": true
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "nome": "vencimentos_avisos_desligados",
+      "preparo": "nenhum_avisos_desligados",
+      "hoje": "2026-06-15",
+      "passos": [
+        {
+          "requisicao": {
+            "metodo": "GET",
+            "caminho": "/api/integracao/v1/vencimentos?dias=30&atraso_dias=30",
+            "cabecalhos": {"Authorization": "Bearer <token de leitura>"}
+          },
+          "resposta": {
+            "status": 200,
+            "corpo": {
+              "gerado_em": "2026-06-15T12:00:00Z",
+              "hoje": "2026-06-15",
+              "falta_pagar_mes_cents": 0,
+              "avisos_vencimento_ativos": false,
+              "itens": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "nome": "pagamento_fixa_pago",
+      "preparo": "fixa_pendente",
+      "hoje": "2026-06-15",
+      "passos": [
+        {
+          "requisicao": {
+            "metodo": "POST",
+            "caminho": "/api/integracao/v1/pagamentos",
+            "cabecalhos": {"Authorization": "Bearer <token de pagamento>", "Idempotency-Key": "<chave>"},
+            "corpo": {"tipo": "fixa", "conta_fixa_id": 1, "competencia": "2026-06", "valor_esperado_cents": 120000}
+          },
+          "resposta": {
+            "status": 200,
+            "corpo": {"resultado": "pago"},
+            "cabecalhos_ausentes": ["Idempotency-Replayed"]
+          }
+        }
+      ]
+    },
+    {
+      "nome": "pagamento_fixa_repetido",
+      "preparo": "fixa_pendente",
+      "hoje": "2026-06-15",
+      "passos": [
+        {
+          "requisicao": {
+            "metodo": "POST",
+            "caminho": "/api/integracao/v1/pagamentos",
+            "cabecalhos": {"Authorization": "Bearer <token de pagamento>", "Idempotency-Key": "<chave>"},
+            "corpo": {"tipo": "fixa", "conta_fixa_id": 1, "competencia": "2026-06", "valor_esperado_cents": 120000}
+          },
+          "resposta": {
+            "status": 200,
+            "corpo": {"resultado": "pago"},
+            "cabecalhos_ausentes": ["Idempotency-Replayed"]
+          }
+        },
+        {
+          "requisicao": {
+            "metodo": "POST",
+            "caminho": "/api/integracao/v1/pagamentos",
+            "cabecalhos": {"Authorization": "Bearer <token de pagamento>", "Idempotency-Key": "<chave>"},
+            "corpo": {"tipo": "fixa", "conta_fixa_id": 1, "competencia": "2026-06", "valor_esperado_cents": 120000}
+          },
+          "resposta": {
+            "status": 200,
+            "corpo": {"resultado": "pago"},
+            "cabecalhos": {"Idempotency-Replayed": "true"}
+          }
+        }
+      ]
+    },
+    {
+      "nome": "pagamento_fixa_outra_chave_ja_paga",
+      "preparo": "fixa_pendente",
+      "hoje": "2026-06-15",
+      "passos": [
+        {
+          "requisicao": {
+            "metodo": "POST",
+            "caminho": "/api/integracao/v1/pagamentos",
+            "cabecalhos": {"Authorization": "Bearer <token de pagamento>", "Idempotency-Key": "<chave>"},
+            "corpo": {"tipo": "fixa", "conta_fixa_id": 1, "competencia": "2026-06", "valor_esperado_cents": 120000}
+          },
+          "resposta": {"status": 200, "corpo": {"resultado": "pago"}}
+        },
+        {
+          "requisicao": {
+            "metodo": "POST",
+            "caminho": "/api/integracao/v1/pagamentos",
+            "cabecalhos": {"Authorization": "Bearer <token de pagamento>", "Idempotency-Key": "<chave-2>"},
+            "corpo": {"tipo": "fixa", "conta_fixa_id": 1, "competencia": "2026-06", "valor_esperado_cents": 120000}
+          },
+          "resposta": {
+            "status": 200,
+            "corpo": {"resultado": "ja_paga"},
+            "cabecalhos_ausentes": ["Idempotency-Replayed"]
+          }
+        }
+      ]
+    },
+    {
+      "nome": "pagamento_fixa_ja_paga",
+      "preparo": "fixa_paga",
+      "hoje": "2026-06-15",
+      "passos": [
+        {
+          "requisicao": {
+            "metodo": "POST",
+            "caminho": "/api/integracao/v1/pagamentos",
+            "cabecalhos": {"Authorization": "Bearer <token de pagamento>", "Idempotency-Key": "<chave>"},
+            "corpo": {"tipo": "fixa", "conta_fixa_id": 1, "competencia": "2026-06", "valor_esperado_cents": 120000}
+          },
+          "resposta": {"status": 200, "corpo": {"resultado": "ja_paga"}}
+        }
+      ]
+    },
+    {
+      "nome": "pagamento_fixa_valor_mudou",
+      "preparo": "fixa_pendente",
+      "hoje": "2026-06-15",
+      "passos": [
+        {
+          "requisicao": {
+            "metodo": "POST",
+            "caminho": "/api/integracao/v1/pagamentos",
+            "cabecalhos": {"Authorization": "Bearer <token de pagamento>", "Idempotency-Key": "<chave>"},
+            "corpo": {"tipo": "fixa", "conta_fixa_id": 1, "competencia": "2026-06", "valor_esperado_cents": 100000}
+          },
+          "resposta": {
+            "status": 409,
+            "corpo": {
+              "detail": "O valor mudou desde que você viu. Nada foi pago.",
+              "codigo": "valor_mudou",
+              "falta_atual_cents": 120000
+            }
+          }
+        }
+      ]
+    },
+    {
+      "nome": "pagamento_fixa_sem_valor_esperado",
+      "preparo": "fixa_pendente",
+      "hoje": "2026-06-15",
+      "passos": [
+        {
+          "requisicao": {
+            "metodo": "POST",
+            "caminho": "/api/integracao/v1/pagamentos",
+            "cabecalhos": {"Authorization": "Bearer <token de pagamento>", "Idempotency-Key": "<chave>"},
+            "corpo": {"tipo": "fixa", "conta_fixa_id": 1, "competencia": "2026-06"}
+          },
+          "resposta": {
+            "status": 422,
+            "erro_de_validacao": {"loc": ["body", "valor_esperado_cents"]}
+          }
+        }
+      ]
+    },
+    {
+      "nome": "sem_chave",
+      "preparo": "fixa_pendente",
+      "hoje": "2026-06-15",
+      "passos": [
+        {
+          "requisicao": {
+            "metodo": "POST",
+            "caminho": "/api/integracao/v1/pagamentos",
+            "cabecalhos": {"Authorization": "Bearer <token de pagamento>"},
+            "corpo": {"tipo": "fixa", "conta_fixa_id": 1, "competencia": "2026-06", "valor_esperado_cents": 120000}
+          },
+          "resposta": {
+            "status": 400,
+            "corpo": {
+              "detail": "Idempotency-Key ausente ou inválida (8 a 128 caracteres)",
+              "codigo": "chave_invalida"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "nome": "sem_token",
+      "preparo": "nenhum",
+      "hoje": "2026-06-15",
+      "passos": [
+        {
+          "requisicao": {
+            "metodo": "GET",
+            "caminho": "/api/integracao/v1/vencimentos",
+            "cabecalhos": {}
+          },
+          "resposta": {"status": 401, "corpo": {"detail": "Não autenticado"}}
+        }
+      ]
+    },
+    {
+      "nome": "token_revogado",
+      "preparo": "leitura_revogado",
+      "hoje": "2026-06-15",
+      "passos": [
+        {
+          "requisicao": {
+            "metodo": "GET",
+            "caminho": "/api/integracao/v1/vencimentos?dias=30&atraso_dias=30",
+            "cabecalhos": {"Authorization": "Bearer <token de leitura>"}
+          },
+          "resposta": {"status": 401, "corpo": {"detail": "Token inválido ou revogado"}}
+        }
+      ]
+    },
+    {
+      "nome": "escopo_insuficiente",
+      "preparo": "fixa_pendente",
+      "hoje": "2026-06-15",
+      "passos": [
+        {
+          "requisicao": {
+            "metodo": "POST",
+            "caminho": "/api/integracao/v1/pagamentos",
+            "cabecalhos": {"Authorization": "Bearer <token de leitura>", "Idempotency-Key": "<chave>"},
+            "corpo": {"tipo": "fixa", "conta_fixa_id": 1, "competencia": "2026-06", "valor_esperado_cents": 120000}
+          },
+          "resposta": {"status": 403, "corpo": {"detail": "Escopo insuficiente"}}
+        }
+      ]
+    }
+  ]
+}
