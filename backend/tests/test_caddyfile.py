@@ -111,6 +111,7 @@ def test_documentacao_cita_variavel_comandos_e_import():
         "python -m app.exportar_lembretes_pessoais",
         "/etc/caddy/sites/*.caddy",
         "avisos_vencimento_ativos",
+        "variavel_avisos_vencimento_ligada",
     ):
         assert texto in doc
 

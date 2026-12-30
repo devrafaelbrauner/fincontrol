@@ -97,6 +97,14 @@ vencimentos. Esse campo é falso quando a variável vale `0`, quando `FINCONTROL
 quando não há chaves de push (o FinControl não avisaria mesmo). Enquanto o campo é verdadeiro o
 Jarvis não avisa: assim ninguém é avisado duas vezes nem nenhuma vez.
 
+O nome `avisos_vencimento_ativos` quer dizer a mesma coisa em todo lugar: **o FinControl avisa
+de fato as contas a vencer** (agendador e push ligados E a variável diferente de `0`). Ele
+aparece no `GET` de vencimentos e na prévia (`GET /api/push/lembretes`, a mesma resposta da
+tela de configurações), e os dois concordam em toda combinação. Para conferir antes da virada,
+olhe esse campo na prévia: tem de estar `false`. A prévia traz também
+`variavel_avisos_vencimento_ligada`, que é só o que a variável diz (sem olhar agendador nem
+push), e a lista que ela mostra segue essa segunda.
+
 ### Virada por dia de corte
 
 1. Na véspera, ponha `FINCONTROL_AVISOS_VENCIMENTO=0` no `backend/.env` e reinicie o serviço

@@ -250,6 +250,40 @@ def test_vencimentos_diz_se_o_fincontrol_ainda_avisa(db, cliente, tok_ler, push_
     assert r.json()["avisos_vencimento_ativos"] is esperado
 
 
+@pytest.mark.parametrize("avisos, agendador, com_push, esperado", [
+    (None, None, True, True),
+    ("1", None, True, True),
+    ("", None, True, True),
+    ("0", None, True, False),
+    (None, "0", True, False),
+    (None, None, False, False),
+])
+def test_previa_e_integracao_dizem_o_mesmo_em_avisos_vencimento_ativos(
+        db, autenticado, tok_ler, push_ligado, monkeypatch, avisos, agendador, com_push, esperado):
+    """O nome `avisos_vencimento_ativos` tem um significado só: o FinControl avisa de fato.
+
+    A prévia (tela de configuração) e a rota de integração (o que o Jarvis lê) concordam em
+    toda combinação; o que a prévia lista segue só a variável, e o estado dela vem em outro nome."""
+    if avisos is not None:
+        monkeypatch.setenv("FINCONTROL_AVISOS_VENCIMENTO", avisos)
+    if agendador is not None:
+        monkeypatch.setenv("FINCONTROL_AGENDADOR", agendador)
+    if not com_push:
+        monkeypatch.setattr(push, "VAPID_PUBLIC", "")
+        monkeypatch.setattr(push, "vapid_privada", lambda: None)
+    cria_conta(db, "Conta da prévia de teste", HOJE.day)
+    monkeypatch.setattr(lembretes, "hoje", lambda: HOJE)  # a prévia lê "hoje" do módulo e do util
+    monkeypatch.setattr("app.util.hoje", lambda: HOJE)
+
+    previa = autenticado.get("/api/push/lembretes").json()
+    integ = autenticado.get(VENC, headers=bearer(tok_ler)).json()
+
+    assert previa["avisos_vencimento_ativos"] is esperado
+    assert integ["avisos_vencimento_ativos"] is esperado
+    assert previa["variavel_avisos_vencimento_ligada"] is (avisos != "0")
+    assert bool(previa["pendencias"]) is (avisos != "0")
+
+
 def test_o_campo_e_lido_a_cada_pedido(db, cliente, tok_ler, push_ligado, monkeypatch):
     antes = contar(db, "lancamentos_fixos")
     assert cliente.get(VENC, headers=bearer(tok_ler)).json()["avisos_vencimento_ativos"] is True

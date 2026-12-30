@@ -159,17 +159,21 @@ def test_o_log_diz_que_os_avisos_estao_desligados_sem_dado_do_dono(db, enviados,
 
 def test_previa_com_zero_nao_traz_conta_nem_compromisso_e_diz_que_esta_desligada(
         autenticado, db, monkeypatch):
+    monkeypatch.setattr(push, "VAPID_PUBLIC", "pub-de-teste")
+    monkeypatch.setattr(push, "vapid_privada", lambda: "priv-de-teste")
     h = hoje()
     conta_fixa(db, h.day)
     compromisso(db, h.isoformat())
     com = autenticado.get("/api/push/lembretes").json()
     assert com["avisos_vencimento_ativos"] is True
+    assert com["variavel_avisos_vencimento_ligada"] is True
     assert com["pendencias"] and any(n["titulo"] == "Vence hoje" for n in com["notificacoes"])
 
     monkeypatch.setenv("FINCONTROL_AVISOS_VENCIMENTO", "0")
     sem = autenticado.get("/api/push/lembretes").json()
 
     assert sem["avisos_vencimento_ativos"] is False
+    assert sem["variavel_avisos_vencimento_ligada"] is False
     assert sem["pendencias"] == []
     assert not any(n["titulo"] == "Vence hoje" or "Compromisso" in n["titulo"] for n in sem["notificacoes"])
 

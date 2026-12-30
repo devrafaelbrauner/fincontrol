@@ -506,7 +506,7 @@ def enviar_lembretes(db: sqlite3.Connection, hoje_: date | None = None, forcar: 
 
     # Com os avisos de vencimento desligados (o Jarvis os assumiu), nada de conta fixa nem de
     # compromisso sai daqui, nem pelo "Enviar agora": orçamento e resumo do mês continuam.
-    avisos = avisos_vencimento_ativos()
+    avisos = variavel_avisos_vencimento_ligada()
     if not avisos:
         _log.info("avisos_vencimento_desligados: conta fixa e compromisso não são avisados aqui.")
     pend = pendencias(db, hoje_) if avisos else []
@@ -572,8 +572,11 @@ def agendador_habilitado() -> bool:
     return push.habilitado()
 
 
-def avisos_vencimento_ativos() -> bool:
-    """Se o FinControl envia sozinho os avisos de conta fixa e de compromisso.
+def variavel_avisos_vencimento_ligada() -> bool:
+    """Só o que a variável de ambiente diz sobre os avisos de conta fixa e de compromisso.
+
+    Não é a pergunta do Jarvis (`envia_avisos_de_vencimento` é): o campo de API
+    `avisos_vencimento_ativos` tem um significado só, o daquela função.
 
     `FINCONTROL_AVISOS_VENCIMENTO=0` os desliga, e só o texto exato `0`: é o jeito de o
     Jarvis assumi-los sem o dono ouvir cada um duas vezes. Os alertas de orçamento e o
@@ -585,7 +588,7 @@ def avisos_vencimento_ativos() -> bool:
 def envia_avisos_de_vencimento() -> bool:
     """A pergunta que o Jarvis faz (campo `avisos_vencimento_ativos` do GET de integração):
     o job diário de fato avisaria uma conta a vencer? Precisa do agendador e do aviso ligados."""
-    return agendador_habilitado() and avisos_vencimento_ativos()
+    return agendador_habilitado() and variavel_avisos_vencimento_ligada()
 
 
 def _segundos_ate(hora: int, agora: datetime | None = None) -> float:
