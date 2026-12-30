@@ -19,7 +19,7 @@ from .desktop_guard import DesktopGuard, origens_desktop
 from .inicializacao import inicializar
 from .util import ConflitoDeVersao
 from .versao import VERSAO
-from .routers import analises, anexos, busca, calendario, categorias, compromissos, contas_bancarias, contas_fixas, dashboard, entradas, ia, importador, lembretes_pessoais, lote, metas, orcamentos, push, regras, transferencias, variaveis, vencimentos
+from .routers import analises, anexos, busca, calendario, categorias, compromissos, contas_bancarias, contas_fixas, dashboard, entradas, ia, importador, integracao, lembretes_pessoais, lote, metas, orcamentos, push, regras, transferencias, variaveis, vencimentos
 
 
 @asynccontextmanager
@@ -288,6 +288,12 @@ for r in (categorias.router, contas_fixas.router, contas_bancarias.router, trans
     if MODO_DESKTOP and r in ROTAS_SO_SERVIDOR:
         continue
     app.include_router(r, prefix="/api", dependencies=[Depends(require_auth)])
+
+# Integração com o Jarvis: FORA do laço acima, de propósito. A autenticação é só o token
+# `fcint_` (dependência do próprio router): o JWT do dono não vale aqui e o token não vale em
+# nenhuma rota de cima. Também não existe no app embutido (desktop e Android).
+if not MODO_DESKTOP:
+    app.include_router(integracao.router, prefix="/api")
 
 # Feed .ics é público (autenticado só pelo token secreto na URL) — fora do require_auth e do /api.
 if not MODO_DESKTOP:

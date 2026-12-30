@@ -67,6 +67,8 @@ def banco_limpo():
 # dependem delas) nem `config`, que o banco_limpo já cuida.
 # Nem `webauthn_*`: cada teste de passkey limpa as suas (fixture em test_webauthn).
 TABELAS_MOVIMENTO = (
+    # Integração com o Jarvis: a chave aponta para o token, então sai antes dele.
+    "integracao_operacoes", "tokens_integracao",
     "lancamentos_variaveis", "parcelamentos", "compromissos",
     "lancamentos_fixos", "contas_fixas", "entradas",
     "metas_aportes", "metas_itens", "metas",

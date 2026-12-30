@@ -504,14 +504,17 @@ def enviar_lembretes(db: sqlite3.Connection, hoje_: date | None = None, forcar: 
     if not db.execute("SELECT 1 FROM push_subscriptions LIMIT 1").fetchone():
         return {"notificacoes": [], "motivo": "nenhum aparelho inscrito"}
 
-    pend = pendencias(db, hoje_)
+    # Com os avisos de vencimento desligados (o Jarvis os assumiu), nada de conta fixa nem de
+    # compromisso sai daqui, nem pelo "Enviar agora": orçamento e resumo do mês continuam.
+    avisos = avisos_vencimento_ativos()
+    pend = pendencias(db, hoje_) if avisos else []
     if not forcar:
         vistas = _ja_enviadas(db, [p["chave"] for p in pend])
         pend = [p for p in pend if p["chave"] not in vistas]
     msgs = _mensagens(pend)
 
     # Compromissos a vencer — mesma dedup por chave dos avisos de conta fixa.
-    comp = pendencias_compromissos(db, hoje_)
+    comp = pendencias_compromissos(db, hoje_) if avisos else []
     if not forcar:
         vistas = _ja_enviadas(db, [p["chave"] for p in comp])
         comp = [p for p in comp if p["chave"] not in vistas]
@@ -565,6 +568,22 @@ def agendador_habilitado() -> bool:
     if os.environ.get("FINCONTROL_AGENDADOR", "1") == "0":
         return False
     return push.habilitado()
+
+
+def avisos_vencimento_ativos() -> bool:
+    """Se o FinControl envia sozinho os avisos de conta fixa e de compromisso.
+
+    `FINCONTROL_AVISOS_VENCIMENTO=0` os desliga, e só o texto exato `0`: é o jeito de o
+    Jarvis assumi-los sem o dono ouvir cada um duas vezes. Os alertas de orçamento e o
+    resumo do mês seguem, o que `FINCONTROL_AGENDADOR=0` não permitiria. Lida a cada
+    chamada, não no import."""
+    return os.environ.get("FINCONTROL_AVISOS_VENCIMENTO", "1") != "0"
+
+
+def envia_avisos_de_vencimento() -> bool:
+    """A pergunta que o Jarvis faz (campo `avisos_vencimento_ativos` do GET de integração):
+    o job diário de fato avisaria uma conta a vencer? Precisa do agendador e do aviso ligados."""
+    return agendador_habilitado() and avisos_vencimento_ativos()
 
 
 def _segundos_ate(hora: int, agora: datetime | None = None) -> float:
