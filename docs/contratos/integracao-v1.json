@@ -211,7 +211,7 @@
           },
           "resposta": {
             "status": 422,
-            "erro_de_validacao": {"loc": ["body", "valor_esperado_cents"]}
+            "erro_de_validacao": {"loc": ["body", "fixa", "valor_esperado_cents"]}
           }
         }
       ]

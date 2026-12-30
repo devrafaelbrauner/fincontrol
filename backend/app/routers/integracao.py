@@ -24,10 +24,11 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictInt
 
+from ..auth import limiter
 from ..db import get_db
 from ..lembretes import envia_avisos_de_vencimento
 from ..token_integracao import hash_token
@@ -49,7 +50,7 @@ def _competencia_valida(valor: str) -> str:
 Competencia = Annotated[str, AfterValidator(_competencia_valida)]
 
 
-class PagamentoIntegracaoIn(BaseModel):
+class PagamentoFixaIn(BaseModel):
     """O corpo é só o que identifica a conta e o valor que o dono viu: sem valor livre nem data."""
 
     model_config = ConfigDict(extra="forbid")
@@ -58,6 +59,19 @@ class PagamentoIntegracaoIn(BaseModel):
     conta_fixa_id: StrictInt = Field(gt=0)
     competencia: Competencia
     valor_esperado_cents: StrictInt = Field(ge=0)
+
+
+class PagamentoCompromissoIn(BaseModel):
+    """Idem: o valor que viaja é o que o dono viu faltar, nunca um valor a registrar."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tipo: Literal["compromisso"]
+    compromisso_id: StrictInt = Field(gt=0)
+    valor_esperado_cents: StrictInt = Field(gt=0)
+
+
+PagamentoIntegracaoIn = Annotated[PagamentoFixaIn | PagamentoCompromissoIn, Field(discriminator="tipo")]
 
 
 def require_token_integracao(escopo: str):
@@ -96,7 +110,9 @@ def _erro(status: int, codigo: str, detalhe: str, **extra) -> JSONResponse:
 
 
 @router.get("/vencimentos")
+@limiter.limit("120/minute")
 def vencimentos(
+    request: Request,
     dias: int = Query(default=30, ge=0, le=31),
     atraso_dias: int = Query(default=30, ge=0, le=60),
     _token_id: int = Depends(require_token_integracao("leitura")),
@@ -113,12 +129,12 @@ def vencimentos(
     }
 
 
-def _impressao(body: PagamentoIntegracaoIn) -> str:
+def _impressao(body: PagamentoFixaIn | PagamentoCompromissoIn) -> str:
     canonico = json.dumps({"rota": _ROTA_PAGAMENTOS, "corpo": body.model_dump()}, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonico.encode("utf-8")).hexdigest()
 
 
-def _pagar_fixa(db: sqlite3.Connection, body: PagamentoIntegracaoIn, hoje_) -> tuple[str, JSONResponse | None]:
+def _pagar_fixa(db: sqlite3.Connection, body: PagamentoFixaIn, hoje_) -> tuple[str, JSONResponse | None]:
     """(resultado, None) se a conta ficou paga ou já estava; (_, resposta) se uma regra recusou."""
     atual = competencia_de(hoje_)
     if not somar_meses(atual, -1) <= body.competencia <= somar_meses(atual, 2):
@@ -157,8 +173,52 @@ def _pagar_fixa(db: sqlite3.Connection, body: PagamentoIntegracaoIn, hoje_) -> t
     return ("pago" if cur.rowcount == 1 else "ja_paga"), None
 
 
+def _pagar_compromisso(
+    db: sqlite3.Connection, body: PagamentoCompromissoIn, hoje_
+) -> tuple[dict | None, JSONResponse | None]:
+    """(resposta, None) se pagou ou já estava quitado; (None, resposta) se uma regra recusou.
+
+    Paga exatamente o que falta (`valor_total - soma dos pagamentos`), conferido contra o que o dono
+    viu. O lançamento é o mesmo que `POST /compromissos/{id}/pagamentos` cria com os padrões do
+    compromisso (descrição, categoria e forma dele; data de hoje), para o dono desfazê-lo no app
+    como qualquer outro. Arquivado (`ativo = 0`, o jeito de cancelar) é como se não existisse. Um
+    compromisso "parcelado" é o que já recebeu pagamentos: o que falta é o que resta, e só isso."""
+    c = db.execute(
+        "SELECT nome, categoria_id, valor_total_cents, forma_pagamento FROM compromissos WHERE id = ? AND ativo = 1",
+        (body.compromisso_id,),
+    ).fetchone()
+    if not c:
+        return None, _erro(404, "item_inexistente", "Item não encontrado")
+    if c["valor_total_cents"] is None:
+        return None, _erro(422, "sem_valor_total", "O compromisso não tem valor total. Defina no FinControl.")
+    pago = db.execute(
+        "SELECT COALESCE(SUM(valor_cents), 0) FROM lancamentos_variaveis WHERE compromisso_id = ?",
+        (body.compromisso_id,),
+    ).fetchone()[0]
+    falta = c["valor_total_cents"] - pago
+    if falta <= 0:  # quitado, ou pago a mais (o app aceita): nada a pagar, qualquer que seja o valor visto
+        return {"resultado": "ja_quitado", "lancamento_id": None}, None
+    if falta != body.valor_esperado_cents:
+        return None, _erro(
+            409, "valor_mudou", "O valor mudou desde que você viu. Nada foi pago.", falta_atual_cents=falta
+        )
+    try:
+        cur = db.execute(
+            """INSERT INTO lancamentos_variaveis
+               (descricao, categoria_id, valor_cents, data, forma_pagamento, anexo_id, compromisso_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (c["nome"], c["categoria_id"], falta, hoje_.isoformat(), c["forma_pagamento"], None, body.compromisso_id),
+        )
+    except sqlite3.IntegrityError:
+        # Categoria que não existe mais: o app também falharia. Recusa sem escrever.
+        return None, _erro(422, "categoria_inexistente", "A categoria do compromisso não existe mais.")
+    return {"resultado": "pago", "lancamento_id": cur.lastrowid}, None
+
+
 @router.post("/pagamentos")
+@limiter.limit("120/minute")
 def pagar(
+    request: Request,
     body: PagamentoIntegracaoIn,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     token_id: int = Depends(require_token_integracao("pagar")),
@@ -185,10 +245,13 @@ def pagar(
             headers={"Idempotency-Replayed": "true"},
         )
 
-    resultado, recusa = _pagar_fixa(db, body, hoje_)
+    if isinstance(body, PagamentoCompromissoIn):
+        resposta, recusa = _pagar_compromisso(db, body, hoje_)
+    else:
+        resultado, recusa = _pagar_fixa(db, body, hoje_)
+        resposta = {"resultado": resultado}
     if recusa is not None:
         return recusa  # erro de regra não grava a chave: corrigido o estado, a mesma chave funciona
-    resposta = {"resultado": resultado}
     db.execute(
         """INSERT INTO integracao_operacoes (chave, token_id, impressao, rota, status_http, resposta_json)
            VALUES (?, ?, ?, ?, 200, ?)""",
