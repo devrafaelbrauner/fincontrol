@@ -507,6 +507,8 @@ def enviar_lembretes(db: sqlite3.Connection, hoje_: date | None = None, forcar: 
     # Com os avisos de vencimento desligados (o Jarvis os assumiu), nada de conta fixa nem de
     # compromisso sai daqui, nem pelo "Enviar agora": orçamento e resumo do mês continuam.
     avisos = avisos_vencimento_ativos()
+    if not avisos:
+        _log.info("avisos_vencimento_desligados: conta fixa e compromisso não são avisados aqui.")
     pend = pendencias(db, hoje_) if avisos else []
     if not forcar:
         vistas = _ja_enviadas(db, [p["chave"] for p in pend])
@@ -575,8 +577,8 @@ def avisos_vencimento_ativos() -> bool:
 
     `FINCONTROL_AVISOS_VENCIMENTO=0` os desliga, e só o texto exato `0`: é o jeito de o
     Jarvis assumi-los sem o dono ouvir cada um duas vezes. Os alertas de orçamento e o
-    resumo do mês seguem, o que `FINCONTROL_AGENDADOR=0` não permitiria. Lida a cada
-    chamada, não no import."""
+    resumo do mês seguem, o que `FINCONTROL_AGENDADOR=0` não permitiria: esta variável não
+    substitui o agendador. Lida a cada chamada, não no import."""
     return os.environ.get("FINCONTROL_AVISOS_VENCIMENTO", "1") != "0"
 
 
