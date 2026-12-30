@@ -71,8 +71,43 @@ def leitura_revogado(db, tokens, monkeypatch):
     assert token_integracao.revogar(db, "Leitor de teste")
 
 
+def _compromisso(db, total=90000, limite="2026-06-25", pago=0):
+    db.execute(
+        """INSERT INTO compromissos (id, nome, credor, valor_total_cents, data_limite, forma_pagamento)
+           VALUES (1, 'IPVA de teste', 'Governo de teste', ?, ?, 'pix')""",
+        (total, limite),
+    )
+    if pago:  # id explícito: o lançamento do Jarvis é o seguinte, e o arquivo é determinístico
+        db.execute(
+            "INSERT INTO lancamentos_variaveis (id, descricao, valor_cents, data, compromisso_id)"
+            " VALUES (1, 'IPVA de teste', ?, '2026-06-01', 1)",
+            (pago,),
+        )
+
+
+def compromisso_aberto(db, tokens, monkeypatch):
+    _compromisso(db)
+
+
+def compromisso_parcial(db, tokens, monkeypatch):
+    _compromisso(db, pago=30000)
+
+
+def compromisso_quitado(db, tokens, monkeypatch):
+    _compromisso(db, pago=90000)
+
+
+def compromisso_sem_valor(db, tokens, monkeypatch):
+    _compromisso(db, total=None)
+
+
+def compromisso_atrasado(db, tokens, monkeypatch):
+    _compromisso(db, limite="2026-05-06")  # há 40 dias: só o atraso_dias=60 alcança
+
+
 PREPAROS = {f.__name__: f for f in (
     nenhum, nenhum_avisos_desligados, fixa_pendente, fixa_paga, fixa_e_compromisso, leitura_revogado,
+    compromisso_aberto, compromisso_parcial, compromisso_quitado, compromisso_sem_valor, compromisso_atrasado,
 )}
 
 
@@ -146,10 +181,13 @@ def test_o_app_real_responde_o_que_o_contrato_escreve(caso, db, cliente, monkeyp
 
 # ---------- o arquivo em si ----------
 
-NOMES_EXIGIDOS_NO_09_01 = {
+NOMES_EXIGIDOS = {
     "vencimentos_lista", "pagamento_fixa_pago", "pagamento_fixa_repetido", "pagamento_fixa_ja_paga",
     "pagamento_fixa_valor_mudou", "pagamento_fixa_sem_valor_esperado", "vencimentos_avisos_desligados",
     "sem_chave", "token_revogado", "escopo_insuficiente",
+    "vencimentos_atraso", "pagamento_compromisso_pago", "pagamento_compromisso_repetido",
+    "pagamento_compromisso_valor_mudou", "pagamento_compromisso_ja_quitado", "pagamento_compromisso_sem_valor",
+    "item_inexistente", "chave_com_outro_corpo",
 }
 
 
@@ -157,7 +195,8 @@ def test_o_contrato_tem_a_forma_e_os_casos_esperados():
     assert CONTRATO["versao"] == "v1"
     nomes = [c["nome"] for c in CONTRATO["casos"]]
     assert len(nomes) == len(set(nomes))
-    assert NOMES_EXIGIDOS_NO_09_01 <= set(nomes)
+    assert NOMES_EXIGIDOS <= set(nomes)
+    assert len(nomes) >= 15
     for caso in CONTRATO["casos"]:
         assert caso["preparo"] in PREPAROS, caso["nome"]
         date.fromisoformat(caso["hoje"])

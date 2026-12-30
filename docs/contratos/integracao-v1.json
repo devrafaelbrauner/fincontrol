@@ -283,6 +283,231 @@
           "resposta": {"status": 403, "corpo": {"detail": "Escopo insuficiente"}}
         }
       ]
+    },
+    {
+      "nome": "vencimentos_atraso",
+      "preparo": "compromisso_atrasado",
+      "hoje": "2026-06-15",
+      "passos": [
+        {
+          "requisicao": {
+            "metodo": "GET",
+            "caminho": "/api/integracao/v1/vencimentos?dias=30&atraso_dias=30",
+            "cabecalhos": {"Authorization": "Bearer <token de leitura>"}
+          },
+          "resposta": {
+            "status": 200,
+            "corpo": {
+              "gerado_em": "2026-06-15T12:00:00Z",
+              "hoje": "2026-06-15",
+              "falta_pagar_mes_cents": 0,
+              "avisos_vencimento_ativos": true,
+              "itens": []
+            }
+          }
+        },
+        {
+          "requisicao": {
+            "metodo": "GET",
+            "caminho": "/api/integracao/v1/vencimentos?dias=30&atraso_dias=60",
+            "cabecalhos": {"Authorization": "Bearer <token de leitura>"}
+          },
+          "resposta": {
+            "status": 200,
+            "corpo": {
+              "gerado_em": "2026-06-15T12:00:00Z",
+              "hoje": "2026-06-15",
+              "falta_pagar_mes_cents": 0,
+              "avisos_vencimento_ativos": true,
+              "itens": [
+                {
+                  "id": "compromisso:1",
+                  "tipo": "compromisso",
+                  "nome": "IPVA de teste",
+                  "credor": "Governo de teste",
+                  "valor_cents": 90000,
+                  "valor_total_cents": 90000,
+                  "vencimento": "2026-05-06",
+                  "status": "atrasado",
+                  "lembrete_dias_antes": 3,
+                  "parcial": false
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "nome": "pagamento_compromisso_pago",
+      "preparo": "compromisso_aberto",
+      "hoje": "2026-06-15",
+      "passos": [
+        {
+          "requisicao": {
+            "metodo": "POST",
+            "caminho": "/api/integracao/v1/pagamentos",
+            "cabecalhos": {"Authorization": "Bearer <token de pagamento>", "Idempotency-Key": "<chave>"},
+            "corpo": {"tipo": "compromisso", "compromisso_id": 1, "valor_esperado_cents": 90000}
+          },
+          "resposta": {
+            "status": 200,
+            "corpo": {"resultado": "pago", "lancamento_id": 1},
+            "cabecalhos_ausentes": ["Idempotency-Replayed"]
+          }
+        }
+      ]
+    },
+    {
+      "nome": "pagamento_compromisso_repetido",
+      "preparo": "compromisso_aberto",
+      "hoje": "2026-06-15",
+      "passos": [
+        {
+          "requisicao": {
+            "metodo": "POST",
+            "caminho": "/api/integracao/v1/pagamentos",
+            "cabecalhos": {"Authorization": "Bearer <token de pagamento>", "Idempotency-Key": "<chave>"},
+            "corpo": {"tipo": "compromisso", "compromisso_id": 1, "valor_esperado_cents": 90000}
+          },
+          "resposta": {
+            "status": 200,
+            "corpo": {"resultado": "pago", "lancamento_id": 1},
+            "cabecalhos_ausentes": ["Idempotency-Replayed"]
+          }
+        },
+        {
+          "requisicao": {
+            "metodo": "POST",
+            "caminho": "/api/integracao/v1/pagamentos",
+            "cabecalhos": {"Authorization": "Bearer <token de pagamento>", "Idempotency-Key": "<chave>"},
+            "corpo": {"tipo": "compromisso", "compromisso_id": 1, "valor_esperado_cents": 90000}
+          },
+          "resposta": {
+            "status": 200,
+            "corpo": {"resultado": "pago", "lancamento_id": 1},
+            "cabecalhos": {"Idempotency-Replayed": "true"}
+          }
+        }
+      ]
+    },
+    {
+      "nome": "pagamento_compromisso_valor_mudou",
+      "preparo": "compromisso_parcial",
+      "hoje": "2026-06-15",
+      "passos": [
+        {
+          "requisicao": {
+            "metodo": "POST",
+            "caminho": "/api/integracao/v1/pagamentos",
+            "cabecalhos": {"Authorization": "Bearer <token de pagamento>", "Idempotency-Key": "<chave>"},
+            "corpo": {"tipo": "compromisso", "compromisso_id": 1, "valor_esperado_cents": 90000}
+          },
+          "resposta": {
+            "status": 409,
+            "corpo": {
+              "detail": "O valor mudou desde que você viu. Nada foi pago.",
+              "codigo": "valor_mudou",
+              "falta_atual_cents": 60000
+            }
+          }
+        }
+      ]
+    },
+    {
+      "nome": "pagamento_compromisso_ja_quitado",
+      "preparo": "compromisso_quitado",
+      "hoje": "2026-06-15",
+      "passos": [
+        {
+          "requisicao": {
+            "metodo": "POST",
+            "caminho": "/api/integracao/v1/pagamentos",
+            "cabecalhos": {"Authorization": "Bearer <token de pagamento>", "Idempotency-Key": "<chave>"},
+            "corpo": {"tipo": "compromisso", "compromisso_id": 1, "valor_esperado_cents": 90000}
+          },
+          "resposta": {
+            "status": 200,
+            "corpo": {"resultado": "ja_quitado", "lancamento_id": null}
+          }
+        }
+      ]
+    },
+    {
+      "nome": "pagamento_compromisso_sem_valor",
+      "preparo": "compromisso_sem_valor",
+      "hoje": "2026-06-15",
+      "passos": [
+        {
+          "requisicao": {
+            "metodo": "POST",
+            "caminho": "/api/integracao/v1/pagamentos",
+            "cabecalhos": {"Authorization": "Bearer <token de pagamento>", "Idempotency-Key": "<chave>"},
+            "corpo": {"tipo": "compromisso", "compromisso_id": 1, "valor_esperado_cents": 100}
+          },
+          "resposta": {
+            "status": 422,
+            "corpo": {
+              "detail": "O compromisso não tem valor total. Defina no FinControl.",
+              "codigo": "sem_valor_total"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "nome": "item_inexistente",
+      "preparo": "nenhum",
+      "hoje": "2026-06-15",
+      "passos": [
+        {
+          "requisicao": {
+            "metodo": "POST",
+            "caminho": "/api/integracao/v1/pagamentos",
+            "cabecalhos": {"Authorization": "Bearer <token de pagamento>", "Idempotency-Key": "<chave>"},
+            "corpo": {"tipo": "compromisso", "compromisso_id": 999, "valor_esperado_cents": 100}
+          },
+          "resposta": {
+            "status": 404,
+            "corpo": {"detail": "Item não encontrado", "codigo": "item_inexistente"}
+          }
+        }
+      ]
+    },
+    {
+      "nome": "chave_com_outro_corpo",
+      "preparo": "compromisso_aberto",
+      "hoje": "2026-06-15",
+      "passos": [
+        {
+          "requisicao": {
+            "metodo": "POST",
+            "caminho": "/api/integracao/v1/pagamentos",
+            "cabecalhos": {"Authorization": "Bearer <token de pagamento>", "Idempotency-Key": "<chave>"},
+            "corpo": {"tipo": "compromisso", "compromisso_id": 1, "valor_esperado_cents": 90000}
+          },
+          "resposta": {
+            "status": 200,
+            "corpo": {"resultado": "pago", "lancamento_id": 1}
+          }
+        },
+        {
+          "requisicao": {
+            "metodo": "POST",
+            "caminho": "/api/integracao/v1/pagamentos",
+            "cabecalhos": {"Authorization": "Bearer <token de pagamento>", "Idempotency-Key": "<chave>"},
+            "corpo": {"tipo": "compromisso", "compromisso_id": 1, "valor_esperado_cents": 89999}
+          },
+          "resposta": {
+            "status": 422,
+            "corpo": {
+              "detail": "Idempotency-Key já usada com outro pedido",
+              "codigo": "chave_reutilizada"
+            },
+            "cabecalhos_ausentes": ["Idempotency-Replayed"]
+          }
+        }
+      ]
     }
   ]
 }
