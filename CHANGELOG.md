@@ -22,6 +22,7 @@ Correções do code review (auth, If-Match da IA, offline, nativo).
 - `FINCONTROL_AVISOS_VENCIMENTO=0` desliga só os avisos de conta fixa e de compromisso (job diário, "Enviar agora" e a prévia de `GET /api/push/lembretes`, que ganha `avisos_vencimento_ativos`, com o mesmo significado do campo de `GET /api/integracao/v1/vencimentos` (o FinControl avisa de fato), e `variavel_avisos_vencimento_ligada`, só o que a variável diz); orçamento e resumo do mês seguem. Padrão: ligado.
 - `python -m app.exportar_lembretes_pessoais --saida <arquivo>` gera, só lendo o banco, o arquivo `0600` dos lembretes pessoais abertos para o Jarvis importar; recusa mais de 500.
 - `deploy/Caddyfile` ganha a linha `import /etc/caddy/sites/*.caddy` (site do Jarvis na mesma VPS; pasta ausente não é erro).
+- O APK do sabor `local` (release) passa a ser assinado com a mesma chave de release do `nuvem`, para poder ser atualizado por cima. Quem tinha a versão assinada com a chave de debug precisa desinstalá-la uma vez (apaga os dados dela).
 - Painel de vida, etapa 1A (só no modo servidor; no desktop e no Android com backend embutido as rotas novas dão 404 e o app segue como antes). **Os lembretes aparecem na tela, mas ainda não notificam**: nada avisa no celular.
   - Tela **Hoje** em `/`: lembretes de hoje e atrasados e as contas que vencem nos próximos 7 dias, com "Falta pagar no mês".
   - **Lembretes** próprios (`/lembretes`, `/api/lembretes`, migration `025`, só aditiva): com ou sem data e hora, repetição diária, semanal, mensal ou anual, concluir e reabrir, e criação sem internet.

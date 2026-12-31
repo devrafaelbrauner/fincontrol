@@ -11,7 +11,7 @@
 #   este           → sabor local, pacote .local ("FinControl local"), instala AO LADO dos dois.
 #
 # Uso: bash scripts/apk-local.sh [release|debug]
-#   release (padrão): só arm64-v8a, assinado com a chave de DEBUG (spike: nada vai ao usuário).
+#   release (padrão): só arm64-v8a, assinado com a chave de release (~/.fincontrol-keys).
 #   debug: pacote .local.teste, WebView inspecionável no chrome://inspect.
 set -euo pipefail
 
