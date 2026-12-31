@@ -261,6 +261,18 @@ def test_exportar_nao_altera_o_banco_nem_com_wal_e_servidor_no_ar(db, tmp_path, 
     db.rollback()
 
 
+def test_a_conexao_do_exportador_recusa_toda_escrita(db):
+    """A leitura só é segura porque a conexão não escreve: o teste cai se o modo somente leitura sair."""
+    conn = exp._abrir_somente_leitura(Path(app_db.DB_PATH))
+    try:
+        with pytest.raises(sqlite3.OperationalError):
+            conn.execute("INSERT INTO lembretes (id, titulo) VALUES (97, 'Escrita proibida de teste')")
+        with pytest.raises(sqlite3.OperationalError):
+            conn.execute("CREATE TABLE intruso_de_teste (a)")
+    finally:
+        conn.close()
+
+
 def test_o_comando_nao_chama_inicializar_nem_migrate_nem_connect_do_app(db, tmp_path, capsys, monkeypatch):
     tres_de_teste(db)
     from app import inicializacao
