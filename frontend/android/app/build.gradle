@@ -36,13 +36,12 @@ if (temAssinatura) {
 //
 // A checagem vive no taskGraph, e não aqui fora, porque este bloco é avaliado em
 // TODO build: fazê-la direto abortaria também o `assembleDebug`, que não precisa
-// de chave nenhuma. Só o release do sabor `nuvem` (o app de verdade) pede a chave —
-// `assembleRelease` inclui ele; o `local` assina com a chave de debug. Olha só as
+// de chave nenhuma. Só o release (dos dois sabores) pede a chave. Olha só as
 // tarefas deste módulo: as das bibliotecas (ex.: packageReleaseResources do
-// capacitor-android) entram em qualquer build de release, inclusive o do `local`.
+// capacitor-android) entram em qualquer build.
 gradle.taskGraph.whenReady { grafo ->
     def pedeRelease = grafo.allTasks.any {
-        it.project == project && it.name ==~ /(?i)(assemble|bundle|package|install)(Nuvem)?Release.*/
+        it.project == project && it.name ==~ /(?i)(assemble|bundle|package|install)(Nuvem|Local)?Release.*/
     }
     if (pedeRelease && !temAssinatura) {
         throw new GradleException(
@@ -87,7 +86,7 @@ android {
     // Sabores, lado a lado até o corte do programa android-local:
     // - nuvem: o APK de hoje (mesmo applicationId, assinatura e comportamento);
     // - local: backend Python embutido (Chaquopy), com pacote e nome próprios para
-    //   instalar ao lado do nuvem. Assina com a chave de debug: nada dele vai ao usuário.
+    //   instalar ao lado do nuvem. O release assina com a mesma chave do nuvem.
     // abiFilters em toda variante porque o Chaquopy os exige (lê só defaultConfig e
     // sabores, não buildType); o APK nuvem não tem .so, então o filtro não muda nada nele.
     flavorDimensions = ["modo"]
@@ -105,7 +104,11 @@ android {
         local {
             dimension "modo"
             applicationIdSuffix ".local"
-            signingConfig signingConfigs.debug
+            // Release assinado com a chave fixa do app; o debug segue na chave de debug
+            // (o signingConfig do buildType prevalece sobre o do sabor).
+            if (temAssinatura) {
+                signingConfig signingConfigs.release
+            }
             // Celulares atuais (e o emulador do Apple silicon); a wheel x86_64 do
             // pydantic-core serve a um emulador x86_64, acrescentando "x86_64" aqui.
             ndk { abiFilters "arm64-v8a" }
@@ -114,7 +117,7 @@ android {
 
     buildTypes {
         release {
-            // A assinatura de release mora no sabor `nuvem` (o `local` usa a de debug).
+            // A assinatura de release mora nos sabores.
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

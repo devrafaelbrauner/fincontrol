@@ -17,6 +17,7 @@ Correções do code review (auth, If-Match da IA, offline, nativo).
 
 ### Adicionado
 
+- O APK do sabor `local` (release) passa a ser assinado com a mesma chave de release do `nuvem`, para poder ser atualizado por cima. Quem tinha a versão assinada com a chave de debug precisa desinstalá-la uma vez (apaga os dados dela).
 - Painel de vida, etapa 1A (só no modo servidor; no desktop e no Android com backend embutido as rotas novas dão 404 e o app segue como antes). **Os lembretes aparecem na tela, mas ainda não notificam**: nada avisa no celular.
   - Tela **Hoje** em `/`: lembretes de hoje e atrasados e as contas que vencem nos próximos 7 dias, com "Falta pagar no mês".
   - **Lembretes** próprios (`/lembretes`, `/api/lembretes`, migration `025`, só aditiva): com ou sem data e hora, repetição diária, semanal, mensal ou anual, concluir e reabrir, e criação sem internet.
