@@ -141,13 +141,20 @@ def testar(db: sqlite3.Connection = Depends(get_db, scope="function")):
 
 @router.get("/lembretes")
 def previa_lembretes(db: sqlite3.Connection = Depends(get_db, scope="function")):
-    """O que o job do dia notificaria — sem enviar nem marcar como enviado."""
+    """O que o job do dia notificaria — sem enviar nem marcar como enviado.
+
+    `avisos_vencimento_ativos` tem aqui o mesmo significado que em
+    `GET /api/integracao/v1/vencimentos`: o FinControl avisa de fato as contas a vencer
+    (agendador e push ligados, a variável e ao menos um aparelho inscrito). O CONTEÚDO da prévia, porém, respeita só
+    `FINCONTROL_AVISOS_VENCIMENTO` (mostra o que há a avisar mesmo sem push configurado), e o
+    estado dessa variável sozinha vem em `variavel_avisos_vencimento_ligada`."""
     from .. import lembretes
     from ..util import competencia_de, hoje, somar_meses
 
-    pend = lembretes.pendencias(db)
+    avisos = lembretes.variavel_avisos_vencimento_ligada()
+    pend = lembretes.pendencias(db) if avisos else []
     msgs = lembretes._mensagens(pend)
-    comp = lembretes.pendencias_compromissos(db)
+    comp = lembretes.pendencias_compromissos(db) if avisos else []
     msgs.extend(lembretes._mensagens_compromissos(db, comp))
     # A prévia precisa cobrir TODO tipo de aviso do job — mentir por omissão
     # aqui é o usuário ver a lista vazia e às 8h chegar um push "inexistente".
@@ -160,7 +167,12 @@ def previa_lembretes(db: sqlite3.Connection = Depends(get_db, scope="function"))
         resumo = lembretes._mensagem_resumo(db, somar_meses(atual, -1), gerar_ia=False)
         if resumo:
             msgs.append(resumo)
-    return {"pendencias": pend, "notificacoes": msgs}
+    return {
+        "pendencias": pend,
+        "notificacoes": msgs,
+        "avisos_vencimento_ativos": lembretes.envia_avisos_de_vencimento(db),
+        "variavel_avisos_vencimento_ligada": avisos,
+    }
 
 
 @router.post("/lembretes")

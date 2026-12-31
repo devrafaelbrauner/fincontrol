@@ -19,3 +19,12 @@ description = "ID da chave pública minisign do updater do Tauri (não é segred
 condition = "AND"
 paths = ['''(^|/)frontend/src-tauri/tauri\.conf\.json$''']
 regexes = ['''^ACEB7DA9147F5610$''']
+
+# Token de integração do Jarvis (backend/app/token_integracao.py): `fcint_` + 43
+# caracteres urlsafe (secrets.token_urlsafe(32)). O marcador `fcint_<token>` usado nos
+# documentos não casa (tem `<`), nem um prefixo curto.
+[[rules]]
+id = "fincontrol-token-integracao"
+description = "Token de integração do FinControl com o Jarvis (fcint_ + 43 caracteres)"
+regex = '''fcint_[A-Za-z0-9_-]{43}'''
+keywords = ["fcint_"]

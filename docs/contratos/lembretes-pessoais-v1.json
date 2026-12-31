@@ -1,0 +1,30 @@
+{
+  "formato": "fincontrol-lembretes-pessoais",
+  "versao": 1,
+  "gerado_em": "2026-06-15T12:00:00Z",
+  "abertos": [
+    {
+      "id": 2,
+      "titulo": "Pagar o boleto de teste",
+      "nota": null,
+      "data": "2026-06-20",
+      "hora": "08:30",
+      "repeticao": "semanal",
+      "dia_ancora": null,
+      "criado_em": "2026-06-01 09:00:00"
+    },
+    {
+      "id": 1,
+      "titulo": "Regar as plantas de teste",
+      "nota": "Usar a água da chuva de teste",
+      "data": null,
+      "hora": null,
+      "repeticao": "nenhuma",
+      "dia_ancora": null,
+      "criado_em": "2026-06-01 09:00:00"
+    }
+  ],
+  "concluidos": {
+    "quantidade": 1
+  }
+}

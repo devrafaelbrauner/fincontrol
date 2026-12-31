@@ -9,14 +9,15 @@ from app.db import connect
 from app.routers import push
 from app.util import competencia_de, gerar_lancamentos_fixos, hoje, somar_meses
 
+from .conftest import limpar_movimento
+
 
 @pytest.fixture
 def db():
     conn = connect()
-    for tabela in ("lembretes_enviados", "lancamentos_fixos", "contas_fixas",
-                   "entradas", "lancamentos_variaveis", "insights_cache",
-                   "push_subscriptions", "compromissos"):
-        conn.execute(f"DELETE FROM {tabela}")
+    # Tudo que gera aviso (inclusive compromissos, que a fixture antiga esquecia e
+    # deixavam o resíduo de outros arquivos vazar para a prévia conforme a ordem).
+    limpar_movimento(conn)
     # Um aparelho inscrito: sem nenhum, enviar_lembretes sai cedo de propósito.
     conn.execute("INSERT INTO push_subscriptions (endpoint, p256dh, auth) VALUES ('x', 'y', 'z')")
     conn.commit()

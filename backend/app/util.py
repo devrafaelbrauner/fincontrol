@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 from pydantic import AfterValidator
 
 TZ = ZoneInfo("America/Sao_Paulo")
-RE_COMPETENCIA = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+RE_COMPETENCIA = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
 RE_DATA = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -69,7 +69,8 @@ def brl(cents: int) -> str:
 
 
 def validar_competencia(competencia: str) -> None:
-    if not RE_COMPETENCIA.match(competencia):
+    # fullmatch: `$` casaria antes de um "\n" final, e "2026-06\n" passaria.
+    if not RE_COMPETENCIA.fullmatch(competencia):
         raise ValueError("Competência deve estar no formato YYYY-MM")
 
 

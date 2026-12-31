@@ -487,6 +487,12 @@ def _ja_enviadas(db: sqlite3.Connection, chaves: list[str]) -> set[str]:
     return {r["chave"] for r in rows}
 
 
+def ha_aparelho_inscrito(db: sqlite3.Connection) -> bool:
+    """Há alguma assinatura na tabela? É a pergunta do job: ele envia a todas, sem filtrar por validade
+    (`push.enviar`), e só apaga uma ao receber 404/410 do serviço de push."""
+    return db.execute("SELECT 1 FROM push_subscriptions LIMIT 1").fetchone() is not None
+
+
 def enviar_lembretes(db: sqlite3.Connection, hoje_: date | None = None, forcar: bool = False) -> dict:
     """Roda o job do dia. Idempotente: rodar de novo não repete o que já saiu.
 
@@ -501,17 +507,22 @@ def enviar_lembretes(db: sqlite3.Connection, hoje_: date | None = None, forcar: 
     # as chaves de dedup: senão a instalação nova (VAPID configurado, PWA ainda
     # não instalada) perderia o primeiro dia de avisos e o resumo do mês inteiro,
     # depois de pagar a chamada de IA para ninguém ler.
-    if not db.execute("SELECT 1 FROM push_subscriptions LIMIT 1").fetchone():
+    if not ha_aparelho_inscrito(db):
         return {"notificacoes": [], "motivo": "nenhum aparelho inscrito"}
 
-    pend = pendencias(db, hoje_)
+    # Com os avisos de vencimento desligados (o Jarvis os assumiu), nada de conta fixa nem de
+    # compromisso sai daqui, nem pelo "Enviar agora": orçamento e resumo do mês continuam.
+    avisos = variavel_avisos_vencimento_ligada()
+    if not avisos:
+        _log.info("avisos_vencimento_desligados: conta fixa e compromisso não são avisados aqui.")
+    pend = pendencias(db, hoje_) if avisos else []
     if not forcar:
         vistas = _ja_enviadas(db, [p["chave"] for p in pend])
         pend = [p for p in pend if p["chave"] not in vistas]
     msgs = _mensagens(pend)
 
     # Compromissos a vencer — mesma dedup por chave dos avisos de conta fixa.
-    comp = pendencias_compromissos(db, hoje_)
+    comp = pendencias_compromissos(db, hoje_) if avisos else []
     if not forcar:
         vistas = _ja_enviadas(db, [p["chave"] for p in comp])
         comp = [p for p in comp if p["chave"] not in vistas]
@@ -565,6 +576,27 @@ def agendador_habilitado() -> bool:
     if os.environ.get("FINCONTROL_AGENDADOR", "1") == "0":
         return False
     return push.habilitado()
+
+
+def variavel_avisos_vencimento_ligada() -> bool:
+    """Só o que a variável de ambiente diz sobre os avisos de conta fixa e de compromisso.
+
+    Não é a pergunta do Jarvis (`envia_avisos_de_vencimento` é): o campo de API
+    `avisos_vencimento_ativos` tem um significado só, o daquela função.
+
+    `FINCONTROL_AVISOS_VENCIMENTO=0` os desliga, e só o texto exato `0`: é o jeito de o
+    Jarvis assumi-los sem o dono ouvir cada um duas vezes. Os alertas de orçamento e o
+    resumo do mês seguem, o que `FINCONTROL_AGENDADOR=0` não permitiria: esta variável não
+    substitui o agendador. Lida a cada chamada, não no import."""
+    return os.environ.get("FINCONTROL_AVISOS_VENCIMENTO", "1") != "0"
+
+
+def envia_avisos_de_vencimento(db: sqlite3.Connection) -> bool:
+    """A pergunta que o Jarvis faz (campo `avisos_vencimento_ativos` do GET de integração):
+    o job diário de fato avisaria uma conta a vencer? Precisa do agendador, do aviso ligado E de
+    pelo menos um aparelho inscrito: sem ele o job sai antes de avisar, e dizer `true` deixaria
+    o Jarvis calado e o vencimento sem aviso."""
+    return agendador_habilitado() and variavel_avisos_vencimento_ligada() and ha_aparelho_inscrito(db)
 
 
 def _segundos_ate(hora: int, agora: datetime | None = None) -> float:

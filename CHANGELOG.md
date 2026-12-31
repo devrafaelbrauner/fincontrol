@@ -11,12 +11,18 @@ Correções do code review (auth, If-Match da IA, offline, nativo).
 
 ### Segurança
 
+- `/api/integracao/*` passa a responder 404 no endereço público (`deploy/Caddyfile`, antes do `@backend`): a integração com o Jarvis só vale de dentro da VPS, por `127.0.0.1:8000`, e um token vazado não funciona de fora. A regra `fincontrol-token-integracao` do gitleaks barra um token `fcint_` commitado. Na VPS, copie o `deploy/Caddyfile` para `/etc/caddy/Caddyfile` antes de rodar o `deploy.sh` (ver `docs/integracao-jarvis.md`).
 - Cadastrar passkey passa a exigir a senha atual e, com MFA ativo, o código do app autenticador (`POST /api/auth/webauthn/register/begin`, 5 por minuto; falha é 403). Antes bastava a sessão, e uma sessão roubada podia cadastrar uma passkey, que substitui senha e TOTP. Passkeys já cadastradas não mudam: confira a lista em Configurações e remova as que não reconhecer.
 - A primeira ativação do MFA passa a exigir a senha atual (`/api/auth/mfa/iniciar` e `/mfa/confirmar`, 403), e remover uma passkey exige a mesma prova do cadastro (senha e, com MFA ativo, o código; 5 por minuto). Antes, uma sessão roubada podia ligar o MFA do atacante e apagar as passkeys, trancando o dono fora.
 - Código TOTP só é aceito com 6 dígitos ASCII, em todas as rotas. Antes, o mesmo código em dígitos de largura total escapava do anti-replay.
 
 ### Adicionado
 
+- Integração com o Jarvis (`docs/integracao-jarvis.md`, contrato em `docs/contratos/integracao-v1.json`): `GET /api/integracao/v1/vencimentos` e `POST /api/integracao/v1/pagamentos` (conta fixa ou compromisso, uma vez por `Idempotency-Key`, o mesmo lançamento que o app cria), fechadas a um token restrito e revogável (`python -m app.token_integracao`, migração `026`, só aditiva).
+- A competência (`AAAA-MM`) deixa de aceitar quebra de linha no fim em todas as rotas que a recebem (antes `2026-06\n` passava e, na integração, gravava um lançamento "pago" fantasma). A integração também devolve 422 para id acima de 2^63-1 (antes 500) e não paga um mês fechado que a leitura não lista.
+- `FINCONTROL_AVISOS_VENCIMENTO=0` desliga só os avisos de conta fixa e de compromisso (job diário, "Enviar agora" e a prévia de `GET /api/push/lembretes`, que ganha `avisos_vencimento_ativos`, com o mesmo significado do campo de `GET /api/integracao/v1/vencimentos` (o FinControl avisa de fato: agendador, variável e ao menos um aparelho inscrito), e `variavel_avisos_vencimento_ligada`, só o que a variável diz); orçamento e resumo do mês seguem. Padrão: ligado.
+- `python -m app.exportar_lembretes_pessoais --saida <arquivo>` gera, só lendo o banco, o arquivo `0600` dos lembretes pessoais abertos para o Jarvis importar; recusa mais de 500.
+- `deploy/Caddyfile` ganha a linha `import /etc/caddy/sites/*.caddy` (site do Jarvis na mesma VPS; pasta ausente não é erro).
 - O APK do sabor `local` (release) passa a ser assinado com a mesma chave de release do `nuvem`, para poder ser atualizado por cima. Quem tinha a versão assinada com a chave de debug precisa desinstalá-la uma vez (apaga os dados dela).
 - Painel de vida, etapa 1A (só no modo servidor; no desktop e no Android com backend embutido as rotas novas dão 404 e o app segue como antes). **Os lembretes aparecem na tela, mas ainda não notificam**: nada avisa no celular.
   - Tela **Hoje** em `/`: lembretes de hoje e atrasados e as contas que vencem nos próximos 7 dias, com "Falta pagar no mês".
