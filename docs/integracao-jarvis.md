@@ -40,6 +40,17 @@ responde **404** a `/api/integracao` e `/api/integracao/*` no endereço público
 encaminhar `/api/*` ao backend. Um token vazado só vale de dentro da máquina. O próprio token
 continua sendo a segunda camada.
 
+### Teto de pedidos e tentativas com token errado
+
+As duas rotas aceitam 120 pedidos por minuto por endereço de quem chama (`429` acima disso). O
+teto vale para chamadas com **token válido**: um token errado responde `401` sem entrar na
+conta, porque o FastAPI confere a credencial antes de o limitador ver o pedido. Decisão: não
+contar o `401`. O balde é por endereço, e o Jarvis chama de `127.0.0.1`, o mesmo endereço de
+qualquer outro processo local; contar as falhas deixaria esse processo esgotar o teto e
+trancar o Jarvis fora da leitura e do pagamento, um dano maior que o que se evita. O que
+protege o token é o tamanho dele (256 bits, só o hash no banco) e a rota não ser alcançável
+pelo endereço público. Cada tentativa errada custa uma varredura de poucas linhas.
+
 O mesmo `deploy/Caddyfile` tem, fora do bloco do site, a linha:
 
 ```
@@ -93,12 +104,35 @@ cp deploy/Caddyfile /etc/caddy/Caddyfile
   resumo do mês. É por isso que ela existe: `FINCONTROL_AGENDADOR=0` calaria tudo isso também.
 
 O Jarvis só assume os avisos quando lê `avisos_vencimento_ativos: false` no `GET` de
-vencimentos. Esse campo é falso quando a variável vale `0`, quando `FINCONTROL_AGENDADOR=0` ou
-quando não há chaves de push (o FinControl não avisaria mesmo). Enquanto o campo é verdadeiro o
-Jarvis não avisa: assim ninguém é avisado duas vezes nem nenhuma vez.
+vencimentos. Esse campo é falso quando a variável vale `0`, quando `FINCONTROL_AGENDADOR=0`,
+quando não há chaves de push ou **quando nenhum aparelho está inscrito** (o FinControl não
+avisaria mesmo: o job diário sai com "nenhum aparelho inscrito"). Enquanto o campo é
+verdadeiro o Jarvis não avisa: assim ninguém é avisado duas vezes nem nenhuma vez.
+
+"Aparelho inscrito" é qualquer linha da tabela de assinaturas: o job envia a todas, sem
+conferir validade, e só apaga uma quando o serviço de push responde 404/410. Uma assinatura
+expirada ainda conta (`true`) até o próximo envio apagá-la; a partir daí, sem outra, o campo
+passa a `false`.
+
+O que isso faz no Jarvis quando o único aparelho sai e volta (ele lê o campo a cada 5 minutos):
+
+- **Sai** (campo vira `false`): o Jarvis passa a avisar a partir do dia seguinte ao último lote
+  do FinControl (`nao_avisa_desde` + 1 dia, nunca antes do dia de corte). O que era devido
+  antes disso ele trata como já avisado, então não repete o que o FinControl mandou. No
+  intervalo não há aviso duplo: o FinControl não envia sem aparelho.
+- **Volta** (campo vira `true`): o Jarvis para e volta a `Aguardando o FinControl`. O FinControl
+  não gravou chave de envio enquanto estava sem aparelho, então o primeiro job depois do
+  retorno solta o que estiver devido naquele dia e o atraso ainda dentro de 60 dias; é um
+  lote único, não um aviso contínuo, porque a chave de cada item impede a repetição. Pode
+  repetir, uma vez, um aviso que o Jarvis já mandou no intervalo.
+- **Vencimento sem aviso**: no dia em que o aparelho sai, depois do lote das 08:00 do
+  FinControl, o Jarvis só começa no dia seguinte. Perde-se, no máximo, o aviso de antecedência
+  desse dia; o "vence hoje" e o de atraso daquele item o Jarvis ainda envia. Antes desta
+  correção o campo ficava `true` sem aparelho e ninguém avisava, por tempo indefinido.
 
 O nome `avisos_vencimento_ativos` quer dizer a mesma coisa em todo lugar: **o FinControl avisa
-de fato as contas a vencer** (agendador e push ligados E a variável diferente de `0`). Ele
+de fato as contas a vencer** (agendador e push ligados, ao menos um aparelho inscrito E a
+variável diferente de `0`). Ele
 aparece no `GET` de vencimentos e na prévia (`GET /api/push/lembretes`, a mesma resposta da
 tela de configurações), e os dois concordam em toda combinação. Para conferir antes da virada,
 olhe esse campo na prévia: tem de estar `false`. A prévia traz também
@@ -125,8 +159,13 @@ lê-los. A ponte é um arquivo, gerado por quem tem acesso ao servidor:
 
 ```bash
 cd /opt/fincontrol/backend
-.venv/bin/python -m app.exportar_lembretes_pessoais --saida ~/lembretes-pessoais.json
+sudo -u fincontrol .venv/bin/python -m app.exportar_lembretes_pessoais --saida /opt/fincontrol/backend/data/lembretes-pessoais.json
 ```
+
+Rode como o usuário do serviço (`fincontrol`), como os comandos do token: como `root`, com o
+serviço parado, o SQLite pode criar os arquivos `-wal`/`-shm` do banco pertencentes a `root`, e
+o serviço, ao subir, deixa de conseguir abri-los. Como outro usuário comum o comando falha com
+"Falha ao ler o banco". O arquivo fica em `data/`, que é do `fincontrol` e não é público.
 
 - Grava só os **abertos** (id, título, nota, data, hora, repetição, dia âncora e criação) e a
   **quantidade** dos concluídos, no formato `fincontrol-lembretes-pessoais`, versão 1
