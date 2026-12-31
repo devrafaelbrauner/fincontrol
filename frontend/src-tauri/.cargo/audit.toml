@@ -24,4 +24,8 @@ ignore = [
     # sai vazio). A exceção vale pelo ID: o zbus 5 usado pelos plugins do Tauri tem de ficar
     # em >= 5.19.1. Sai quando o keyring deixar de trazer o zbus 4.
     "RUSTSEC-2026-0724",
+    # Mesmo zbus 4.4.0 não compilado, e o zvariant 4.2.0 que só ele (e o zbus_names 3) puxa.
+    # As linhas em uso têm de ficar em zbus >= 5.19.2 e zvariant >= 5.15.2.
+    "RUSTSEC-2026-0740",
+    "RUSTSEC-2026-0741",
 ]
