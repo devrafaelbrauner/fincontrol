@@ -120,3 +120,11 @@ def test_documentacao_e_exemplos_nao_trazem_token_nem_dado_real():
     for arquivo in (DOC, RAIZ / "CHANGELOG.md", RAIZ / "docs" / "contratos" / "lembretes-pessoais-v1.json"):
         assert not re.search(r"fcint_[A-Za-z0-9_-]{43}", arquivo.read_text(encoding="utf-8")), arquivo.name
     assert "fcint_<token>" in DOC.read_text(encoding="utf-8")
+
+
+def test_comandos_do_token_carregam_o_env():
+    """Sem o `.env` o comando recusa com `FINCONTROL_ENV ausente`: os três levam o `set -a`."""
+    linhas = [l for l in DOC.read_text(encoding="utf-8").splitlines() if "-m app.token_integracao" in l]
+    assert {l.split("token_integracao ")[1].split()[0].strip("'") for l in linhas} == {"criar", "listar", "revogar"}
+    for linha in linhas:
+        assert "set -a; . ./.env; set +a;" in linha, linha

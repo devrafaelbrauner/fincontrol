@@ -21,13 +21,13 @@ O contrato, com exemplos, está em `docs/contratos/integracao-v1.json`.
 
 O token só nasce e só morre por quem tem acesso ao servidor: nenhuma rota HTTP o cria. Ele é
 mostrado **uma vez**, na criação; no banco fica só o hash. No servidor, como o usuário do
-serviço:
+serviço e **carregando o `.env`** (sem ele o comando recusa com `FINCONTROL_ENV ausente`):
 
 ```bash
 cd /opt/fincontrol/backend
-.venv/bin/python -m app.token_integracao criar --nome jarvis --escopos leitura,pagar
-.venv/bin/python -m app.token_integracao listar
-.venv/bin/python -m app.token_integracao revogar --nome jarvis
+sudo -u fincontrol bash -c 'set -a; . ./.env; set +a; .venv/bin/python -m app.token_integracao criar --nome jarvis --escopos leitura,pagar'
+sudo -u fincontrol bash -c 'set -a; . ./.env; set +a; .venv/bin/python -m app.token_integracao listar'
+sudo -u fincontrol bash -c 'set -a; . ./.env; set +a; .venv/bin/python -m app.token_integracao revogar --nome jarvis'
 ```
 
 O valor tem a forma `fcint_<token>`. Se ele vazar, revogue e crie outro. O repositório tem
