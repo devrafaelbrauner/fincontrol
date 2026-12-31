@@ -220,7 +220,10 @@ def test_vencimentos_sem_parametros_usa_30_e_30(db, cliente, tok_ler):
 
 
 @pytest.fixture
-def push_ligado(monkeypatch):
+def push_ligado(db, monkeypatch):
+    """Push configurado e UM aparelho inscrito: o que o job diário precisa para avisar de fato."""
+    db.execute("INSERT INTO push_subscriptions (endpoint, p256dh, auth) VALUES ('aparelho-de-teste', 'y', 'z')")
+    db.commit()
     monkeypatch.setattr(push, "VAPID_PUBLIC", "pub-de-teste")
     monkeypatch.setattr(push, "vapid_privada", lambda: "priv-de-teste")
     monkeypatch.delenv("FINCONTROL_AGENDADOR", raising=False)
@@ -284,6 +287,41 @@ def test_previa_e_integracao_dizem_o_mesmo_em_avisos_vencimento_ativos(
     assert bool(previa["pendencias"]) is (avisos != "0")
 
 
+def test_sem_aparelho_inscrito_o_campo_diz_falso_nos_dois_lugares(db, autenticado, cliente, tok_ler, push_ligado):
+    """Variável ligada e agendador rodando, mas a tabela vazia: o job sai com "nenhum aparelho inscrito"
+    e ninguém é avisado. O campo tem de dizer `false` para o Jarvis assumir, não `true`."""
+    assert cliente.get(VENC, headers=bearer(tok_ler)).json()["avisos_vencimento_ativos"] is True
+    db.execute("DELETE FROM push_subscriptions")
+    db.commit()
+
+    assert cliente.get(VENC, headers=bearer(tok_ler)).json()["avisos_vencimento_ativos"] is False
+    assert autenticado.get("/api/push/lembretes").json()["avisos_vencimento_ativos"] is False
+    assert lembretes.enviar_lembretes(db, HOJE)["motivo"] == "nenhum aparelho inscrito"
+
+
+def test_aparelho_expirado_conta_ate_o_job_apagar_e_ai_o_campo_vira_falso(
+        db, cliente, tok_ler, push_ligado, monkeypatch):
+    """O job usa toda assinatura da tabela, sem filtrar por validade: a expirada só some quando o envio
+    recebe 404/410. Até lá o job ainda tenta avisar (`true`); depois do envio a tabela esvazia (`false`)."""
+    import pywebpush
+
+    class Resposta:
+        status_code = 410
+
+    def webpush_expirado(**_):
+        raise pywebpush.WebPushException("expirada", response=Resposta())
+
+    monkeypatch.setattr(pywebpush, "webpush", webpush_expirado)
+    cria_conta(db, "Aluguel de teste", HOJE.day)
+
+    assert cliente.get(VENC, headers=bearer(tok_ler)).json()["avisos_vencimento_ativos"] is True
+    r = lembretes.enviar_lembretes(db, HOJE)
+
+    assert [n["dispositivos"] for n in r["notificacoes"]] == [0]
+    assert contar(db, "push_subscriptions") == 0
+    assert cliente.get(VENC, headers=bearer(tok_ler)).json()["avisos_vencimento_ativos"] is False
+
+
 def test_o_campo_e_lido_a_cada_pedido(db, cliente, tok_ler, push_ligado, monkeypatch):
     antes = contar(db, "lancamentos_fixos")
     assert cliente.get(VENC, headers=bearer(tok_ler)).json()["avisos_vencimento_ativos"] is True
@@ -304,13 +342,13 @@ def test_o_campo_diz_a_verdade_do_job_diario(db, push_ligado, monkeypatch):
     cria_compromisso(db, "IPVA de teste", None, "2026-06-16", 50000)
 
     monkeypatch.setenv("FINCONTROL_AVISOS_VENCIMENTO", "0")
-    assert lembretes.envia_avisos_de_vencimento() is False
+    assert lembretes.envia_avisos_de_vencimento(db) is False
     assert lembretes.enviar_lembretes(db, HOJE)["notificacoes"] == []
     assert lembretes.enviar_lembretes(db, HOJE, forcar=True)["notificacoes"] == []
     assert enviados == []
 
     monkeypatch.setenv("FINCONTROL_AVISOS_VENCIMENTO", "1")
-    assert lembretes.envia_avisos_de_vencimento() is True
+    assert lembretes.envia_avisos_de_vencimento(db) is True
     lembretes.enviar_lembretes(db, HOJE)
     assert sorted(enviados) == ["Compromisso vence amanhã", "Vence hoje"]
 
@@ -457,9 +495,10 @@ def test_conta_ja_paga_responde_ja_paga_sem_conferir_o_valor(db, cliente, tok):
 def test_pagar_uma_conta_nao_materializa_as_outras(db, cliente, tok):
     a = cria_conta(db, "Aluguel de teste", 20, 10000)
     b = cria_conta(db, "Luz de teste", 10, 7000)
+    cria_lancamento(db, a, "2026-05", 10000)  # o mês fechado que a leitura lista; só `a` o tem
 
     assert pagar(cliente, tok, "chave-0001", a, 10000, competencia="2026-07").json() == {"resultado": "pago"}
-    assert contar(db, "lancamentos_fixos") == 1
+    assert contar(db, "lancamentos_fixos") == 2
     assert pagar(cliente, tok, "chave-0002", a, 10000, competencia="2026-05").json() == {"resultado": "pago"}
     assert contar(db, "lancamentos_fixos") == 2
     assert lancamento(db, b, "2026-07") is None and lancamento(db, b, "2026-05") is None
@@ -481,6 +520,7 @@ def test_hoje_e_lido_uma_vez_por_pedido(db, cliente, tok, tok_ler, monkeypatch):
 
     monkeypatch.setattr(integracao, "hoje", hoje_que_anda)
     conta = cria_conta(db, "Aluguel de teste", 10, 10000)
+    cria_lancamento(db, conta, "2026-05", 10000)
 
     # 2026-05 está na janela da primeira leitura (maio a agosto) e fora da segunda (junho a setembro).
     r = pagar(cliente, tok, "chave-0001", conta, 10000, competencia="2026-05")

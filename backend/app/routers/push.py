@@ -145,7 +145,7 @@ def previa_lembretes(db: sqlite3.Connection = Depends(get_db, scope="function"))
 
     `avisos_vencimento_ativos` tem aqui o mesmo significado que em
     `GET /api/integracao/v1/vencimentos`: o FinControl avisa de fato as contas a vencer
-    (agendador e push ligados E a variável). O CONTEÚDO da prévia, porém, respeita só
+    (agendador e push ligados, a variável e ao menos um aparelho inscrito). O CONTEÚDO da prévia, porém, respeita só
     `FINCONTROL_AVISOS_VENCIMENTO` (mostra o que há a avisar mesmo sem push configurado), e o
     estado dessa variável sozinha vem em `variavel_avisos_vencimento_ligada`."""
     from .. import lembretes
@@ -170,7 +170,7 @@ def previa_lembretes(db: sqlite3.Connection = Depends(get_db, scope="function"))
     return {
         "pendencias": pend,
         "notificacoes": msgs,
-        "avisos_vencimento_ativos": lembretes.envia_avisos_de_vencimento(),
+        "avisos_vencimento_ativos": lembretes.envia_avisos_de_vencimento(db),
         "variavel_avisos_vencimento_ligada": avisos,
     }
 

@@ -167,3 +167,42 @@ def test_ler_nunca_escreve_movimento(db, cliente, tok):
         assert cliente.get(f"{VENC}{consulta}", headers=bearer(tok)).status_code == 200
 
     assert fotografia() == antes
+
+
+def test_atraso_60_e_a_janela_da_tela_do_proprio_fincontrol(db, cliente, tok, autenticado, monkeypatch):
+    """O Jarvis pede `atraso_dias=60`, o teto. A tela do FinControl (`/api/vencimentos`) usa o mesmo 60,
+    então com `dias=31` as duas listas têm os mesmos itens; o vencido há 61 dias fica fora das duas."""
+    monkeypatch.setattr("app.routers.vencimentos.hoje", lambda: HOJE)
+    cria_compromisso(db, "Ha 60 de teste", "2026-04-16")
+    cria_compromisso(db, "Ha 61 de teste", "2026-04-15")
+    cria_compromisso(db, "Ha 10 de teste", "2026-06-05")
+    cria_compromisso(db, "Daqui a 31 de teste", "2026-07-16")
+    conta = db.execute(
+        "INSERT INTO contas_fixas (nome, dia_vencimento, valor_estimado_cents, criado_em)"
+        " VALUES ('Fixa do mes anterior de teste', 20, 5000, '2025-01-01 12:00:00')").lastrowid
+    db.execute("INSERT INTO lancamentos_fixos (conta_fixa_id, competencia, valor_cents) VALUES (?, '2026-05', 5000)",
+               (conta,))
+    db.commit()
+
+    integracao = cliente.get(f"{VENC}?dias=31&atraso_dias=60", headers=bearer(tok)).json()
+    tela = autenticado.get("/api/vencimentos?dias=31").json()
+
+    chave = lambda i: (i["tipo"], i["nome"], i["valor_cents"], i["vencimento"], i["status"])  # noqa: E731
+    assert [chave(i) for i in integracao["itens"]] == [chave(i) for i in tela["itens"]]
+    assert integracao["falta_pagar_mes_cents"] == tela["falta_pagar_mes_cents"]
+    nomes = {i["nome"] for i in integracao["itens"]}
+    assert "Ha 60 de teste" in nomes and "Ha 61 de teste" not in nomes
+    assert "Fixa do mes anterior de teste" in nomes
+
+
+def test_conta_fixa_vencida_ha_mais_de_um_mes_nao_aparece_nem_com_atraso_60(db, cliente, tok):
+    """A conta fixa só é projetada do mês anterior em diante (a mesma regra da tela e do job): uma
+    competência de dois meses atrás, mesmo em aberto, não é listada. O compromisso vale pela data (60 dias)."""
+    conta = db.execute(
+        "INSERT INTO contas_fixas (nome, dia_vencimento, valor_estimado_cents, criado_em)"
+        " VALUES ('Fixa de abril de teste', 20, 5000, '2025-01-01 12:00:00')").lastrowid
+    db.execute("INSERT INTO lancamentos_fixos (conta_fixa_id, competencia, valor_cents) VALUES (?, '2026-04', 5000)",
+               (conta,))
+    db.commit()
+
+    assert f"fixa:{conta}:2026-04" not in ids(cliente, tok, "?atraso_dias=60")

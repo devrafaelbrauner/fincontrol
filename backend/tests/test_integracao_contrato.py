@@ -138,7 +138,9 @@ def _sem_gerado_em(corpo):
 @pytest.mark.parametrize("caso", CONTRATO["casos"], ids=lambda c: c["nome"])
 def test_o_app_real_responde_o_que_o_contrato_escreve(caso, db, cliente, monkeypatch):
     monkeypatch.setattr(integracao, "hoje", lambda: date.fromisoformat(caso["hoje"]))
-    # Push configurado e variável ausente: o FinControl envia os avisos, salvo se o preparo desligar.
+    # Push configurado, um aparelho inscrito e variável ausente: o FinControl envia os avisos, salvo se o
+    # preparo desligar.
+    db.execute("INSERT INTO push_subscriptions (endpoint, p256dh, auth) VALUES ('aparelho-de-teste', 'y', 'z')")
     monkeypatch.setattr(push, "VAPID_PUBLIC", "pub-de-teste")
     monkeypatch.setattr(push, "vapid_privada", lambda: "priv-de-teste")
     monkeypatch.delenv("FINCONTROL_AGENDADOR", raising=False)

@@ -398,9 +398,68 @@ def test_competencia_fora_da_janela_e_422_e_nada_e_gerado(db, cliente, tok):
         r = pagar_fixa(cliente, tok, "chave-0001", conta, 10000, competencia=competencia)
         assert (r.status_code, r.json()["codigo"]) == (422, "competencia_fora_da_janela"), competencia
     assert contar(db, "lancamentos_fixos") == 0 and contar(db, "integracao_operacoes") == 0
-    # Os limites da janela (mês anterior e o segundo à frente) passam.
+    # Os limites da janela (mês anterior e o segundo à frente) passam; o mês anterior, com o lançamento que o GET lista.
+    cria_lancamento(db, conta, 10000, competencia="2026-05")
     assert pagar_fixa(cliente, tok, "chave-0002", conta, 10000, competencia="2026-05").json() == {"resultado": "pago"}
     assert pagar_fixa(cliente, tok, "chave-0003", conta, 10000, competencia="2026-08").json() == {"resultado": "pago"}
+
+
+def test_competencia_com_quebra_de_linha_final_e_422_e_nao_grava_lancamento_fantasma(db, cliente, tok):
+    """`$` casava antes do `\\n` final: a string passava, entrava na janela e gravava uma linha "paga"
+    com a competência literal `2026-06\\n`, enquanto o item real seguia em aberto."""
+    conta = cria_conta(db, "Aluguel de teste")
+
+    for competencia in ("2026-06\n", "2026-06\n\n", " 2026-06"):
+        r = pagar_fixa(cliente, tok, "chave-0001", conta, 10000, competencia=competencia)
+        assert r.status_code == 422, competencia
+    assert contar(db, "lancamentos_fixos") == 0 and contar(db, "integracao_operacoes") == 0
+
+
+def test_o_post_nao_paga_competencia_que_o_get_esconde(db, cliente, tok):
+    """Mês anterior sem lançamento, ou com vencimento anterior à criação da conta: o GET não os lista,
+    então o POST recusa (404, como qualquer item que não existe) sem criar lançamento retroativo."""
+    nova = db.execute(  # criada em 10/06 (dia 15, 12:00 UTC), vencimento dia 5
+        "INSERT INTO contas_fixas (nome, dia_vencimento, valor_estimado_cents, criado_em)"
+        " VALUES ('Nova de teste', 5, 10000, '2026-06-10 12:00:00')").lastrowid
+    antiga = cria_conta(db, "Antiga sem lançamento de teste", dia=5)
+    com_lancamento = cria_conta(db, "Antiga com lançamento de teste", dia=5)
+    cria_lancamento(db, com_lancamento, 10000, competencia="2026-05")
+    nova_com_lancamento = db.execute(  # o app gerou o mês anterior para ela, mas vence antes de ela existir
+        "INSERT INTO contas_fixas (nome, dia_vencimento, valor_estimado_cents, criado_em)"
+        " VALUES ('Nova gerada de teste', 5, 10000, '2026-06-10 12:00:00')").lastrowid
+    cria_lancamento(db, nova_com_lancamento, 10000, competencia="2026-05")
+    db.commit()
+    listados = {i["id"] for i in cliente.get(f"{VENC}?atraso_dias=60", headers=bearer(tok)).json()["itens"]}
+
+    for n, conta in enumerate((nova, antiga, nova_com_lancamento)):
+        assert f"fixa:{conta}:2026-05" not in listados
+        r = pagar_fixa(cliente, tok, f"chave-000{n}", conta, 10000, competencia="2026-05")
+        assert (r.status_code, r.json()["codigo"]) == (404, "item_inexistente"), conta
+    assert contar(db, "integracao_operacoes") == 0
+    assert lancamento_fixo(db, nova, "2026-05") is None and lancamento_fixo(db, antiga, "2026-05") is None
+    assert lancamento_fixo(db, nova_com_lancamento, "2026-05")["data_pagamento"] is None
+    # O que o GET lista, o POST paga.
+    assert f"fixa:{com_lancamento}:2026-05" in listados
+    assert pagar_fixa(cliente, tok, "chave-0009", com_lancamento, 10000, competencia="2026-05").json() == {
+        "resultado": "pago"}
+
+
+@pytest.mark.parametrize("grande", [2**63, 10**30])
+def test_id_acima_de_64_bits_e_422_e_nunca_500_nas_duas_rotas(db, cliente, tok, grande):
+    """`sqlite3` levanta OverflowError para inteiro acima de 2^63-1; o teto fica no esquema."""
+    for corpo in (
+        {"tipo": "fixa", "conta_fixa_id": grande, "competencia": "2026-06", "valor_esperado_cents": 100},
+        {"tipo": "compromisso", "compromisso_id": grande, "valor_esperado_cents": 100},
+    ):
+        r = cliente.post(PAG, json=corpo, headers={**bearer(tok), "Idempotency-Key": "chave-0001"})
+        assert r.status_code == 422, corpo
+    assert contar(db, "integracao_operacoes") == 0
+
+
+def test_o_maior_id_de_64_bits_passa_o_esquema_e_e_404(db, cliente, tok):
+    maximo = 2**63 - 1
+    assert pagar_fixa(cliente, tok, "chave-0001", maximo, 100).status_code == 404
+    assert pagar_comp(cliente, tok, "chave-0002", maximo, 100).status_code == 404
 
 
 # ---------- relógio ----------
@@ -416,6 +475,7 @@ def test_hoje_e_lido_uma_vez_por_pedido_nos_dois_tipos(db, cliente, tok, monkeyp
     monkeypatch.setattr("app.routers.integracao.hoje", hoje_que_anda)
     cid = cria_compromisso(db, total=30000)
     conta = cria_conta(db, "Aluguel de teste", dia=10)
+    cria_lancamento(db, conta, 10000, competencia="2026-05")  # o mês fechado que a leitura lista
 
     assert pagar_comp(cliente, tok, "chave-0001", cid, 30000).json()["resultado"] == "pago"
     assert leituras == [date(2026, 6, 30)]

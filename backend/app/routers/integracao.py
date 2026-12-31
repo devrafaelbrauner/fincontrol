@@ -21,7 +21,7 @@ import hmac
 import json
 import re
 import sqlite3
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
@@ -32,14 +32,15 @@ from ..auth import limiter
 from ..db import get_db
 from ..lembretes import envia_avisos_de_vencimento
 from ..token_integracao import hash_token
-from ..util import competencia_de, hoje, somar_meses, validar_competencia
-from ..vencimentos import proximos_detalhados
+from ..util import competencia_de, hoje, somar_meses, validar_competencia, vencimento
+from ..vencimentos import dia_da_criacao, competencia_listada, proximos_detalhados
 
 router = APIRouter(prefix="/integracao/v1", tags=["integracao"])
 
 _RE_TOKEN = re.compile(r"^fcint_[A-Za-z0-9_-]{43}$")
 _RE_CHAVE = re.compile(r"^[A-Za-z0-9_.:-]{8,128}$")
 _ROTA_PAGAMENTOS = "POST /integracao/v1/pagamentos"
+_ID_MAX = 2**63 - 1  # acima disso o sqlite3 levanta OverflowError (500); aqui vira 422
 
 
 def _competencia_valida(valor: str) -> str:
@@ -56,7 +57,7 @@ class PagamentoFixaIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     tipo: Literal["fixa"]
-    conta_fixa_id: StrictInt = Field(gt=0)
+    conta_fixa_id: StrictInt = Field(gt=0, le=_ID_MAX)
     competencia: Competencia
     valor_esperado_cents: StrictInt = Field(ge=0)
 
@@ -67,7 +68,7 @@ class PagamentoCompromissoIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     tipo: Literal["compromisso"]
-    compromisso_id: StrictInt = Field(gt=0)
+    compromisso_id: StrictInt = Field(gt=0, le=_ID_MAX)
     valor_esperado_cents: StrictInt = Field(gt=0)
 
 
@@ -124,7 +125,7 @@ def vencimentos(
         "gerado_em": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "hoje": hoje_.isoformat(),
         "falta_pagar_mes_cents": r["falta_pagar_mes_cents"],
-        "avisos_vencimento_ativos": envia_avisos_de_vencimento(),
+        "avisos_vencimento_ativos": envia_avisos_de_vencimento(db),
         "itens": r["itens"],
     }
 
@@ -140,7 +141,8 @@ def _pagar_fixa(db: sqlite3.Connection, body: PagamentoFixaIn, hoje_) -> tuple[s
     if not somar_meses(atual, -1) <= body.competencia <= somar_meses(atual, 2):
         return "", _erro(422, "competencia_fora_da_janela", "Competência fora da janela de vencimentos")
     conta = db.execute(
-        "SELECT valor_estimado_cents FROM contas_fixas WHERE id = ? AND ativa = 1", (body.conta_fixa_id,)
+        "SELECT valor_estimado_cents, dia_vencimento, criado_em FROM contas_fixas WHERE id = ? AND ativa = 1",
+        (body.conta_fixa_id,),
     ).fetchone()
     if not conta:
         return "", _erro(404, "item_inexistente", "Item não encontrado")
@@ -150,6 +152,12 @@ def _pagar_fixa(db: sqlite3.Connection, body: PagamentoFixaIn, hoje_) -> tuple[s
     ).fetchone()
     if lancamento and lancamento["data_pagamento"]:
         return "ja_paga", None  # já paga: não importa que valor o dono tinha visto
+    # Só se paga o que a leitura lista: mês anterior sem lançamento, ou com vencimento anterior à criação da conta, não.
+    venc = date.fromisoformat(vencimento(body.competencia, conta["dia_vencimento"]))
+    if not competencia_listada(
+        body.competencia, atual, venc, dia_da_criacao(conta["criado_em"]), lancamento is not None
+    ):
+        return "", _erro(404, "item_inexistente", "Item não encontrado")
     # O valor atual é o que o GET mostra: o do lançamento, se existe; senão o estimado da conta.
     valor_atual = lancamento["valor_cents"] if lancamento else conta["valor_estimado_cents"]
     if valor_atual != body.valor_esperado_cents:

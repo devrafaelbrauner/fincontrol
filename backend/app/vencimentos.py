@@ -12,9 +12,18 @@ from .lembretes import DIAS_ATRASO_MAX
 from .util import TZ, competencia_de, somar_meses, vencimento
 
 
-def _dia_da_criacao(criado_em: str) -> date:
+def dia_da_criacao(criado_em: str) -> date:
     """`criado_em` é CURRENT_TIMESTAMP (UTC); o dia vale no fuso de `hoje()`."""
     return datetime.fromisoformat(criado_em).replace(tzinfo=timezone.utc).astimezone(TZ).date()
+
+
+def competencia_listada(comp: str, atual: str, venc: date, criada: date, tem_lancamento: bool) -> bool:
+    """Uma conta fixa ainda não paga aparece nos vencimentos nesta competência?
+
+    Mês já fechado só conta se o app chegou a gerá-lo e a conta já existia no vencimento: abrir um
+    mês passado gera lançamentos até de conta recém-cadastrada, que não nasce em atraso. É a regra
+    de `_fixas` (o que a leitura lista) e de quem paga: o pagamento nunca vai além do que a leitura mostra."""
+    return not (comp < atual and (not tem_lancamento or venc < criada))
 
 
 def _fixas(db: sqlite3.Connection, hoje_: date, ate: date):
@@ -35,16 +44,13 @@ def _fixas(db: sqlite3.Connection, hoje_: date, ate: date):
         """SELECT id, nome, valor_estimado_cents, dia_vencimento, criado_em, lembrete_dias_antes
            FROM contas_fixas WHERE ativa = 1"""
     ):
-        criada = _dia_da_criacao(c["criado_em"])
+        criada = dia_da_criacao(c["criado_em"])
         for comp in comps:
             lanc = lancamentos.get((c["id"], comp))
             if lanc and lanc["data_pagamento"]:
                 continue
             venc = date.fromisoformat(vencimento(comp, c["dia_vencimento"]))
-            # Mês já fechado só conta se o app chegou a gerá-lo e a conta já
-            # existia no vencimento: abrir um mês passado gera lançamentos até
-            # de conta recém-cadastrada, que não nasce em atraso.
-            if comp < atual and (lanc is None or venc < criada):
+            if not competencia_listada(comp, atual, venc, criada, lanc is not None):
                 continue
             valor = lanc["valor_cents"] if lanc else c["valor_estimado_cents"]
             yield {

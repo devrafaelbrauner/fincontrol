@@ -487,6 +487,12 @@ def _ja_enviadas(db: sqlite3.Connection, chaves: list[str]) -> set[str]:
     return {r["chave"] for r in rows}
 
 
+def ha_aparelho_inscrito(db: sqlite3.Connection) -> bool:
+    """Há alguma assinatura na tabela? É a pergunta do job: ele envia a todas, sem filtrar por validade
+    (`push.enviar`), e só apaga uma ao receber 404/410 do serviço de push."""
+    return db.execute("SELECT 1 FROM push_subscriptions LIMIT 1").fetchone() is not None
+
+
 def enviar_lembretes(db: sqlite3.Connection, hoje_: date | None = None, forcar: bool = False) -> dict:
     """Roda o job do dia. Idempotente: rodar de novo não repete o que já saiu.
 
@@ -501,7 +507,7 @@ def enviar_lembretes(db: sqlite3.Connection, hoje_: date | None = None, forcar: 
     # as chaves de dedup: senão a instalação nova (VAPID configurado, PWA ainda
     # não instalada) perderia o primeiro dia de avisos e o resumo do mês inteiro,
     # depois de pagar a chamada de IA para ninguém ler.
-    if not db.execute("SELECT 1 FROM push_subscriptions LIMIT 1").fetchone():
+    if not ha_aparelho_inscrito(db):
         return {"notificacoes": [], "motivo": "nenhum aparelho inscrito"}
 
     # Com os avisos de vencimento desligados (o Jarvis os assumiu), nada de conta fixa nem de
@@ -585,10 +591,12 @@ def variavel_avisos_vencimento_ligada() -> bool:
     return os.environ.get("FINCONTROL_AVISOS_VENCIMENTO", "1") != "0"
 
 
-def envia_avisos_de_vencimento() -> bool:
+def envia_avisos_de_vencimento(db: sqlite3.Connection) -> bool:
     """A pergunta que o Jarvis faz (campo `avisos_vencimento_ativos` do GET de integração):
-    o job diário de fato avisaria uma conta a vencer? Precisa do agendador e do aviso ligados."""
-    return agendador_habilitado() and variavel_avisos_vencimento_ligada()
+    o job diário de fato avisaria uma conta a vencer? Precisa do agendador, do aviso ligado E de
+    pelo menos um aparelho inscrito: sem ele o job sai antes de avisar, e dizer `true` deixaria
+    o Jarvis calado e o vencimento sem aviso."""
+    return agendador_habilitado() and variavel_avisos_vencimento_ligada() and ha_aparelho_inscrito(db)
 
 
 def _segundos_ate(hora: int, agora: datetime | None = None) -> float:
