@@ -1,8 +1,11 @@
 """Token de integração (Jarvis): criar, listar e revogar pela linha de comando.
 
-Uso, no servidor: cd backend && .venv/bin/python -m app.token_integracao criar --nome jarvis --escopos leitura,pagar
-                  .venv/bin/python -m app.token_integracao listar
-                  .venv/bin/python -m app.token_integracao revogar --nome jarvis
+Uso, no servidor, como o usuário do serviço e carregando o `.env` (sem ele o comando recusa com
+`FINCONTROL_ENV ausente`), de dentro de `backend`:
+
+  sudo -u fincontrol bash -c 'set -a; . ./.env; set +a; .venv/bin/python -m app.token_integracao criar --nome jarvis --escopos leitura,pagar'
+  sudo -u fincontrol bash -c 'set -a; . ./.env; set +a; .venv/bin/python -m app.token_integracao listar'
+  sudo -u fincontrol bash -c 'set -a; . ./.env; set +a; .venv/bin/python -m app.token_integracao revogar --nome jarvis'
 
 O token (`fcint_` + 32 bytes urlsafe) é mostrado UMA vez, na criação. No banco fica só o
 SHA-256 dele, o prefixo e os escopos. Nenhuma rota HTTP chama este módulo: a credencial só

@@ -128,3 +128,11 @@ def test_comandos_do_token_carregam_o_env():
     assert {l.split("token_integracao ")[1].split()[0].strip("'") for l in linhas} == {"criar", "listar", "revogar"}
     for linha in linhas:
         assert "set -a; . ./.env; set +a;" in linha, linha
+
+
+def test_voltar_atras_religa_o_fincontrol_antes_de_tirar_o_dia_de_corte():
+    """Tirar o dia de corte do Jarvis antes de religar o FinControl deixa um intervalo sem aviso."""
+    doc = " ".join(DOC.read_text(encoding="utf-8").split())
+    assert "religue o FinControl primeiro" in doc
+    assert doc.index("religue o FinControl primeiro") < doc.index("só então tire o dia de corte")
+    assert "desligar os avisos no Jarvis" not in doc

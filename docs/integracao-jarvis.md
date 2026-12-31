@@ -109,9 +109,14 @@ push), e a lista que ela mostra segue essa segunda.
 
 1. Na véspera, ponha `FINCONTROL_AVISOS_VENCIMENTO=0` no `backend/.env` e reinicie o serviço
    (`systemctl restart fincontrol`); marque o dia de corte no Jarvis.
-2. A reversão é o caminho inverso (remover a linha ou pôr `1`, reiniciar, e desligar os avisos
-   no Jarvis). **Atenção:** nada é gravado em `lembretes_enviados` enquanto está em `0`; religar
-   depois de semanas faz o primeiro job soltar de uma vez os avisos de atraso do período.
+2. Para voltar atrás, **religue o FinControl primeiro**: remova a linha ou ponha `1` e reinicie
+   o serviço. Espere o Jarvis mostrar `Aguardando o FinControl` (ele lê, a cada 5 minutos, que o
+   FinControl voltou a avisar, e para de enviar sozinho) e só então tire o dia de corte do
+   Jarvis. Tirar o dia de corte antes deixa um intervalo em que ninguém avisa. Se o FinControl
+   não subir, **não** tire o dia de corte: o Jarvis continua avisando com os últimos dados.
+   **Atenção:** nada é gravado em `lembretes_enviados` enquanto está em `0`; religar depois de
+   semanas faz o primeiro job soltar de uma vez os avisos de atraso do período. No pior caso, um
+   lote repetido, se o FinControl avisar antes de o Jarvis ler que ele voltou.
 
 ## Levar os lembretes pessoais para o Jarvis
 
