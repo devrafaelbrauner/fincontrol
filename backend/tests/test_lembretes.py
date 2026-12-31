@@ -15,7 +15,7 @@ def db():
     conn = connect()
     for tabela in ("lembretes_enviados", "lancamentos_fixos", "contas_fixas",
                    "entradas", "lancamentos_variaveis", "insights_cache",
-                   "push_subscriptions"):
+                   "push_subscriptions", "compromissos"):
         conn.execute(f"DELETE FROM {tabela}")
     # Um aparelho inscrito: sem nenhum, enviar_lembretes sai cedo de propósito.
     conn.execute("INSERT INTO push_subscriptions (endpoint, p256dh, auth) VALUES ('x', 'y', 'z')")
