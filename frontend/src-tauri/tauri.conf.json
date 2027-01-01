@@ -20,7 +20,8 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' tauri: asset: http://localhost:1420; script-src 'self' 'sha256-E1sQz/9HiCJOhs0ouPeDzKAQH9XpNxjotrXCUu5LB4Y='; style-src 'self' 'unsafe-inline'; img-src 'self' asset: data: blob:; font-src 'self' asset: data:; connect-src 'self' ipc: http://ipc.localhost https: http://localhost:* http://127.0.0.1:*; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
+      "csp": "default-src 'self' tauri: asset:; script-src 'self' 'sha256-E1sQz/9HiCJOhs0ouPeDzKAQH9XpNxjotrXCUu5LB4Y='; style-src 'self' 'unsafe-inline'; img-src 'self' asset: data: blob:; font-src 'self' asset: data:; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:*; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'",
+      "devCsp": "default-src 'self' tauri: asset: http://localhost:1420; script-src 'self' 'sha256-E1sQz/9HiCJOhs0ouPeDzKAQH9XpNxjotrXCUu5LB4Y='; style-src 'self' 'unsafe-inline'; img-src 'self' asset: data: blob:; font-src 'self' asset: data:; connect-src 'self' ipc: http://ipc.localhost https: http://localhost:* http://127.0.0.1:*; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
     }
   },
   "bundle": {
