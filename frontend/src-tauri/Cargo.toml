@@ -37,18 +37,18 @@ serde_json = "1"
 # exige tauri ^2.12, e o CLI npm está fixo em 2.11).
 tauri-plugin-single-instance = "=2.4.5"
 # Token de sessão e segredos do sidecar (gerados no aparelho, guardados no cofre).
-getrandom = "0.3"
+getrandom = "0.4"
 # Chave Fernet = 32 bytes em base64 urlsafe com padding.
-base64 = "0.22"
+base64 = "0.23"
 # Prova de prontidão do sidecar: HMAC-SHA256(token, "{porta}:{nonce}") devolvido pelo
 # /api/health, sem o token trafegar no pedido.
-hmac = "0.12"
-sha2 = "0.10"
+hmac = "0.13"
+sha2 = "0.11"
 
 # Job Object com KILL_ON_JOB_CLOSE: se o app morrer (até `taskkill /F`), o
 # Windows mata o sidecar junto. CREATE_NO_WINDOW vem de System_Threading.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [features]
 default = ["custom-protocol"]
